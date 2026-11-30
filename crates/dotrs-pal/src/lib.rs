@@ -1,13 +1,29 @@
 #![no_std]
 #![allow(non_snake_case)]
 
+extern crate alloc;
+
 #[cfg(target_os = "windows")]
 mod windows {
+    use alloc::boxed::Box;
     use core::alloc::{GlobalAlloc, Layout};
+    use core::cell::UnsafeCell;
     use core::ffi::c_void;
+    use core::ops::{Deref, DerefMut};
 
     type Handle = *mut c_void;
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+
+    #[repr(C)]
+    struct SRWLOCK {
+        ptr: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct CONDITION_VARIABLE {
+        ptr: *mut c_void,
+    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -29,6 +45,31 @@ mod windows {
         // 高精度タイマー用 API
         fn QueryPerformanceCounter(lpPerformanceCount: *mut i64) -> i32;
         fn QueryPerformanceFrequency(lpFrequency: *mut i64) -> i32;
+
+        // スレッド管理用 API
+        fn CreateThread(
+            lpThreadAttributes: *mut c_void,
+            dwStackSize: usize,
+            lpStartAddress: unsafe extern "system" fn(*mut c_void) -> u32,
+            lpParameter: *mut c_void,
+            dwCreationFlags: u32,
+            lpThreadId: *mut u32,
+        ) -> Handle;
+        fn WaitForSingleObject(hHandle: Handle, dwMilliseconds: u32) -> u32;
+        fn CloseHandle(hObject: Handle) -> i32;
+        fn Sleep(dwMilliseconds: u32);
+
+        // ロック・待機通知（条件変数）用 API
+        fn AcquireSRWLockExclusive(SRWLock: *mut SRWLOCK);
+        fn ReleaseSRWLockExclusive(SRWLock: *mut SRWLOCK);
+        fn SleepConditionVariableSRW(
+            ConditionVariable: *mut CONDITION_VARIABLE,
+            SRWLock: *mut SRWLOCK,
+            dwMilliseconds: u32,
+            Flags: u32,
+        ) -> i32;
+        fn WakeConditionVariable(ConditionVariable: *mut CONDITION_VARIABLE);
+        fn WakeAllConditionVariable(ConditionVariable: *mut CONDITION_VARIABLE);
     }
 
     pub fn write_stdout(bytes: &[u8]) -> bool {
@@ -64,6 +105,192 @@ mod windows {
                 return 0;
             }
             ((counter as u128) * 1_000_000 / (freq as u128)) as u64
+        }
+    }
+
+    /// 現在のスレッドを指定ミリ秒だけ休止します。
+    pub fn sleep_ms(millis: u32) {
+        unsafe {
+            Sleep(millis);
+        }
+    }
+
+    /// OS スレッドのハンドル（スコープを抜けると自動的に CloseHandle されます）
+    pub struct ThreadHandle {
+        handle: Handle,
+    }
+
+    unsafe impl Send for ThreadHandle {}
+
+    impl ThreadHandle {
+        /// スレッドの完了を待機し、OS ハンドルを解放します。
+        pub fn join(mut self) -> bool {
+            if self.handle.is_null() {
+                return false;
+            }
+            let ok = unsafe { WaitForSingleObject(self.handle, INFINITE) == 0 };
+            unsafe {
+                CloseHandle(self.handle);
+            }
+            self.handle = core::ptr::null_mut();
+            ok
+        }
+    }
+
+    impl Drop for ThreadHandle {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe {
+                    CloseHandle(self.handle);
+                }
+                self.handle = core::ptr::null_mut();
+            }
+        }
+    }
+
+    /// 新しい OS スレッドを起動してクロージャを実行します。
+    pub fn spawn_thread<F>(f: F) -> Option<ThreadHandle>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        unsafe extern "system" fn thread_entry<F: FnOnce() + Send + 'static>(
+            param: *mut c_void,
+        ) -> u32 {
+            let boxed = unsafe { Box::from_raw(param as *mut F) };
+            boxed();
+            0
+        }
+
+        let boxed = Box::new(f);
+        let raw = Box::into_raw(boxed) as *mut c_void;
+        let handle = unsafe {
+            CreateThread(
+                core::ptr::null_mut(),
+                0,
+                thread_entry::<F>,
+                raw,
+                0,
+                core::ptr::null_mut(),
+            )
+        };
+
+        if handle.is_null() {
+            unsafe {
+                drop(Box::from_raw(raw as *mut F));
+            }
+            None
+        } else {
+            Some(ThreadHandle { handle })
+        }
+    }
+
+    struct MutexInner<T> {
+        lock: UnsafeCell<SRWLOCK>,
+        data: UnsafeCell<T>,
+    }
+
+    /// Windows SRWLOCK を用いた排他ロック（ロック取得中は自動的に保護され、解放漏れが起きません）
+    pub struct Mutex<T> {
+        inner: Box<MutexInner<T>>,
+    }
+
+    unsafe impl<T: Send> Send for Mutex<T> {}
+    unsafe impl<T: Send> Sync for Mutex<T> {}
+
+    impl<T> Mutex<T> {
+        pub fn new(value: T) -> Self {
+            Self {
+                inner: Box::new(MutexInner {
+                    lock: UnsafeCell::new(SRWLOCK {
+                        ptr: core::ptr::null_mut(),
+                    }),
+                    data: UnsafeCell::new(value),
+                }),
+            }
+        }
+
+        pub fn lock(&self) -> MutexGuard<'_, T> {
+            unsafe {
+                AcquireSRWLockExclusive(self.inner.lock.get());
+            }
+            MutexGuard { mutex: self }
+        }
+    }
+
+    pub struct MutexGuard<'a, T> {
+        mutex: &'a Mutex<T>,
+    }
+
+    impl<T> Deref for MutexGuard<'_, T> {
+        type Target = T;
+
+        fn deref(&self) -> &Self::Target {
+            unsafe { &*self.mutex.inner.data.get() }
+        }
+    }
+
+    impl<T> DerefMut for MutexGuard<'_, T> {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            unsafe { &mut *self.mutex.inner.data.get() }
+        }
+    }
+
+    impl<T> Drop for MutexGuard<'_, T> {
+        fn drop(&mut self) {
+            unsafe {
+                ReleaseSRWLockExclusive(self.mutex.inner.lock.get());
+            }
+        }
+    }
+
+    /// Windows CONDITION_VARIABLE を用いたスレッド間待機・通知プリミティブ
+    pub struct Condvar {
+        inner: Box<UnsafeCell<CONDITION_VARIABLE>>,
+    }
+
+    unsafe impl Send for Condvar {}
+    unsafe impl Sync for Condvar {}
+
+    impl Default for Condvar {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Condvar {
+        pub fn new() -> Self {
+            Self {
+                inner: Box::new(UnsafeCell::new(CONDITION_VARIABLE {
+                    ptr: core::ptr::null_mut(),
+                })),
+            }
+        }
+
+        /// ロックを一時解放して通知が来るまで待機し、起きたらロックを再取得して返します。
+        pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+            unsafe {
+                SleepConditionVariableSRW(
+                    self.inner.get(),
+                    guard.mutex.inner.lock.get(),
+                    INFINITE,
+                    0,
+                );
+            }
+            guard
+        }
+
+        /// 待機中のスレッドを 1 つ起こします。
+        pub fn notify_one(&self) {
+            unsafe {
+                WakeConditionVariable(self.inner.get());
+            }
+        }
+
+        /// 待機中のすべてのスレッドを起こします。
+        pub fn notify_all(&self) {
+            unsafe {
+                WakeAllConditionVariable(self.inner.get());
+            }
         }
     }
 
@@ -211,4 +438,7 @@ mod windows {
 }
 
 #[cfg(target_os = "windows")]
-pub use windows::{exit_process, now_micros, write_stdout};
+pub use windows::{
+    Condvar, Mutex, MutexGuard, ThreadHandle, exit_process, now_micros, sleep_ms, spawn_thread,
+    write_stdout,
+};
