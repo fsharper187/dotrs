@@ -1,0 +1,5 @@
+[alias]
+test-all = "run --manifest-path tests/runner/Cargo.toml --"
+
+[build]
+rustflags = ["-D", "warnings"]

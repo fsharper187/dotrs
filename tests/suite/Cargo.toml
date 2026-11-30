@@ -1,0 +1,9 @@
+[package]
+name = "dotrs-test-suite"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+dotrs-pal = { path = "../../crates/dotrs-pal" }
+dotrs-async = { path = "../../crates/dotrs-async" }
+dotrs-core = { path = "../../crates/dotrs-core" }

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dotrs-pal",
+    "crates/dotrs-async",
+    "crates/dotrs-core",
+    "tests/runner",
+    "tests/suite",
+]
+default-members = [
+    "crates/dotrs-pal",
+    "crates/dotrs-async",
+    "crates/dotrs-core",
+    "tests/suite",
+]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
