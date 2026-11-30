@@ -1,7 +1,12 @@
 [package]
 name = "dotrs-test-suite"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+
+[[bin]]
+name = "dotrs-test-suite"
+path = "src/main.rs"
+test = false
 
 [dependencies]
 dotrs-pal = { path = "../../crates/dotrs-pal" }
