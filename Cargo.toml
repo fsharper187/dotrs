@@ -4,6 +4,7 @@ members = [
     "crates/dotrs-pal",
     "crates/dotrs-async",
     "crates/dotrs-core",
+    "crates/dotrs-net",
     "tests/runner",
     "tests/suite",
 ]
@@ -11,6 +12,7 @@ default-members = [
     "crates/dotrs-pal",
     "crates/dotrs-async",
     "crates/dotrs-core",
+    "crates/dotrs-net",
     "tests/suite",
 ]
 
