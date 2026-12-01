@@ -28,6 +28,122 @@ fn assert_true(condition: bool, name: &str) {
     Console::write_line(name);
 }
 
+fn test_collections() {
+    use alloc::string::String;
+    use dotrs_core::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
+
+    // 1. Dictionary の基本操作・TryAdd・&str によるゼロアロケーション検索
+    let mut scores: Dictionary<String, i32> = Dictionary::new();
+    assert_true(
+        scores.capacity() == 0 && scores.is_empty(),
+        "Dictionary 初期遅延確保",
+    );
+
+    scores.insert(String::from("Rust"), 90);
+    scores.insert(String::from("FSharp"), 100);
+    let old = scores.insert(String::from("Rust"), 95);
+    let added_dup = scores.try_add(String::from("FSharp"), 0);
+    let added_new = scores.try_add(String::from("CSharp"), 88);
+
+    assert_true(
+        old == Some(90)
+            && !added_dup
+            && added_new
+            && scores.count() == 3
+            && scores["Rust"] == 95
+            && scores.get("FSharp") == Some(&100)
+            && scores.contains_key("CSharp"),
+        "System::Collections::Dictionary 基本操作・TryAdd・インデクサ",
+    );
+
+    // 2. 大量要素のリサイズ・削除（トゥームストーン再利用）・整合性検証
+    let mut table: Dictionary<u32, u32> = Dictionary::with_capacity(16);
+    for i in 0..200 {
+        table.insert(i, i * 10);
+    }
+    // 偶数キー 100 件を削除してトゥームストーンを発生させる
+    for i in (0..200).step_by(2) {
+        let removed = table.remove(&i);
+        if removed != Some(i * 10) {
+            assert_true(false, "Dictionary 削除値の一致");
+        }
+    }
+    // 新規キー 100 件を追加（トゥームストーン再利用および再ハッシュ）
+    for i in 1000..1100 {
+        table.insert(i, i + 1);
+    }
+
+    let mut valid = table.count() == 200;
+    for i in (1..200).step_by(2) {
+        if table.get(&i) != Some(&(i * 10)) {
+            valid = false;
+        }
+    }
+    for i in 1000..1100 {
+        if table.get(&i) != Some(&(i + 1)) {
+            valid = false;
+        }
+    }
+    assert_true(valid, "Dictionary リサイズ・トゥームストーン再利用 (200件)");
+
+    // 3. get_or_add による集計とイテレータ収集 (.collect)
+    let words = ["dotrs", "fsharp", "dotrs", "rust", "dotrs", "fsharp"];
+    let mut word_counts: Dictionary<&str, usize> = Dictionary::new();
+    for w in words {
+        *word_counts.get_or_add(w, || 0) += 1;
+    }
+    let collected: Dictionary<i32, i32> = (1..=4).map(|x| (x, x * x)).collect();
+    assert_true(
+        word_counts["dotrs"] == 3 && word_counts["fsharp"] == 2 && collected[&4] == 16,
+        "Dictionary get_or_add 集計・FromIterator (.collect)",
+    );
+
+    // 4. HashSet の重複排除と集合演算（和・積・差・部分集合）
+    let mut set_a: HashSet<i32> = [1, 2, 3, 3, 4].into_iter().collect();
+    let set_b: HashSet<i32> = [3, 4, 5, 6].into_iter().collect();
+    assert_true(
+        set_a.count() == 4 && !set_a.add(2) && set_a.overlaps(&set_b),
+        "System::Collections::HashSet 重複排除・Overlaps",
+    );
+
+    let mut inter = set_a.clone();
+    inter.intersect_with(&set_b); // {3, 4}
+
+    let mut diff = set_a.clone();
+    diff.except_with(&set_b); // {1, 2}
+
+    set_a.union_with([5, 6]); // {1, 2, 3, 4, 5, 6}
+
+    assert_true(
+        inter.count() == 2
+            && inter.contains(&3)
+            && inter.contains(&4)
+            && diff.count() == 2
+            && diff.contains(&1)
+            && diff.contains(&2)
+            && set_b.is_subset(&set_a)
+            && set_a.is_superset(&set_b)
+            && set_a.count() == 6,
+        "HashSet 集合演算 (Union / Intersect / Except / Subset)",
+    );
+
+    // 5. List / Queue / SortedDictionary の統合確認
+    let mut queue: Queue<&str> = Queue::new();
+    queue.push_back("first");
+    queue.push_back("second");
+
+    let mut sorted: SortedDictionary<i32, &str> = SortedDictionary::new();
+    sorted.insert(30, "C");
+    sorted.insert(10, "A");
+    sorted.insert(20, "B");
+    let keys: List<i32> = sorted.keys().copied().collect();
+
+    assert_true(
+        queue.pop_front() == Some("first") && keys == [10, 20, 30],
+        "Queue (FIFO) / SortedDictionary (昇順ソート) / List",
+    );
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn mainCRTStartup() -> ! {
     Console::write_line("dotrs 動作検証テストを開始します...");
@@ -170,5 +286,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     );
 
     core_tests::run_step3a();
+    test_collections();
     dotrs_pal::exit_process(0);
 }
