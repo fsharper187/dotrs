@@ -3,6 +3,7 @@
 #![windows_subsystem = "console"]
 
 extern crate alloc;
+mod core_tests;
 
 use alloc::format;
 use alloc::sync::Arc;
@@ -168,5 +169,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
         "キャンセル完了待機 (token.cancelled().await)",
     );
 
+    core_tests::run_step3a();
     dotrs_pal::exit_process(0);
 }

@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 dotrs-pal = { path = "../dotrs-pal" }
+dotrs-async = { path = "../dotrs-async" }

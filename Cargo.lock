@@ -13,6 +13,7 @@ dependencies = [
 name = "dotrs-core"
 version = "0.1.0"
 dependencies = [
+ "dotrs-async",
  "dotrs-pal",
 ]
 

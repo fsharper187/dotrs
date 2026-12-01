@@ -2,17 +2,25 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
 
+extern crate alloc;
+
+mod console;
+mod diagnostics;
+mod guid;
+mod random;
+mod time;
+
 pub mod System {
-    pub struct Console;
+    pub use crate::console::Console;
+    pub use crate::guid::Guid;
+    pub use crate::random::Random;
+    pub use crate::time::{TimeSpan, UtcDateTime};
 
-    impl Console {
-        pub fn write(text: &str) {
-            dotrs_pal::write_stdout(text.as_bytes());
-        }
+    pub mod Diagnostics {
+        pub use crate::diagnostics::Stopwatch;
+    }
 
-        pub fn write_line(text: &str) {
-            Self::write(text);
-            Self::write("\r\n");
-        }
+    pub mod Threading {
+        pub use dotrs_async::*;
     }
 }

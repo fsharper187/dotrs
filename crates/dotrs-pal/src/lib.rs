@@ -14,6 +14,13 @@ mod windows {
     type Handle = *mut c_void;
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const INFINITE: u32 = 0xFFFF_FFFF;
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+
+    #[repr(C)]
+    struct FILETIME {
+        dwLowDateTime: u32,
+        dwHighDateTime: u32,
+    }
 
     #[repr(C)]
     struct SRWLOCK {
@@ -42,9 +49,10 @@ mod windows {
         fn HeapAlloc(hHeap: Handle, dwFlags: u32, dwBytes: usize) -> *mut c_void;
         fn HeapFree(hHeap: Handle, dwFlags: u32, lpMem: *mut c_void) -> i32;
 
-        // 高精度タイマー用 API
+        // 高精度タイマー・UTC現在時刻用 API
         fn QueryPerformanceCounter(lpPerformanceCount: *mut i64) -> i32;
         fn QueryPerformanceFrequency(lpFrequency: *mut i64) -> i32;
+        fn GetSystemTimePreciseAsFileTime(lpSystemTimeAsFileTime: *mut FILETIME);
 
         // スレッド管理用 API
         fn CreateThread(
@@ -72,6 +80,16 @@ mod windows {
         fn WakeAllConditionVariable(ConditionVariable: *mut CONDITION_VARIABLE);
     }
 
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            hAlgorithm: *mut c_void,
+            pbBuffer: *mut u8,
+            cbBuffer: u32,
+            dwFlags: u32,
+        ) -> i32;
+    }
+
     pub fn write_stdout(bytes: &[u8]) -> bool {
         unsafe {
             let handle = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -93,8 +111,8 @@ mod windows {
         unsafe { ExitProcess(code) }
     }
 
-    /// システム起動からの経過時間（マイクロ秒）を取得します。
-    pub fn now_micros() -> u64 {
+    /// システム起動からの経過時間（ナノ秒）を取得します。
+    pub fn now_nanos() -> u64 {
         unsafe {
             let mut counter: i64 = 0;
             let mut freq: i64 = 0;
@@ -104,8 +122,46 @@ mod windows {
             {
                 return 0;
             }
-            ((counter as u128) * 1_000_000 / (freq as u128)) as u64
+            ((counter as u128) * 1_000_000_000 / (freq as u128)) as u64
         }
+    }
+
+    /// システム起動からの経過時間（マイクロ秒）を取得します。
+    pub fn now_micros() -> u64 {
+        now_nanos() / 1_000
+    }
+
+    /// Unix エポック (1970-01-01T00:00:00Z) からの現在 UTC 経過ナノ秒を取得します。
+    pub fn utc_now_nanos() -> i128 {
+        // Windows FILETIME (1601-01-01 起点・100ns 単位) と Unix エポックの差
+        const UNIX_EPOCH_TICKS_100NS: i128 = 116_444_736_000_000_000;
+        let mut ft = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        unsafe {
+            GetSystemTimePreciseAsFileTime(&mut ft);
+        }
+        let ticks = ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
+        ((ticks as i128) - UNIX_EPOCH_TICKS_100NS) * 100
+    }
+
+    /// OS の暗号論的乱数生成器 (BCryptGenRandom) でバイトスライスを埋めます。
+    pub fn fill_random_bytes(dest: &mut [u8]) -> bool {
+        for chunk in dest.chunks_mut(u32::MAX as usize) {
+            let status = unsafe {
+                BCryptGenRandom(
+                    core::ptr::null_mut(),
+                    chunk.as_mut_ptr(),
+                    chunk.len() as u32,
+                    BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+                )
+            };
+            if status < 0 {
+                return false;
+            }
+        }
+        true
     }
 
     /// 現在のスレッドを指定ミリ秒だけ休止します。
@@ -189,7 +245,7 @@ mod windows {
         data: UnsafeCell<T>,
     }
 
-    /// Windows SRWLOCK を用いた排他ロック（ロック取得中は自動的に保護され、解放漏れが起きません）
+    /// Windows SRWLOCK を用いた排他ロック
     pub struct Mutex<T> {
         inner: Box<MutexInner<T>>,
     }
@@ -266,7 +322,6 @@ mod windows {
             }
         }
 
-        /// ロックを一時解放して通知が来るまで待機し、起きたらロックを再取得して返します。
         pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
             unsafe {
                 SleepConditionVariableSRW(
@@ -279,14 +334,12 @@ mod windows {
             guard
         }
 
-        /// 待機中のスレッドを 1 つ起こします。
         pub fn notify_one(&self) {
             unsafe {
                 WakeConditionVariable(self.inner.get());
             }
         }
 
-        /// 待機中のすべてのスレッドを起こします。
         pub fn notify_all(&self) {
             unsafe {
                 WakeAllConditionVariable(self.inner.get());
@@ -439,6 +492,6 @@ mod windows {
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    Condvar, Mutex, MutexGuard, ThreadHandle, exit_process, now_micros, sleep_ms, spawn_thread,
-    write_stdout,
+    Condvar, Mutex, MutexGuard, ThreadHandle, exit_process, fill_random_bytes, now_micros,
+    now_nanos, sleep_ms, spawn_thread, utc_now_nanos, write_stdout,
 };
