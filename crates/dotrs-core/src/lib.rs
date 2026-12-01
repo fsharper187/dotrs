@@ -8,6 +8,7 @@ mod collections;
 mod console;
 mod diagnostics;
 mod guid;
+mod io;
 mod random;
 mod time;
 
@@ -27,5 +28,9 @@ pub mod System {
 
     pub mod Threading {
         pub use dotrs_async::*;
+    }
+
+    pub mod IO {
+        pub use crate::io::*;
     }
 }

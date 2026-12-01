@@ -495,3 +495,5 @@ pub use windows::{
     Condvar, Mutex, MutexGuard, ThreadHandle, exit_process, fill_random_bytes, now_micros,
     now_nanos, sleep_ms, spawn_thread, utc_now_nanos, write_stdout,
 };
+
+pub mod fs;
