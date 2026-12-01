@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::panic::PanicInfo;
-use dotrs_async as _;
+use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::Console;
 use dotrs_pal::{Condvar, Mutex, ThreadHandle};
 
@@ -100,6 +100,72 @@ pub extern "C" fn mainCRTStartup() -> ! {
     assert_true(
         *signal.0.lock() && after > before,
         "スレッド間待機・通知 (CONDITION_VARIABLE)",
+    );
+
+    // 5. block_on と Task::run による並列実行・await のテスト
+    let calc_result = block_on(async {
+        let job1 = Task::run(|| {
+            dotrs_pal::sleep_ms(15);
+            10 + 20
+        });
+        let job2 = Task::run(|| {
+            dotrs_pal::sleep_ms(15);
+            30 + 40
+        });
+        job1.await + job2.await
+    });
+    assert_true(
+        calc_result == 100,
+        "async/await 実行基盤 (block_on / Task::run)",
+    );
+
+    // 6. Task::delay と Task::when_all による非同期タイマー並行待機のテスト
+    let delay_start = dotrs_pal::now_micros();
+    let (d1, d2) = block_on(Task::when_all(
+        async {
+            Task::delay(30).await;
+            11
+        },
+        async {
+            Task::delay(30).await;
+            22
+        },
+    ));
+    let delay_elapsed = dotrs_pal::now_micros() - delay_start;
+    assert_true(
+        d1 == 11 && d2 == 22 && delay_elapsed >= 30_000,
+        "非同期タイマーと並行待機 (Task::delay / Task::when_all)",
+    );
+
+    // 7. CancellationTokenSource (自動タイムアウト) による待機中断のテスト
+    let cancel_start = dotrs_pal::now_micros();
+    let cts = CancellationTokenSource::new();
+    let token = cts.token();
+    cts.cancel_after_ms(25);
+    let cancel_result = block_on(Task::delay_with_token(5_000, &token));
+    let cancel_elapsed = dotrs_pal::now_micros() - cancel_start;
+    let none_result = block_on(Task::delay_with_token(10, &CancellationToken::none()));
+    assert_true(
+        cancel_result.is_err()
+            && token.is_cancellation_requested()
+            && token.check().is_err()
+            && cancel_elapsed < 1_000_000
+            && none_result.is_ok(),
+        "非同期キャンセル・タイムアウト制御 (CancellationToken)",
+    );
+
+    // 8. token.cancelled().await と別スレッドからの手動 cancel() のテスト
+    let cts2 = CancellationTokenSource::new();
+    let token2 = cts2.token();
+    let cancel_worker = Task::run(move || {
+        dotrs_pal::sleep_ms(15);
+        cts2.cancel();
+        99
+    });
+    let (_, worker_val) = block_on(Task::when_all(token2.cancelled(), cancel_worker));
+    assert_true(
+        worker_val == 99 && token2.is_cancellation_requested(),
+        "キャンセル完了待機 (token.cancelled().await)",
     );
 
     dotrs_pal::exit_process(0);
