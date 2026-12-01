@@ -12,6 +12,7 @@ use core::panic::PanicInfo;
 use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::Console;
 use dotrs_pal::{Condvar, Mutex, ThreadHandle};
+mod env_test;
 mod io_test;
 
 #[panic_handler]
@@ -289,5 +290,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     core_tests::run_step3a();
     test_collections();
     io_test::run();
+    env_test::run();
     dotrs_pal::exit_process(0);
 }
