@@ -22,6 +22,7 @@ pub mod System {
         };
 
         pub mod Http {
+            pub use crate::http::client::{HttpClient, HttpClientBuilder};
             pub use crate::http::http1::{
                 Http1Options, read_response, read_response_async, write_request,
                 write_request_async,

@@ -1,3 +1,4 @@
+pub mod client;
 pub mod http1;
 
 use alloc::string::String;
@@ -15,6 +16,8 @@ pub type HttpResult<T> = Result<T, HttpError>;
 pub enum HttpError {
     /// URI の形式不正
     InvalidUri(UriError),
+    /// 未対応の URI スキーム（http / https 以外）
+    UnsupportedScheme,
     /// ヘッダー名・ヘッダー値の不正（CRLF インジェクション防止含む）
     InvalidHeader(&'static str),
     /// HTTP ステータス行・チャンク形式などのプロトコル違反
@@ -23,6 +26,8 @@ pub enum HttpError {
     HeadersTooLarge,
     /// レスポンスボディが許容上限を超過
     BodyTooLarge,
+    /// 自動リダイレクト回数が上限を超過
+    TooManyRedirects,
     /// ボディ本文が有効な UTF-8 文字列ではない
     InvalidUtf8,
     /// レスポンス先頭でサーバー側により接続が閉じられた（Keep-Alive 再接続判定用）
@@ -53,10 +58,14 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidUri(e) => write!(f, "URI エラー: {}", e),
+            Self::UnsupportedScheme => {
+                f.write_str("未対応の URI スキームです (http / https のみ対応)")
+            }
             Self::InvalidHeader(msg) => write!(f, "HTTP ヘッダーエラー: {}", msg),
             Self::InvalidProtocol(msg) => write!(f, "HTTP プロトコルエラー: {}", msg),
             Self::HeadersTooLarge => f.write_str("HTTP レスポンスヘッダーが上限サイズを超えました"),
             Self::BodyTooLarge => f.write_str("HTTP レスポンスボディが上限サイズを超えました"),
+            Self::TooManyRedirects => f.write_str("HTTP リダイレクト回数が上限を超えました"),
             Self::InvalidUtf8 => f.write_str("HTTP ボディが有効な UTF-8 ではありません"),
             Self::ConnectionClosed => f.write_str("HTTP レスポンス受信前に接続が閉じられました"),
             Self::StatusCode { status, reason } => {
@@ -666,8 +675,16 @@ impl HttpRequestMessage {
         self.method
     }
 
+    pub fn set_method(&mut self, method: HttpMethod) {
+        self.method = method;
+    }
+
     pub const fn uri(&self) -> &Uri {
         &self.uri
+    }
+
+    pub fn set_uri(&mut self, uri: Uri) {
+        self.uri = uri;
     }
 
     pub const fn version(&self) -> HttpVersion {
