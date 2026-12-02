@@ -25,6 +25,8 @@ pub enum IoErrorKind {
     TimedOut,
     WouldBlock,
     Interrupted,
+    AuthenticationFailed,
+    InvalidData,
     InvalidInput,
     InvalidUtf8,
     UnexpectedEof,

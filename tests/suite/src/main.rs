@@ -15,6 +15,7 @@ use dotrs_pal::{Condvar, Mutex, ThreadHandle};
 mod env_test;
 mod io_test;
 mod net_test;
+mod tls_test;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -293,5 +294,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     io_test::run();
     env_test::run();
     net_test::run();
+    tls_test::run();
     dotrs_pal::exit_process(0);
 }
