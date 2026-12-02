@@ -1,0 +1,13 @@
+[package]
+name = "dotrs"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["net"]
+net = ["dep:dotrs-net"]
+
+[dependencies]
+dotrs-pal = { path = "../dotrs-pal" }
+dotrs-core = { path = "../dotrs-core" }
+dotrs-net = { path = "../dotrs-net", optional = true }

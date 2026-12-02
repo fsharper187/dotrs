@@ -1,0 +1,150 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![allow(non_snake_case)]
+
+extern crate alloc;
+
+pub use dotrs_core::{impl_json_struct, json};
+
+pub mod System {
+    pub use dotrs_core::System::{
+        Console, Environment, Guid, Random, Stderr, Stdin, Stdout, TimeSpan, UtcDateTime,
+    };
+    #[cfg(feature = "net")]
+    pub use dotrs_net::System::{Uri, UriError};
+
+    pub use dotrs_core::System::Text;
+    pub use dotrs_core::System::{Collections, Diagnostics, IO};
+    #[cfg(feature = "net")]
+    pub use dotrs_net::System::Net;
+
+    pub mod Threading {
+        pub use dotrs_core::System::Threading::*;
+        pub use dotrs_pal::{sleep_ms, spawn_thread, Condvar, Mutex, MutexGuard, ThreadHandle};
+    }
+}
+
+pub mod runtime {
+    use alloc::format;
+    use core::fmt::Display;
+
+    pub use dotrs_pal::{exit_process, now_micros};
+
+    fn report_exit_error(err: &dyn Display) -> u32 {
+        let message = format!("Error: {err}");
+        crate::System::Console::write_error_line(&message);
+        1
+    }
+
+    /// エントリポイント関数の戻り値をプロセス終了コードへ変換するトレイト
+    pub trait IntoExitCode {
+        fn into_exit_code(self) -> u32;
+    }
+
+    impl IntoExitCode for () {
+        fn into_exit_code(self) -> u32 {
+            0
+        }
+    }
+
+    impl IntoExitCode for u32 {
+        fn into_exit_code(self) -> u32 {
+            self
+        }
+    }
+
+    impl IntoExitCode for i32 {
+        fn into_exit_code(self) -> u32 {
+            self as u32
+        }
+    }
+
+    impl<T: IntoExitCode, E: Display> IntoExitCode for Result<T, E> {
+        fn into_exit_code(self) -> u32 {
+            match self {
+                Ok(value) => value.into_exit_code(),
+                Err(err) => report_exit_error(&err),
+            }
+        }
+    }
+}
+
+pub mod prelude {
+    pub use alloc::boxed::Box;
+    pub use alloc::string::{String, ToString};
+    pub use alloc::sync::Arc;
+    pub use alloc::vec::Vec;
+    pub use alloc::{format, vec};
+
+    pub use crate::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
+    pub use crate::System::Diagnostics::Stopwatch;
+    pub use crate::System::Text::Json::*;
+    pub use crate::System::Threading::{
+        block_on, CancellationToken, CancellationTokenSource, Task,
+    };
+    pub use crate::System::IO::{
+        AsPath, AsyncRead, AsyncWrite, Cursor, Directory, File, IoError, IoErrorKind, IoResult,
+        Path, PathBuf, Read, Seek, SeekFrom, Write,
+    };
+    pub use crate::System::{Console, Environment, Guid, Random, TimeSpan, UtcDateTime};
+
+    #[cfg(feature = "net")]
+    pub use crate::System::Net::Http::{
+        HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
+        HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+    };
+    #[cfg(feature = "net")]
+    pub use crate::System::{Uri, UriError};
+}
+
+/// `#![no_std]` + `#![no_main]` バイナリ用の同期エントリポイント定義マクロ
+#[macro_export]
+macro_rules! entry {
+    ($main_fn:path) => {
+        #[panic_handler]
+        fn __dotrs_panic(_info: &core::panic::PanicInfo) -> ! {
+            $crate::runtime::exit_process(101)
+        }
+
+        #[cfg(target_os = "windows")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn mainCRTStartup() -> ! {
+            let code = $crate::runtime::IntoExitCode::into_exit_code($main_fn());
+            $crate::runtime::exit_process(code)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn _start() -> ! {
+            let code = $crate::runtime::IntoExitCode::into_exit_code($main_fn());
+            $crate::runtime::exit_process(code)
+        }
+    };
+}
+
+/// `#![no_std]` + `#![no_main]` バイナリ用の非同期 (`async fn`) エントリポイント定義マクロ
+#[macro_export]
+macro_rules! async_entry {
+    ($async_main_fn:path) => {
+        #[panic_handler]
+        fn __dotrs_panic(_info: &core::panic::PanicInfo) -> ! {
+            $crate::runtime::exit_process(101)
+        }
+
+        #[cfg(target_os = "windows")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn mainCRTStartup() -> ! {
+            let result = $crate::System::Threading::block_on($async_main_fn());
+            let code = $crate::runtime::IntoExitCode::into_exit_code(result);
+            $crate::runtime::exit_process(code)
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn _start() -> ! {
+            let result = $crate::System::Threading::block_on($async_main_fn());
+            let code = $crate::runtime::IntoExitCode::into_exit_code(result);
+            $crate::runtime::exit_process(code)
+        }
+    };
+}

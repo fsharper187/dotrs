@@ -13,6 +13,7 @@ use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::Console;
 use dotrs_pal::{Condvar, Mutex, ThreadHandle};
 mod env_test;
+mod facade_test;
 mod http_client_test;
 mod http_test;
 mod io_test;
@@ -301,5 +302,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     http_test::run();
     http_client_test::run();
     json_test::run();
+    facade_test::run();
     dotrs_pal::exit_process(0);
 }

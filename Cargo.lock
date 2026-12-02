@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "dotrs"
+version = "0.1.0"
+dependencies = [
+ "dotrs-core",
+ "dotrs-net",
+ "dotrs-pal",
+]
+
+[[package]]
 name = "dotrs-async"
 version = "0.1.0"
 dependencies = [
@@ -38,6 +47,7 @@ version = "0.1.0"
 name = "dotrs-test-suite"
 version = "0.1.0"
 dependencies = [
+ "dotrs",
  "dotrs-async",
  "dotrs-core",
  "dotrs-net",
