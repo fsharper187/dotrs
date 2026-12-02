@@ -15,6 +15,7 @@ pub enum IoErrorKind {
     PermissionDenied,
     AlreadyExists,
     DirectoryNotEmpty,
+    BrokenPipe,
     ConnectionRefused,
     ConnectionReset,
     ConnectionAborted,
@@ -23,6 +24,7 @@ pub enum IoErrorKind {
     AddrNotAvailable,
     HostNotFound,
     TimedOut,
+    OperationCanceled,
     WouldBlock,
     Interrupted,
     AuthenticationFailed,
@@ -59,8 +61,10 @@ impl IoError {
             5 | 10013 => IoErrorKind::PermissionDenied,
             80 | 183 => IoErrorKind::AlreadyExists,
             87 | 10022 => IoErrorKind::InvalidInput,
+            109 | 232 => IoErrorKind::BrokenPipe,
             145 => IoErrorKind::DirectoryNotEmpty,
             258 | 10060 => IoErrorKind::TimedOut,
+            1113 => IoErrorKind::InvalidData,
             10004 => IoErrorKind::Interrupted,
             10035 => IoErrorKind::WouldBlock,
             10048 => IoErrorKind::AddrInUse,
@@ -105,6 +109,12 @@ impl fmt::Display for IoError {
 }
 
 impl core::error::Error for IoError {}
+
+impl From<dotrs_async::OperationCanceledError> for IoError {
+    fn from(_: dotrs_async::OperationCanceledError) -> Self {
+        Self::new(IoErrorKind::OperationCanceled, "操作はキャンセルされました")
+    }
+}
 
 /// シーク基準位置（.NET の SeekOrigin に相当）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,6 +10,7 @@ mod diagnostics;
 mod env;
 mod guid;
 mod io;
+mod process;
 mod random;
 mod text_json;
 mod time;
@@ -32,6 +33,10 @@ pub mod System {
 
     pub mod Diagnostics {
         pub use crate::diagnostics::Stopwatch;
+        pub use crate::process::{
+            ChildStderr, ChildStdin, ChildStdout, ExitStatus, Process, ProcessEncoding,
+            ProcessOutput, ProcessStartInfo, Stdio,
+        };
     }
 
     pub mod IO {

@@ -20,7 +20,7 @@ pub mod System {
 
     pub mod Threading {
         pub use dotrs_core::System::Threading::*;
-        pub use dotrs_pal::{sleep_ms, spawn_thread, Condvar, Mutex, MutexGuard, ThreadHandle};
+        pub use dotrs_pal::{Condvar, Mutex, MutexGuard, ThreadHandle, sleep_ms, spawn_thread};
     }
 }
 
@@ -77,14 +77,16 @@ pub mod prelude {
     pub use alloc::{format, vec};
 
     pub use crate::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
-    pub use crate::System::Diagnostics::Stopwatch;
-    pub use crate::System::Text::Json::*;
-    pub use crate::System::Threading::{
-        block_on, CancellationToken, CancellationTokenSource, Task,
+    pub use crate::System::Diagnostics::{
+        Process, ProcessEncoding, ProcessStartInfo, Stdio, Stopwatch,
     };
     pub use crate::System::IO::{
         AsPath, AsyncRead, AsyncWrite, Cursor, Directory, File, IoError, IoErrorKind, IoResult,
         Path, PathBuf, Read, Seek, SeekFrom, Write,
+    };
+    pub use crate::System::Text::Json::*;
+    pub use crate::System::Threading::{
+        CancellationToken, CancellationTokenSource, Task, block_on,
     };
     pub use crate::System::{Console, Environment, Guid, Random, TimeSpan, UtcDateTime};
 

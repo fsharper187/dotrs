@@ -19,6 +19,7 @@ mod http_test;
 mod io_test;
 mod json_test;
 mod net_test;
+mod process_test;
 mod tls_test;
 
 #[panic_handler]
@@ -154,6 +155,12 @@ fn test_collections() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mainCRTStartup() -> ! {
+    let boot_args = dotrs_core::System::Environment::args();
+    if boot_args.get(1).map(alloc::string::String::as_str) == Some("--dotrs-child-mode") {
+        let code = process_test::run_child_mode(&boot_args[2..]);
+        dotrs_pal::exit_process(code);
+    }
+
     Console::write_line("dotrs 動作検証テストを開始します...");
     Console::write_line("PASS: System::Console::write_line");
 
@@ -303,5 +310,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     http_client_test::run();
     json_test::run();
     facade_test::run();
+    process_test::run();
     dotrs_pal::exit_process(0);
 }
