@@ -7,6 +7,7 @@ use core::fmt;
 use core::net::SocketAddr;
 use core::time::Duration;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
+use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize};
 use dotrs_pal::Mutex;
 
 use super::http1::{
@@ -651,6 +652,69 @@ impl HttpClient {
         self.send(req)
     }
 
+    /// GET を同期実行し、成功ステータスを確認したうえで JSON レスポンスを型 `T` へ変換します（.NET の `GetFromJson` 相当）。
+    pub fn get_json<T: JsonDeserialize>(&self, uri: &str) -> HttpResult<T> {
+        let res = self.get(uri)?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    /// 値を JSON として同期 POST 送信し、`HttpResponseMessage` を返します（.NET の `PostAsJson` 相当）。
+    pub fn post_as_json<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.post(uri, HttpContent::from_json(value)?)
+    }
+
+    /// 値を JSON として同期 POST 送信し、成功確認後にレスポンス JSON を型 `Res` へ変換して返します。
+    pub fn post_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.post_as_json(uri, value)?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    pub fn put_as_json<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.put(uri, HttpContent::from_json(value)?)
+    }
+
+    pub fn put_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.put_as_json(uri, value)?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    pub fn patch_as_json<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.patch(uri, HttpContent::from_json(value)?)
+    }
+
+    pub fn patch_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.patch_as_json(uri, value)?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
     // ========================================================================
     // 非同期 API
     // ========================================================================
@@ -733,6 +797,69 @@ impl HttpClient {
     pub async fn head_async(&self, uri: &str) -> HttpResult<HttpResponseMessage> {
         let req = self.new_request(HttpMethod::Head, uri)?;
         self.send_async(req).await
+    }
+
+    /// GET を非同期実行し、成功ステータスを確認したうえで JSON レスポンスを型 `T` へ変換します（.NET の `GetFromJsonAsync` 相当）。
+    pub async fn get_json_async<T: JsonDeserialize>(&self, uri: &str) -> HttpResult<T> {
+        let res = self.get_async(uri).await?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    /// 値を JSON として非同期 POST 送信し、`HttpResponseMessage` を返します（.NET の `PostAsJsonAsync` 相当）。
+    pub async fn post_as_json_async<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.post_async(uri, HttpContent::from_json(value)?).await
+    }
+
+    /// 値を JSON として非同期 POST 送信し、成功確認後にレスポンス JSON を型 `Res` へ変換して返します。
+    pub async fn post_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.post_as_json_async(uri, value).await?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    pub async fn put_as_json_async<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.put_async(uri, HttpContent::from_json(value)?).await
+    }
+
+    pub async fn put_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.put_as_json_async(uri, value).await?;
+        res.ensure_success_status_code()?;
+        res.json()
+    }
+
+    pub async fn patch_as_json_async<T: JsonSerialize + ?Sized>(
+        &self,
+        uri: &str,
+        value: &T,
+    ) -> HttpResult<HttpResponseMessage> {
+        self.patch_async(uri, HttpContent::from_json(value)?).await
+    }
+
+    pub async fn patch_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
+        &self,
+        uri: &str,
+        value: &Req,
+    ) -> HttpResult<Res> {
+        let res = self.patch_as_json_async(uri, value).await?;
+        res.ensure_success_status_code()?;
+        res.json()
     }
 
     // ========================================================================

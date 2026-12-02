@@ -11,7 +11,13 @@ mod env;
 mod guid;
 mod io;
 mod random;
+mod text_json;
 mod time;
+
+#[doc(hidden)]
+pub mod __json_private {
+    pub use alloc::vec::Vec;
+}
 
 pub mod System {
     pub use crate::console::Console;
@@ -23,13 +29,23 @@ pub mod System {
     pub mod Collections {
         pub use crate::collections::*;
     }
+
     pub mod Diagnostics {
         pub use crate::diagnostics::Stopwatch;
     }
-    pub mod Threading {
-        pub use dotrs_async::*;
-    }
+
     pub mod IO {
         pub use crate::io::*;
+    }
+
+    pub mod Text {
+        pub mod Json {
+            pub use crate::text_json::*;
+            pub use crate::{impl_json_struct, json};
+        }
+    }
+
+    pub mod Threading {
+        pub use dotrs_async::*;
     }
 }

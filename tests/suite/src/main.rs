@@ -16,6 +16,7 @@ mod env_test;
 mod http_client_test;
 mod http_test;
 mod io_test;
+mod json_test;
 mod net_test;
 mod tls_test;
 
@@ -299,5 +300,6 @@ pub extern "C" fn mainCRTStartup() -> ! {
     tls_test::run();
     http_test::run();
     http_client_test::run();
+    json_test::run();
     dotrs_pal::exit_process(0);
 }
