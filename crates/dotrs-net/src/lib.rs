@@ -6,16 +6,31 @@ extern crate alloc;
 
 mod addr;
 mod dns;
+mod http;
 mod tcp;
 mod tls;
+mod uri;
 
 pub mod System {
+    pub use crate::uri::{Uri, UriError};
+
     pub mod Net {
         pub use crate::addr::{AddrTarget, ToSocketAddrs};
         pub use crate::dns::Dns;
         pub use core::net::{
             AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6,
         };
+
+        pub mod Http {
+            pub use crate::http::http1::{
+                Http1Options, read_response, read_response_async, write_request,
+                write_request_async,
+            };
+            pub use crate::http::{
+                HeaderValues, HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage,
+                HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+            };
+        }
 
         pub mod Security {
             pub use crate::tls::{SslProtocols, TlsClientConfig, TlsServerConfig, TlsStream};
