@@ -8,6 +8,7 @@ members = [
     "crates/dotrs",
     "tests/runner",
     "tests/suite",
+    "tools/setup-wsl",
 ]
 default-members = [
     "crates/dotrs-pal",

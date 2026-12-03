@@ -1,5 +1,6 @@
 [alias]
 test-all = "run --manifest-path tests/runner/Cargo.toml --"
+setup-wsl = "run -p dotrs-setup-wsl --"
 
 [build]
 rustflags = ["-D", "warnings"]

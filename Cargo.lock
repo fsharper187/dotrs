@@ -40,6 +40,13 @@ name = "dotrs-pal"
 version = "0.1.0"
 
 [[package]]
+name = "dotrs-setup-wsl"
+version = "0.1.0"
+dependencies = [
+ "dotrs",
+]
+
+[[package]]
 name = "dotrs-test-runner"
 version = "0.1.0"
 
