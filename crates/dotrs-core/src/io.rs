@@ -5,8 +5,8 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
-use dotrs_pal::Mutex;
 use dotrs_pal::fs::{self, FileOpenMode, RawFile};
+use dotrs_pal::{Mutex, PalErrorKind};
 
 /// 入出力エラーの分類
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,25 +56,25 @@ impl IoError {
     }
 
     pub const fn from_os_error(code: u32) -> Self {
-        let kind = match code {
-            2 | 3 => IoErrorKind::NotFound,
-            5 | 10013 => IoErrorKind::PermissionDenied,
-            80 | 183 => IoErrorKind::AlreadyExists,
-            87 | 10022 => IoErrorKind::InvalidInput,
-            109 | 232 => IoErrorKind::BrokenPipe,
-            145 => IoErrorKind::DirectoryNotEmpty,
-            258 | 10060 => IoErrorKind::TimedOut,
-            1113 => IoErrorKind::InvalidData,
-            10004 => IoErrorKind::Interrupted,
-            10035 => IoErrorKind::WouldBlock,
-            10048 => IoErrorKind::AddrInUse,
-            10049 => IoErrorKind::AddrNotAvailable,
-            10053 => IoErrorKind::ConnectionAborted,
-            10054 => IoErrorKind::ConnectionReset,
-            10057 => IoErrorKind::NotConnected,
-            10061 => IoErrorKind::ConnectionRefused,
-            11001..=11004 => IoErrorKind::HostNotFound,
-            _ => IoErrorKind::Other,
+        let kind = match dotrs_pal::classify_os_error(code) {
+            PalErrorKind::NotFound => IoErrorKind::NotFound,
+            PalErrorKind::PermissionDenied => IoErrorKind::PermissionDenied,
+            PalErrorKind::AlreadyExists => IoErrorKind::AlreadyExists,
+            PalErrorKind::DirectoryNotEmpty => IoErrorKind::DirectoryNotEmpty,
+            PalErrorKind::BrokenPipe => IoErrorKind::BrokenPipe,
+            PalErrorKind::ConnectionRefused => IoErrorKind::ConnectionRefused,
+            PalErrorKind::ConnectionReset => IoErrorKind::ConnectionReset,
+            PalErrorKind::ConnectionAborted => IoErrorKind::ConnectionAborted,
+            PalErrorKind::NotConnected => IoErrorKind::NotConnected,
+            PalErrorKind::AddrInUse => IoErrorKind::AddrInUse,
+            PalErrorKind::AddrNotAvailable => IoErrorKind::AddrNotAvailable,
+            PalErrorKind::HostNotFound => IoErrorKind::HostNotFound,
+            PalErrorKind::TimedOut => IoErrorKind::TimedOut,
+            PalErrorKind::WouldBlock => IoErrorKind::WouldBlock,
+            PalErrorKind::Interrupted => IoErrorKind::Interrupted,
+            PalErrorKind::InvalidData => IoErrorKind::InvalidData,
+            PalErrorKind::InvalidInput => IoErrorKind::InvalidInput,
+            PalErrorKind::Other => IoErrorKind::Other,
         };
         Self {
             kind,
@@ -471,11 +471,7 @@ impl AsyncWrite for Cursor<Vec<u8>> {
 // Path / PathBuf / AsPath
 // ============================================================================
 
-#[cfg(target_os = "windows")]
-pub const MAIN_SEPARATOR: char = '\\';
-
-#[cfg(not(target_os = "windows"))]
-pub const MAIN_SEPARATOR: char = '/';
+pub use dotrs_pal::fs::MAIN_SEPARATOR;
 
 fn is_sep_byte(b: u8) -> bool {
     b == b'\\' || b == b'/'
