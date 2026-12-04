@@ -28,6 +28,8 @@ pub mod runtime {
     use alloc::format;
     use core::fmt::Display;
 
+    #[doc(hidden)]
+    pub use dotrs_pal::pal_define_entry;
     pub use dotrs_pal::{exit_process, now_micros};
 
     fn report_exit_error(err: &dyn Display) -> u32 {
@@ -108,19 +110,9 @@ macro_rules! entry {
             $crate::runtime::exit_process(101)
         }
 
-        #[cfg(target_os = "windows")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn mainCRTStartup() -> ! {
-            let code = $crate::runtime::IntoExitCode::into_exit_code($main_fn());
-            $crate::runtime::exit_process(code)
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn _start() -> ! {
-            let code = $crate::runtime::IntoExitCode::into_exit_code($main_fn());
-            $crate::runtime::exit_process(code)
-        }
+        $crate::runtime::pal_define_entry!($crate::runtime::IntoExitCode::into_exit_code(
+            $main_fn()
+        ));
     };
 }
 
@@ -133,20 +125,9 @@ macro_rules! async_entry {
             $crate::runtime::exit_process(101)
         }
 
-        #[cfg(target_os = "windows")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn mainCRTStartup() -> ! {
+        $crate::runtime::pal_define_entry!({
             let result = $crate::System::Threading::block_on($async_main_fn());
-            let code = $crate::runtime::IntoExitCode::into_exit_code(result);
-            $crate::runtime::exit_process(code)
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn _start() -> ! {
-            let result = $crate::System::Threading::block_on($async_main_fn());
-            let code = $crate::runtime::IntoExitCode::into_exit_code(result);
-            $crate::runtime::exit_process(code)
-        }
+            $crate::runtime::IntoExitCode::into_exit_code(result)
+        });
     };
 }
