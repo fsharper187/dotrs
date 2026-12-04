@@ -1,6 +1,6 @@
 use alloc::format;
 use alloc::string::String;
-use dotrs_core::System::IO::{Directory, File, IoErrorKind, Path, Read, Write};
+use dotrs_core::System::IO::{Directory, File, IoErrorKind, MAIN_SEPARATOR, Path, Read, Write};
 use dotrs_core::System::{Console, Environment};
 
 fn check(condition: bool, name: &str) {
@@ -84,12 +84,16 @@ pub fn run() {
     let exe_ok = Environment::current_exe()
         .map(|p| File::exists(&p))
         .unwrap_or(false);
+    let expected_new_line = if MAIN_SEPARATOR == '\\' { "\r\n" } else { "\n" };
+    let new_line_ok = Environment::new_line() == Environment::NEW_LINE
+        && matches!(Environment::NEW_LINE, "\r\n" | "\n")
+        && Environment::NEW_LINE == expected_new_line;
     let sys_ok = Environment::process_id() > 0
         && Environment::processor_count() >= 1
         && Environment::machine_name()
             .map(|n| !n.is_empty())
             .unwrap_or(false)
-        && Environment::new_line() == "\r\n";
+        && new_line_ok;
 
     check(
         cd_ok && marker_ok && restore_ok && missing_cd == Some(IoErrorKind::NotFound),

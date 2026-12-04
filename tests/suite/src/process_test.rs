@@ -2,6 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput};
+use dotrs::System::IO::MAIN_SEPARATOR;
 use dotrs::prelude::*;
 
 fn check(condition: bool, name: &str) {
@@ -228,24 +229,29 @@ pub fn run() {
         "System::Diagnostics::ProcessEncoding (BOMなし UTF-16LE / Shift-JIS 明示変換)",
     );
 
-    // 5. OS PATH 解決・Stdio::Null・create_no_window・存在しないコマンドのエラー判定
-    let cmd_status: ExitStatus = ProcessStartInfo::new("cmd.exe")
-        .raw_args("/c echo discarded & exit /b 7")
+    // 5. OS PATH 解決・Stdio::Null・バックグラウンド起動・存在しないコマンドのエラー判定
+    let shell_info = if MAIN_SEPARATOR == '\\' {
+        ProcessStartInfo::new("cmd.exe")
+            .raw_args("/c echo discarded & exit /b 7")
+            .create_no_window(true)
+    } else {
+        ProcessStartInfo::new("sh").args(["-c", "echo discarded && exit 7"])
+    };
+    let shell_status: ExitStatus = shell_info
         .stdin(Stdio::Null)
         .stdout(Stdio::Null)
         .stderr(Stdio::Null)
-        .create_no_window(true)
         .run()
-        .expect("cmd.exe の起動に失敗しました");
+        .expect("シェルコマンドの起動に失敗しました");
 
-    let not_found_kind = ProcessStartInfo::new("dotrs_missing_executable_99999.exe")
+    let not_found_kind = ProcessStartInfo::new("dotrs_missing_executable_99999")
         .run()
         .err()
         .map(|e| e.kind());
 
     check(
-        cmd_status.code() == 7 && not_found_kind == Some(IoErrorKind::NotFound),
-        "System::Diagnostics::Process (PATH 解決・CREATE_NO_WINDOW・NotFound 判定)",
+        shell_status.code() == 7 && not_found_kind == Some(IoErrorKind::NotFound),
+        "System::Diagnostics::Process (PATH 解決・Stdio::Null・NotFound 判定)",
     );
 
     // 6. 非同期並行実行・タイムアウト監視・CancellationToken 強制終了・Job Object 設定
