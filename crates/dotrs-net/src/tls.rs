@@ -6,8 +6,8 @@ use dotrs_pal::tls::{
     CertificateContext, DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_CERT_EXPIRED,
     SEC_E_CERT_UNKNOWN, SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_MESSAGE_ALTERED,
     SEC_E_OUT_OF_SEQUENCE, SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SP_PROT_TLS1_2_CLIENT,
-    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, SchannelSession,
-    SecurityStatus,
+    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, SecurityStatus,
+    TlsSession,
 };
 
 use crate::System::Net::Sockets::TcpStream;
@@ -135,10 +135,21 @@ fn map_security_status(status: SecurityStatus) -> IoError {
     }
 }
 
-/// OS 標準 TLS（Windows SChannel）で暗号化されたストリーム（.NET の SslStream に相当）
+fn consume_prefix(buf: &mut Vec<u8>, consumed: usize) {
+    if consumed == 0 {
+        return;
+    }
+    if consumed >= buf.len() {
+        buf.clear();
+    } else {
+        buf.drain(..consumed);
+    }
+}
+
+/// OS 標準 TLS で暗号化されたストリーム（.NET の SslStream に相当）
 pub struct TlsStream<S = TcpStream> {
     stream: S,
-    session: SchannelSession,
+    session: TlsSession,
     encrypted_buf: Vec<u8>,
     decrypted_buf: Vec<u8>,
     decrypted_pos: usize,
@@ -190,7 +201,7 @@ impl<S: Read + Write> TlsStream<S> {
         server_name: &str,
         config: &TlsClientConfig,
     ) -> IoResult<Self> {
-        let mut session = SchannelSession::new_client(
+        let mut session = TlsSession::new_client(
             config.verify_certificates,
             config.protocols.to_client_flags(),
         )
@@ -228,7 +239,7 @@ impl<S: Read + Write> TlsStream<S> {
     /// サーバー側としてクライアントからの TLS ハンドシェイクを受け入れます（同期）。
     pub fn accept(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
         let mut session =
-            SchannelSession::new_server(&config.certificate, config.protocols.to_server_flags())
+            TlsSession::new_server(&config.certificate, config.protocols.to_server_flags())
                 .map_err(map_security_status)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_sync(&mut stream, &mut session, None, &mut recv_buf)?;
@@ -246,7 +257,7 @@ impl<S: Read + Write> TlsStream<S> {
 
     fn drive_handshake_sync(
         stream: &mut S,
-        session: &mut SchannelSession,
+        session: &mut TlsSession,
         target_name: Option<&str>,
         recv_buf: &mut Vec<u8>,
     ) -> IoResult<()> {
@@ -275,17 +286,19 @@ impl<S: Read + Write> TlsStream<S> {
                             "TLS ハンドシェイクの途中で接続が切断されました",
                         ));
                     }
-                    recv_buf.extend_from_slice(&chunk[..n]);
+                    let Some(received) = chunk.get(..n) else {
+                        return Err(IoError::new(
+                            IoErrorKind::InvalidData,
+                            "TLS 受信サイズがバッファ長を超えました",
+                        ));
+                    };
+                    recv_buf.extend_from_slice(received);
                 }
                 HandshakeStep::Continue { consumed } => {
-                    if consumed > 0 {
-                        recv_buf.drain(..consumed);
-                    }
+                    consume_prefix(recv_buf, consumed);
                 }
                 HandshakeStep::Complete { consumed } => {
-                    if consumed > 0 {
-                        recv_buf.drain(..consumed);
-                    }
+                    consume_prefix(recv_buf, consumed);
                     return Ok(());
                 }
             }
@@ -322,7 +335,7 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
         server_name: &str,
         config: &TlsClientConfig,
     ) -> IoResult<Self> {
-        let mut session = SchannelSession::new_client(
+        let mut session = TlsSession::new_client(
             config.verify_certificates,
             config.protocols.to_client_flags(),
         )
@@ -362,7 +375,7 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
     /// サーバー側としてクライアントからの非同期 TLS ハンドシェイクを受け入れます。
     pub async fn accept_async(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
         let mut session =
-            SchannelSession::new_server(&config.certificate, config.protocols.to_server_flags())
+            TlsSession::new_server(&config.certificate, config.protocols.to_server_flags())
                 .map_err(map_security_status)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_async(&mut stream, &mut session, None, &mut recv_buf).await?;
@@ -380,7 +393,7 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
 
     async fn drive_handshake_async(
         stream: &mut S,
-        session: &mut SchannelSession,
+        session: &mut TlsSession,
         target_name: Option<&str>,
         recv_buf: &mut Vec<u8>,
     ) -> IoResult<()> {
@@ -409,17 +422,19 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
                             "TLS ハンドシェイクの途中で接続が切断されました",
                         ));
                     }
-                    recv_buf.extend_from_slice(&chunk[..n]);
+                    let Some(received) = chunk.get(..n) else {
+                        return Err(IoError::new(
+                            IoErrorKind::InvalidData,
+                            "TLS 受信サイズがバッファ長を超えました",
+                        ));
+                    };
+                    recv_buf.extend_from_slice(received);
                 }
                 HandshakeStep::Continue { consumed } => {
-                    if consumed > 0 {
-                        recv_buf.drain(..consumed);
-                    }
+                    consume_prefix(recv_buf, consumed);
                 }
                 HandshakeStep::Complete { consumed } => {
-                    if consumed > 0 {
-                        recv_buf.drain(..consumed);
-                    }
+                    consume_prefix(recv_buf, consumed);
                     return Ok(());
                 }
             }
@@ -451,11 +466,14 @@ impl<S: Read + Write> Read for TlsStream<S> {
         }
 
         loop {
-            if self.decrypted_pos < self.decrypted_buf.len() {
-                let available = &self.decrypted_buf[self.decrypted_pos..];
+            if let Some(available) = self.decrypted_buf.get(self.decrypted_pos..)
+                && !available.is_empty()
+            {
                 let amt = buf.len().min(available.len());
-                buf[..amt].copy_from_slice(&available[..amt]);
-                self.decrypted_pos += amt;
+                if let (Some(dst), Some(src)) = (buf.get_mut(..amt), available.get(..amt)) {
+                    dst.copy_from_slice(src);
+                }
+                self.decrypted_pos = self.decrypted_pos.saturating_add(amt);
                 if self.decrypted_pos >= self.decrypted_buf.len() {
                     self.decrypted_buf.clear();
                     self.decrypted_pos = 0;
@@ -474,15 +492,11 @@ impl<S: Read + Write> Read for TlsStream<S> {
                     .map_err(map_security_status)?
                 {
                     DecryptStep::Data { consumed } => {
-                        if consumed > 0 {
-                            self.encrypted_buf.drain(..consumed);
-                        }
+                        consume_prefix(&mut self.encrypted_buf, consumed);
                         continue;
                     }
                     DecryptStep::Renegotiate { consumed } => {
-                        if consumed > 0 {
-                            self.encrypted_buf.drain(..consumed);
-                        }
+                        consume_prefix(&mut self.encrypted_buf, consumed);
                         Self::drive_handshake_sync(
                             &mut self.stream,
                             &mut self.session,
@@ -494,7 +508,7 @@ impl<S: Read + Write> Read for TlsStream<S> {
                     DecryptStep::Closed => {
                         self.encrypted_buf.clear();
                         self.read_closed = true;
-                        return Ok(0);
+                        continue;
                     }
                     DecryptStep::NeedMoreData => {}
                 }
@@ -512,7 +526,13 @@ impl<S: Read + Write> Read for TlsStream<S> {
                     "不完全な TLS レコードの途中で接続が切断されました",
                 ));
             }
-            self.encrypted_buf.extend_from_slice(&chunk[..n]);
+            let Some(received) = chunk.get(..n) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "TLS 受信サイズがバッファ長を超えました",
+                ));
+            };
+            self.encrypted_buf.extend_from_slice(received);
         }
     }
 }
@@ -550,11 +570,14 @@ impl<S: AsyncRead + AsyncWrite> AsyncRead for TlsStream<S> {
         }
 
         loop {
-            if self.decrypted_pos < self.decrypted_buf.len() {
-                let available = &self.decrypted_buf[self.decrypted_pos..];
+            if let Some(available) = self.decrypted_buf.get(self.decrypted_pos..)
+                && !available.is_empty()
+            {
                 let amt = buf.len().min(available.len());
-                buf[..amt].copy_from_slice(&available[..amt]);
-                self.decrypted_pos += amt;
+                if let (Some(dst), Some(src)) = (buf.get_mut(..amt), available.get(..amt)) {
+                    dst.copy_from_slice(src);
+                }
+                self.decrypted_pos = self.decrypted_pos.saturating_add(amt);
                 if self.decrypted_pos >= self.decrypted_buf.len() {
                     self.decrypted_buf.clear();
                     self.decrypted_pos = 0;
@@ -573,15 +596,11 @@ impl<S: AsyncRead + AsyncWrite> AsyncRead for TlsStream<S> {
                     .map_err(map_security_status)?
                 {
                     DecryptStep::Data { consumed } => {
-                        if consumed > 0 {
-                            self.encrypted_buf.drain(..consumed);
-                        }
+                        consume_prefix(&mut self.encrypted_buf, consumed);
                         continue;
                     }
                     DecryptStep::Renegotiate { consumed } => {
-                        if consumed > 0 {
-                            self.encrypted_buf.drain(..consumed);
-                        }
+                        consume_prefix(&mut self.encrypted_buf, consumed);
                         Self::drive_handshake_async(
                             &mut self.stream,
                             &mut self.session,
@@ -594,7 +613,7 @@ impl<S: AsyncRead + AsyncWrite> AsyncRead for TlsStream<S> {
                     DecryptStep::Closed => {
                         self.encrypted_buf.clear();
                         self.read_closed = true;
-                        return Ok(0);
+                        continue;
                     }
                     DecryptStep::NeedMoreData => {}
                 }
@@ -612,7 +631,13 @@ impl<S: AsyncRead + AsyncWrite> AsyncRead for TlsStream<S> {
                     "不完全な TLS レコードの途中で接続が切断されました",
                 ));
             }
-            self.encrypted_buf.extend_from_slice(&chunk[..n]);
+            let Some(received) = chunk.get(..n) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "TLS 受信サイズがバッファ長を超えました",
+                ));
+            };
+            self.encrypted_buf.extend_from_slice(received);
         }
     }
 }
