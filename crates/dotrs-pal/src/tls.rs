@@ -1,28 +1,59 @@
+pub type SecurityStatus = i32;
+
+pub const SEC_E_OK: SecurityStatus = 0;
+pub const SEC_I_CONTINUE_NEEDED: SecurityStatus = 0x0009_0312;
+pub const SEC_I_COMPLETE_NEEDED: SecurityStatus = 0x0009_0313;
+pub const SEC_I_COMPLETE_AND_CONTINUE: SecurityStatus = 0x0009_0314;
+pub const SEC_I_CONTEXT_EXPIRED: SecurityStatus = 0x0009_0317;
+pub const SEC_I_RENEGOTIATE: SecurityStatus = 0x0009_0321;
+
+pub const SEC_E_INVALID_TOKEN: SecurityStatus = 0x8009_0308u32 as i32;
+pub const SEC_E_MESSAGE_ALTERED: SecurityStatus = 0x8009_030Fu32 as i32;
+pub const SEC_E_OUT_OF_SEQUENCE: SecurityStatus = 0x8009_0310u32 as i32;
+pub const SEC_E_INCOMPLETE_MESSAGE: SecurityStatus = 0x8009_0318u32 as i32;
+pub const SEC_E_ISSUING_CA_UNTRUSTED: SecurityStatus = 0x8009_0319u32 as i32;
+pub const SEC_E_WRONG_PRINCIPAL: SecurityStatus = 0x8009_0322u32 as i32;
+pub const SEC_E_UNTRUSTED_ROOT: SecurityStatus = 0x8009_0325u32 as i32;
+pub const SEC_E_CERT_UNKNOWN: SecurityStatus = 0x8009_0327u32 as i32;
+pub const SEC_E_CERT_EXPIRED: SecurityStatus = 0x8009_0328u32 as i32;
+pub const SEC_E_ALGORITHM_MISMATCH: SecurityStatus = 0x8009_0331u32 as i32;
+
+pub const SP_PROT_TLS1_2_SERVER: u32 = 0x0000_0400;
+pub const SP_PROT_TLS1_2_CLIENT: u32 = 0x0000_0800;
+pub const SP_PROT_TLS1_3_SERVER: u32 = 0x0000_1000;
+pub const SP_PROT_TLS1_3_CLIENT: u32 = 0x0000_2000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TlsRole {
+    Client,
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandshakeStep {
+    NeedMoreData,
+    Continue { consumed: usize },
+    Complete { consumed: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecryptStep {
+    NeedMoreData,
+    Data { consumed: usize },
+    Renegotiate { consumed: usize },
+    Closed,
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
+    use super::{
+        DecryptStep, HandshakeStep, SEC_E_INCOMPLETE_MESSAGE, SEC_E_INVALID_TOKEN, SEC_E_OK,
+        SEC_I_COMPLETE_AND_CONTINUE, SEC_I_COMPLETE_NEEDED, SEC_I_CONTEXT_EXPIRED,
+        SEC_I_CONTINUE_NEEDED, SEC_I_RENEGOTIATE, SecurityStatus, TlsRole,
+    };
     use alloc::vec::Vec;
     use core::ffi::c_void;
     use core::mem::size_of;
-
-    pub type SecurityStatus = i32;
-
-    pub const SEC_E_OK: SecurityStatus = 0;
-    pub const SEC_I_CONTINUE_NEEDED: SecurityStatus = 0x0009_0312;
-    pub const SEC_I_COMPLETE_NEEDED: SecurityStatus = 0x0009_0313;
-    pub const SEC_I_COMPLETE_AND_CONTINUE: SecurityStatus = 0x0009_0314;
-    pub const SEC_I_CONTEXT_EXPIRED: SecurityStatus = 0x0009_0317;
-    pub const SEC_I_RENEGOTIATE: SecurityStatus = 0x0009_0321;
-
-    pub const SEC_E_INVALID_TOKEN: SecurityStatus = 0x8009_0308u32 as i32;
-    pub const SEC_E_MESSAGE_ALTERED: SecurityStatus = 0x8009_030Fu32 as i32;
-    pub const SEC_E_OUT_OF_SEQUENCE: SecurityStatus = 0x8009_0310u32 as i32;
-    pub const SEC_E_INCOMPLETE_MESSAGE: SecurityStatus = 0x8009_0318u32 as i32;
-    pub const SEC_E_ISSUING_CA_UNTRUSTED: SecurityStatus = 0x8009_0319u32 as i32;
-    pub const SEC_E_WRONG_PRINCIPAL: SecurityStatus = 0x8009_0322u32 as i32;
-    pub const SEC_E_UNTRUSTED_ROOT: SecurityStatus = 0x8009_0325u32 as i32;
-    pub const SEC_E_CERT_UNKNOWN: SecurityStatus = 0x8009_0327u32 as i32;
-    pub const SEC_E_CERT_EXPIRED: SecurityStatus = 0x8009_0328u32 as i32;
-    pub const SEC_E_ALGORITHM_MISMATCH: SecurityStatus = 0x8009_0331u32 as i32;
 
     const SECBUFFER_VERSION: u32 = 0;
     const SECBUFFER_EMPTY: u32 = 0;
@@ -71,11 +102,6 @@ mod windows {
     const SCH_USE_STRONG_CRYPTO: u32 = 0x0040_0000;
 
     const SCHANNEL_SHUTDOWN: u32 = 1;
-
-    pub const SP_PROT_TLS1_2_SERVER: u32 = 0x0000_0400;
-    pub const SP_PROT_TLS1_2_CLIENT: u32 = 0x0000_0800;
-    pub const SP_PROT_TLS1_3_SERVER: u32 = 0x0000_1000;
-    pub const SP_PROT_TLS1_3_CLIENT: u32 = 0x0000_2000;
 
     const X509_ASN_ENCODING: u32 = 0x0000_0001;
     const CERT_X500_NAME_STR: u32 = 3;
@@ -370,27 +396,6 @@ mod windows {
                 self.ptr = core::ptr::null();
             }
         }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum TlsRole {
-        Client,
-        Server,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum HandshakeStep {
-        NeedMoreData,
-        Continue { consumed: usize },
-        Complete { consumed: usize },
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum DecryptStep {
-        NeedMoreData,
-        Data { consumed: usize },
-        Renegotiate { consumed: usize },
-        Closed,
     }
 
     /// Windows SChannel 暗号化セッションのステートマシン（I/O 非依存）
@@ -960,11 +965,615 @@ mod windows {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{
+        DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_INVALID_TOKEN,
+        SEC_E_UNTRUSTED_ROOT, SP_PROT_TLS1_2_CLIENT, SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT,
+        SP_PROT_TLS1_3_SERVER, SecurityStatus, TlsRole,
+    };
+    use alloc::vec::Vec;
+    use core::ffi::{c_char, c_int, c_long, c_void};
+
+    const EIO: u32 = 5;
+    const EINVAL: u32 = 22;
+
+    const EVP_PKEY_EC: c_int = 408;
+    const NID_X9_62_PRIME256V1: c_int = 415;
+    const X509_VERSION_3: c_long = 2;
+    const MBSTRING_UTF8: c_int = 0x1000;
+    const MBSTRING_ASC: c_int = 0x1001;
+    const NID_SUBJECT_ALT_NAME: c_int = 85;
+    const CERT_NOT_BEFORE_OFFSET_SECS: c_long = -60;
+    const CERT_NOT_AFTER_OFFSET_SECS: c_long = 86_400;
+
+    const SSL_CTRL_SET_MIN_PROTO_VERSION: c_int = 123;
+    const SSL_CTRL_SET_MAX_PROTO_VERSION: c_int = 124;
+    const TLS1_2_VERSION: c_long = 0x0303;
+    const TLS1_3_VERSION: c_long = 0x0304;
+    const SSL_VERIFY_NONE: c_int = 0x00;
+    const SSL_VERIFY_PEER: c_int = 0x01;
+
+    #[repr(C)]
+    struct EvpPkey {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct EvpPkeyCtx {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct EvpMd {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct X509 {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct X509Name {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct X509Extension {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct Asn1Integer {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct Asn1Time {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct SslMethod {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    struct SslCtx {
+        _private: [u8; 0],
+    }
+
+    type VerifyCallback = Option<unsafe extern "C" fn(c_int, *mut c_void) -> c_int>;
+
+    mod ffi {
+        use super::{
+            Asn1Integer, Asn1Time, EvpMd, EvpPkey, EvpPkeyCtx, SslCtx, SslMethod, VerifyCallback,
+            X509, X509Extension, X509Name,
+        };
+        use core::ffi::{c_char, c_int, c_long, c_uchar, c_void};
+
+        #[link(name = "ssl")]
+        #[link(name = "crypto")]
+        unsafe extern "C" {
+            pub fn ERR_clear_error();
+
+            pub fn EVP_PKEY_CTX_new_id(id: c_int, e: *mut c_void) -> *mut EvpPkeyCtx;
+            pub fn EVP_PKEY_CTX_free(ctx: *mut EvpPkeyCtx);
+            pub fn EVP_PKEY_keygen_init(ctx: *mut EvpPkeyCtx) -> c_int;
+            pub fn EVP_PKEY_CTX_set_ec_paramgen_curve_nid(
+                ctx: *mut EvpPkeyCtx,
+                nid: c_int,
+            ) -> c_int;
+            pub fn EVP_PKEY_keygen(ctx: *mut EvpPkeyCtx, ppkey: *mut *mut EvpPkey) -> c_int;
+            pub fn EVP_PKEY_free(pkey: *mut EvpPkey);
+            pub fn EVP_sha256() -> *const EvpMd;
+
+            pub fn X509_new() -> *mut X509;
+            pub fn X509_free(x: *mut X509);
+            pub fn X509_set_version(x: *mut X509, version: c_long) -> c_int;
+            pub fn X509_get_serialNumber(x: *mut X509) -> *mut Asn1Integer;
+            pub fn ASN1_INTEGER_set_int64(a: *mut Asn1Integer, r: i64) -> c_int;
+            pub fn X509_getm_notBefore(x: *const X509) -> *mut Asn1Time;
+            pub fn X509_getm_notAfter(x: *const X509) -> *mut Asn1Time;
+            pub fn X509_gmtime_adj(s: *mut Asn1Time, adj: c_long) -> *mut Asn1Time;
+            pub fn X509_get_subject_name(a: *const X509) -> *mut X509Name;
+            pub fn X509_NAME_add_entry_by_txt(
+                name: *mut X509Name,
+                field: *const c_char,
+                type_: c_int,
+                bytes: *const c_uchar,
+                len: c_int,
+                loc: c_int,
+                set: c_int,
+            ) -> c_int;
+            pub fn X509_set_issuer_name(x: *mut X509, name: *mut X509Name) -> c_int;
+            pub fn X509_set_pubkey(x: *mut X509, pkey: *mut EvpPkey) -> c_int;
+            pub fn X509V3_EXT_conf_nid(
+                conf: *mut c_void,
+                ctx: *mut c_void,
+                ext_nid: c_int,
+                value: *const c_char,
+            ) -> *mut X509Extension;
+            pub fn X509_add_ext(x: *mut X509, ex: *mut X509Extension, loc: c_int) -> c_int;
+            pub fn X509_EXTENSION_free(ex: *mut X509Extension);
+            pub fn X509_sign(x: *mut X509, pkey: *mut EvpPkey, md: *const EvpMd) -> c_int;
+
+            pub fn TLS_client_method() -> *const SslMethod;
+            pub fn TLS_server_method() -> *const SslMethod;
+            pub fn SSL_CTX_new(meth: *const SslMethod) -> *mut SslCtx;
+            pub fn SSL_CTX_free(ctx: *mut SslCtx);
+            pub fn SSL_CTX_ctrl(
+                ctx: *mut SslCtx,
+                cmd: c_int,
+                larg: c_long,
+                parg: *mut c_void,
+            ) -> c_long;
+            pub fn SSL_CTX_set_default_verify_paths(ctx: *mut SslCtx) -> c_int;
+            pub fn SSL_CTX_set_verify(ctx: *mut SslCtx, mode: c_int, callback: VerifyCallback);
+            pub fn SSL_CTX_use_certificate(ctx: *mut SslCtx, x: *mut X509) -> c_int;
+            pub fn SSL_CTX_use_PrivateKey(ctx: *mut SslCtx, pkey: *mut EvpPkey) -> c_int;
+            pub fn SSL_CTX_check_private_key(ctx: *const SslCtx) -> c_int;
+        }
+    }
+
+    fn clear_openssl_errors() {
+        unsafe {
+            ffi::ERR_clear_error();
+        }
+    }
+
+    struct PkeyCtxGuard(*mut EvpPkeyCtx);
+
+    impl Drop for PkeyCtxGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    ffi::EVP_PKEY_CTX_free(self.0);
+                }
+                self.0 = core::ptr::null_mut();
+            }
+        }
+    }
+
+    struct PkeyGuard(*mut EvpPkey);
+
+    impl PkeyGuard {
+        fn into_raw(mut self) -> *mut EvpPkey {
+            let ptr = self.0;
+            self.0 = core::ptr::null_mut();
+            ptr
+        }
+    }
+
+    impl Drop for PkeyGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    ffi::EVP_PKEY_free(self.0);
+                }
+                self.0 = core::ptr::null_mut();
+            }
+        }
+    }
+
+    struct X509ExtGuard(*mut X509Extension);
+
+    impl Drop for X509ExtGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    ffi::X509_EXTENSION_free(self.0);
+                }
+                self.0 = core::ptr::null_mut();
+            }
+        }
+    }
+
+    fn extract_cn(subject_x500: &str) -> Result<&str, u32> {
+        if subject_x500.as_bytes().contains(&0) {
+            return Err(EINVAL);
+        }
+        for part in subject_x500.split([',', ';']) {
+            if let Some((key, val)) = part.split_once('=')
+                && key.trim().eq_ignore_ascii_case("CN")
+            {
+                let cn = val.trim();
+                if cn.is_empty() {
+                    return Err(EINVAL);
+                }
+                return Ok(cn);
+            }
+        }
+        Err(EINVAL)
+    }
+
+    fn build_san_cstr(cn: &str) -> Vec<u8> {
+        if cn.eq_ignore_ascii_case("localhost") {
+            return b"DNS:localhost,IP:127.0.0.1\0".to_vec();
+        }
+        let valid_dns = !cn.is_empty()
+            && cn
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+        if !valid_dns {
+            return b"DNS:localhost,IP:127.0.0.1\0".to_vec();
+        }
+        let mut out = Vec::with_capacity(4 + cn.len() + 27);
+        out.extend_from_slice(b"DNS:");
+        out.extend_from_slice(cn.as_bytes());
+        out.extend_from_slice(b",DNS:localhost,IP:127.0.0.1\0");
+        out
+    }
+
+    fn generate_serial_number() -> i64 {
+        let mut bytes = [0u8; 8];
+        if !crate::fill_random_bytes(&mut bytes) {
+            return 1;
+        }
+        let positive = (u64::from_be_bytes(bytes) & 0x7FFF_FFFF_FFFF_FFFF) as i64;
+        if positive > 0 { positive } else { 1 }
+    }
+
+    fn generate_ec_p256_key() -> Result<PkeyGuard, u32> {
+        clear_openssl_errors();
+        let ctx_ptr = unsafe { ffi::EVP_PKEY_CTX_new_id(EVP_PKEY_EC, core::ptr::null_mut()) };
+        if ctx_ptr.is_null() {
+            clear_openssl_errors();
+            return Err(EIO);
+        }
+        let ctx_guard = PkeyCtxGuard(ctx_ptr);
+
+        if unsafe { ffi::EVP_PKEY_keygen_init(ctx_guard.0) } <= 0 {
+            clear_openssl_errors();
+            return Err(EIO);
+        }
+        if unsafe { ffi::EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx_guard.0, NID_X9_62_PRIME256V1) }
+            <= 0
+        {
+            clear_openssl_errors();
+            return Err(EIO);
+        }
+
+        let mut pkey: *mut EvpPkey = core::ptr::null_mut();
+        if unsafe { ffi::EVP_PKEY_keygen(ctx_guard.0, &mut pkey) } <= 0 || pkey.is_null() {
+            clear_openssl_errors();
+            return Err(EIO);
+        }
+        Ok(PkeyGuard(pkey))
+    }
+
+    /// テストやローカルサーバー用の自己署名証明書（Drop で自動解放）
+    pub struct CertificateContext {
+        x509: *mut X509,
+        pkey: *mut EvpPkey,
+    }
+
+    // 生成後の X509 / EVP_PKEY は不変であり、OpenSSL 3.x の SSL_CTX_use_* は
+    // 内部のアトミック参照カウントを加算するのみのためスレッド間で安全に共有できる。
+    unsafe impl Send for CertificateContext {}
+    unsafe impl Sync for CertificateContext {}
+
+    impl CertificateContext {
+        /// X.500 識別名（例: `"CN=localhost"`）から自己署名証明書を生成します。
+        pub fn create_self_signed(subject_x500: &str) -> Result<Self, u32> {
+            let cn = extract_cn(subject_x500)?;
+            let cn_len = c_int::try_from(cn.len()).map_err(|_| EINVAL)?;
+            let pkey_guard = generate_ec_p256_key()?;
+
+            let x509 = unsafe { ffi::X509_new() };
+            if x509.is_null() {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+            let cert = Self {
+                x509,
+                pkey: pkey_guard.into_raw(),
+            };
+
+            if unsafe { ffi::X509_set_version(cert.x509, X509_VERSION_3) } != 1 {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            let serial_ptr = unsafe { ffi::X509_get_serialNumber(cert.x509) };
+            if serial_ptr.is_null()
+                || unsafe { ffi::ASN1_INTEGER_set_int64(serial_ptr, generate_serial_number()) } != 1
+            {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            let not_before = unsafe { ffi::X509_getm_notBefore(cert.x509) };
+            let not_after = unsafe { ffi::X509_getm_notAfter(cert.x509) };
+            if not_before.is_null()
+                || not_after.is_null()
+                || unsafe { ffi::X509_gmtime_adj(not_before, CERT_NOT_BEFORE_OFFSET_SECS) }
+                    .is_null()
+                || unsafe { ffi::X509_gmtime_adj(not_after, CERT_NOT_AFTER_OFFSET_SECS) }.is_null()
+            {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            let subject = unsafe { ffi::X509_get_subject_name(cert.x509) };
+            if subject.is_null() {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+            let str_type = if cn.is_ascii() {
+                MBSTRING_ASC
+            } else {
+                MBSTRING_UTF8
+            };
+            if unsafe {
+                ffi::X509_NAME_add_entry_by_txt(
+                    subject,
+                    b"CN\0".as_ptr() as *const c_char,
+                    str_type,
+                    cn.as_ptr(),
+                    cn_len,
+                    -1,
+                    0,
+                )
+            } != 1
+            {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            if unsafe { ffi::X509_set_issuer_name(cert.x509, subject) } != 1 {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            if unsafe { ffi::X509_set_pubkey(cert.x509, cert.pkey) } != 1 {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            let san = build_san_cstr(cn);
+            let ext_ptr = unsafe {
+                ffi::X509V3_EXT_conf_nid(
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    NID_SUBJECT_ALT_NAME,
+                    san.as_ptr() as *const c_char,
+                )
+            };
+            if ext_ptr.is_null() {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+            let ext_guard = X509ExtGuard(ext_ptr);
+            if unsafe { ffi::X509_add_ext(cert.x509, ext_guard.0, -1) } != 1 {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+            drop(ext_guard);
+
+            let md = unsafe { ffi::EVP_sha256() };
+            if md.is_null() || unsafe { ffi::X509_sign(cert.x509, cert.pkey, md) } <= 0 {
+                clear_openssl_errors();
+                return Err(EIO);
+            }
+
+            Ok(cert)
+        }
+    }
+
+    impl Drop for CertificateContext {
+        fn drop(&mut self) {
+            if !self.x509.is_null() {
+                unsafe {
+                    ffi::X509_free(self.x509);
+                }
+                self.x509 = core::ptr::null_mut();
+            }
+            if !self.pkey.is_null() {
+                unsafe {
+                    ffi::EVP_PKEY_free(self.pkey);
+                }
+                self.pkey = core::ptr::null_mut();
+            }
+        }
+    }
+
+    fn configure_protocol_versions(
+        ctx: *mut SslCtx,
+        enabled_protocols: u32,
+    ) -> Result<(), SecurityStatus> {
+        let (min_ver, max_ver) = if enabled_protocols == 0 {
+            (TLS1_2_VERSION, TLS1_3_VERSION)
+        } else {
+            let allow_12 =
+                (enabled_protocols & (SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_2_SERVER)) != 0;
+            let allow_13 =
+                (enabled_protocols & (SP_PROT_TLS1_3_CLIENT | SP_PROT_TLS1_3_SERVER)) != 0;
+            match (allow_12, allow_13) {
+                (true, true) => (TLS1_2_VERSION, TLS1_3_VERSION),
+                (true, false) => (TLS1_2_VERSION, TLS1_2_VERSION),
+                (false, true) => (TLS1_3_VERSION, TLS1_3_VERSION),
+                (false, false) => return Err(SEC_E_ALGORITHM_MISMATCH),
+            }
+        };
+
+        if unsafe {
+            ffi::SSL_CTX_ctrl(
+                ctx,
+                SSL_CTRL_SET_MIN_PROTO_VERSION,
+                min_ver,
+                core::ptr::null_mut(),
+            )
+        } != 1
+            || unsafe {
+                ffi::SSL_CTX_ctrl(
+                    ctx,
+                    SSL_CTRL_SET_MAX_PROTO_VERSION,
+                    max_ver,
+                    core::ptr::null_mut(),
+                )
+            } != 1
+        {
+            clear_openssl_errors();
+            return Err(SEC_E_ALGORITHM_MISMATCH);
+        }
+        Ok(())
+    }
+
+    /// Linux OpenSSL 3.x TLS 基盤コンテキスト（セッションステートマシンは次チャンクで実装）
+    pub struct SchannelSession {
+        role: TlsRole,
+        verify_certs: bool,
+        ctx: *mut SslCtx,
+    }
+
+    // 各 SchannelSession は独立した SSL_CTX の排他的所有権を持つため、スレッド間移動が安全。
+    unsafe impl Send for SchannelSession {}
+
+    impl SchannelSession {
+        /// クライアント用 OpenSSL コンテキストを初期化します。
+        pub fn new_client(
+            verify_certs: bool,
+            enabled_protocols: u32,
+        ) -> Result<Self, SecurityStatus> {
+            clear_openssl_errors();
+            let method = unsafe { ffi::TLS_client_method() };
+            if method.is_null() {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+            let ctx = unsafe { ffi::SSL_CTX_new(method) };
+            if ctx.is_null() {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+            let session = Self {
+                role: TlsRole::Client,
+                verify_certs,
+                ctx,
+            };
+
+            configure_protocol_versions(session.ctx, enabled_protocols)?;
+
+            if verify_certs {
+                if unsafe { ffi::SSL_CTX_set_default_verify_paths(session.ctx) } != 1 {
+                    clear_openssl_errors();
+                    return Err(SEC_E_UNTRUSTED_ROOT);
+                }
+                unsafe {
+                    ffi::SSL_CTX_set_verify(session.ctx, SSL_VERIFY_PEER, None);
+                }
+            } else {
+                unsafe {
+                    ffi::SSL_CTX_set_verify(session.ctx, SSL_VERIFY_NONE, None);
+                }
+            }
+
+            Ok(session)
+        }
+
+        /// サーバー用 OpenSSL コンテキストを初期化します。
+        pub fn new_server(
+            cert: &CertificateContext,
+            enabled_protocols: u32,
+        ) -> Result<Self, SecurityStatus> {
+            clear_openssl_errors();
+            let method = unsafe { ffi::TLS_server_method() };
+            if method.is_null() {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+            let ctx = unsafe { ffi::SSL_CTX_new(method) };
+            if ctx.is_null() {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+            let session = Self {
+                role: TlsRole::Server,
+                verify_certs: false,
+                ctx,
+            };
+
+            configure_protocol_versions(session.ctx, enabled_protocols)?;
+
+            if unsafe { ffi::SSL_CTX_use_certificate(session.ctx, cert.x509) } != 1
+                || unsafe { ffi::SSL_CTX_use_PrivateKey(session.ctx, cert.pkey) } != 1
+                || unsafe { ffi::SSL_CTX_check_private_key(session.ctx) } != 1
+            {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+
+            Ok(session)
+        }
+
+        /// TLS ハンドシェイクを 1 ステップ進めます（`step6-08` で本実装予定の仮スタブ）。
+        pub fn step_handshake(
+            &mut self,
+            target_name: Option<&str>,
+            in_data: &[u8],
+            out_token: &mut Vec<u8>,
+        ) -> Result<HandshakeStep, SecurityStatus> {
+            let _ = (
+                self.role,
+                self.verify_certs,
+                target_name,
+                in_data,
+                out_token,
+            );
+            Err(SEC_E_INVALID_TOKEN)
+        }
+
+        /// 平文を暗号化します（`step6-08` で本実装予定の仮スタブ）。
+        pub fn encrypt(
+            &self,
+            plaintext: &[u8],
+            out_record: &mut Vec<u8>,
+        ) -> Result<usize, SecurityStatus> {
+            let _ = (plaintext, out_record);
+            Err(SEC_E_INVALID_TOKEN)
+        }
+
+        /// 受信済み暗号化データを復号します（`step6-08` で本実装予定の仮スタブ）。
+        pub fn decrypt(
+            &self,
+            in_data: &[u8],
+            out_plaintext: &mut Vec<u8>,
+        ) -> Result<DecryptStep, SecurityStatus> {
+            let _ = (in_data, out_plaintext);
+            Err(SEC_E_INVALID_TOKEN)
+        }
+
+        /// TLS `close_notify` アラートトークンを生成します（`step6-08` で本実装予定の仮スタブ）。
+        pub fn build_shutdown_token(
+            &mut self,
+            out_token: &mut Vec<u8>,
+        ) -> Result<(), SecurityStatus> {
+            let _ = out_token;
+            Err(SEC_E_INVALID_TOKEN)
+        }
+
+        /// ネゴシエートされた TLS プロトコルフラグを返します（`step6-08` で本実装予定の仮スタブ）。
+        pub fn negotiated_protocol(&self) -> Option<u32> {
+            None
+        }
+    }
+
+    impl Drop for SchannelSession {
+        fn drop(&mut self) {
+            if !self.ctx.is_null() {
+                unsafe {
+                    ffi::SSL_CTX_free(self.ctx);
+                }
+                self.ctx = core::ptr::null_mut();
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
-pub use windows::{
-    CertificateContext, DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_CERT_EXPIRED,
-    SEC_E_CERT_UNKNOWN, SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_MESSAGE_ALTERED,
-    SEC_E_OUT_OF_SEQUENCE, SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SP_PROT_TLS1_2_CLIENT,
-    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, SchannelSession,
-    SecurityStatus, TlsRole,
-};
+pub use windows::{CertificateContext, SchannelSession};
+
+#[cfg(target_os = "linux")]
+pub use linux::{CertificateContext, SchannelSession};
