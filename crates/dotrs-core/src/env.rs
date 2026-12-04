@@ -10,11 +10,7 @@ pub struct Environment;
 
 impl Environment {
     /// 現在のプラットフォームの標準改行文字列（.NET の Environment.NewLine に相当）。
-    #[cfg(target_os = "windows")]
-    pub const NEW_LINE: &'static str = "\r\n";
-
-    #[cfg(not(target_os = "windows"))]
-    pub const NEW_LINE: &'static str = "\n";
+    pub const NEW_LINE: &'static str = dotrs_pal::env::NEW_LINE;
 
     pub const fn new_line() -> &'static str {
         Self::NEW_LINE
