@@ -4,3 +4,13 @@ setup-wsl = "run -p dotrs-setup-wsl --"
 
 [build]
 rustflags = ["-D", "warnings"]
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+rustflags = ["-D", "warnings"]
+
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-D", "warnings", "-C", "target-feature=-crt-static"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-D", "warnings", "-C", "target-feature=-crt-static"]
