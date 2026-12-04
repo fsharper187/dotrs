@@ -1,5 +1,6 @@
 #![no_std]
 #![no_main]
+#![forbid(unsafe_code)]
 #![windows_subsystem = "console"]
 
 extern crate alloc;
@@ -8,7 +9,6 @@ mod core_tests;
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::panic::PanicInfo;
 use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::Console;
 use dotrs_pal::{Condvar, Mutex, ThreadHandle};
@@ -21,11 +21,6 @@ mod json_test;
 mod net_test;
 mod process_test;
 mod tls_test;
-
-#[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    dotrs_pal::exit_process(101);
-}
 
 fn assert_true(condition: bool, name: &str) {
     if !condition {
@@ -153,12 +148,11 @@ fn test_collections() {
     );
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn mainCRTStartup() -> ! {
+fn suite_main() -> u32 {
     let boot_args = dotrs_core::System::Environment::args();
     if boot_args.get(1).map(alloc::string::String::as_str) == Some("--dotrs-child-mode") {
-        let code = process_test::run_child_mode(&boot_args[2..]);
-        dotrs_pal::exit_process(code);
+        let child_args = boot_args.get(2..).unwrap_or(&[]);
+        return process_test::run_child_mode(child_args);
     }
 
     Console::write_line("dotrs 動作検証テストを開始します...");
@@ -192,7 +186,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
                 *guard += 1;
             }
         });
-        assert_true(handle.is_some(), "OSスレッド生成 (CreateThread)");
+        assert_true(handle.is_some(), "OSスレッド生成 (spawn_thread)");
         if let Some(h) = handle {
             handles.push(h);
         }
@@ -200,10 +194,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
     for h in handles {
         assert_true(h.join(), "OSスレッド完了待機 (join)");
     }
-    assert_true(
-        *counter.lock() == 400,
-        "マルチスレッド排他制御 (SRWLOCK / Mutex)",
-    );
+    assert_true(*counter.lock() == 400, "マルチスレッド排他制御 (Mutex)");
 
     // 4. 待機通知 (Condvar) とスリープのテスト
     let signal = Arc::new((Mutex::new(false), Condvar::new()));
@@ -231,7 +222,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
     }
     assert_true(
         *signal.0.lock() && after > before,
-        "スレッド間待機・通知 (CONDITION_VARIABLE)",
+        "スレッド間待機・通知 (Condvar)",
     );
 
     // 5. block_on と Task::run による並列実行・await のテスト
@@ -311,5 +302,7 @@ pub extern "C" fn mainCRTStartup() -> ! {
     json_test::run();
     facade_test::run();
     process_test::run();
-    dotrs_pal::exit_process(0);
+    0
 }
+
+dotrs::entry!(suite_main);

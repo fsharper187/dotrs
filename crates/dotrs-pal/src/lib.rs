@@ -590,6 +590,13 @@ mod linux {
     #[cfg(target_arch = "aarch64")]
     const SYS_FUTEX: c_long = 98;
 
+    const DEFAULT_THREAD_STACK_SIZE: usize = 2 * 1024 * 1024;
+
+    #[repr(C, align(16))]
+    struct PthreadAttr {
+        _opaque: [u8; 128],
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Timespec {
@@ -613,9 +620,12 @@ mod linux {
         fn malloc(size: usize) -> *mut c_void;
         fn posix_memalign(memptr: *mut *mut c_void, alignment: usize, size: usize) -> i32;
         fn free(ptr: *mut c_void);
+        fn pthread_attr_init(attr: *mut PthreadAttr) -> i32;
+        fn pthread_attr_destroy(attr: *mut PthreadAttr) -> i32;
+        fn pthread_attr_setstacksize(attr: *mut PthreadAttr, stacksize: usize) -> i32;
         fn pthread_create(
             thread: *mut Pthread,
-            attr: *const c_void,
+            attr: *const PthreadAttr,
             start_routine: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
             arg: *mut c_void,
         ) -> i32;
@@ -686,6 +696,16 @@ mod linux {
 
     #[global_allocator]
     static GLOBAL_ALLOCATOR: LinuxLibcAllocator = LinuxLibcAllocator;
+
+    /// `panic = "abort"` 下でビルド済み `liballoc` が参照する DWARF EH パーソナリティ関数スタブ
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rust_eh_personality() {}
+
+    /// `panic = "abort"` 下でビルド済み `liballoc` の到達不能クリーンアップパッドが参照するアンワインド再開スタブ
+    #[unsafe(no_mangle)]
+    pub extern "C" fn _Unwind_Resume() -> ! {
+        exit_process(101)
+    }
 
     /// 標準出力へバイト列をすべて書き込みます。
     pub fn write_stdout(bytes: &[u8]) -> bool {
@@ -823,9 +843,20 @@ mod linux {
             core::ptr::null_mut()
         }
 
+        let mut attr = PthreadAttr {
+            _opaque: [0u8; 128],
+        };
+        if unsafe { pthread_attr_init(&mut attr) } != 0 {
+            return None;
+        }
+        let _ = unsafe { pthread_attr_setstacksize(&mut attr, DEFAULT_THREAD_STACK_SIZE) };
+
         let raw = Box::into_raw(Box::new(f)) as *mut c_void;
         let mut thread: Pthread = 0;
-        let rc = unsafe { pthread_create(&mut thread, core::ptr::null(), thread_entry::<F>, raw) };
+        let rc = unsafe { pthread_create(&mut thread, &attr, thread_entry::<F>, raw) };
+        unsafe {
+            pthread_attr_destroy(&mut attr);
+        }
         if rc != 0 {
             unsafe { drop(Box::from_raw(raw as *mut F)) };
             None

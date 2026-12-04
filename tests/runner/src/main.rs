@@ -1,22 +1,35 @@
-use std::io::Write;
+use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-// ビルド時間の許容上限（必要に応じて調整してください）
 const MAX_BUILD_DURATION: Duration = Duration::from_secs(5);
+const TEST_ARGS: [&str; 2] = ["--mode=test", "日本語引数 空白入り"];
+const RUNNER_ENV_KEY: &str = "DOTRS_RUNNER_ENV";
+const RUNNER_ENV_VAL: &str = "from_runner_OK";
+const STDIN_PAYLOAD: &[u8] =
+    "1行目:標準入力テスト\r\n2行目:非同期読み取り\n3行目:Readトレイト経由".as_bytes();
 
-fn main() -> ExitCode {
-    println!("=== [1/2] Windows ビルド＆所要時間計測 ===");
+fn local_suite_binary_path(bin_name: &str) -> PathBuf {
+    let base = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from("target"),
+    };
+    base.join("debug").join(bin_name)
+}
+
+fn measure_build(label: &str, cmd: &mut Command) -> Result<Duration, String> {
     let start = Instant::now();
-    let build_status = Command::new("cargo")
-        .args(["build", "-p", "dotrs-test-suite"])
+    let status = cmd
         .status()
-        .expect("cargo build の起動に失敗しました");
+        .map_err(|e| format!("[{label}] cargo build の起動に失敗しました: {e}"))?;
     let elapsed = start.elapsed();
 
-    if !build_status.success() {
-        eprintln!("FAIL: ビルドに失敗しました");
-        return ExitCode::FAILURE;
+    if !status.success() {
+        return Err(format!(
+            "[{label}] ビルドに失敗しました (code: {:?})",
+            status.code()
+        ));
     }
 
     println!(
@@ -24,58 +37,476 @@ fn main() -> ExitCode {
         elapsed.as_secs_f64(),
         MAX_BUILD_DURATION.as_secs_f64()
     );
-    assert!(
-        elapsed <= MAX_BUILD_DURATION,
-        "ビルド時間が許容上限 ({:.1}秒) を超過しました: {:.3}秒",
-        MAX_BUILD_DURATION.as_secs_f64(),
-        elapsed.as_secs_f64()
-    );
+    if elapsed > MAX_BUILD_DURATION {
+        return Err(format!(
+            "[{label}] ビルド時間が許容上限 ({:.1}秒) を超過しました: {:.3}秒（初回コールドキャッシュの場合は再実行して通常イテレーション時間を確認してください）",
+            MAX_BUILD_DURATION.as_secs_f64(),
+            elapsed.as_secs_f64()
+        ));
+    }
 
-    println!("\n=== [2/2] 実機バイナリ (#![no_std]) テスト実行 ===");
-    let mut child = Command::new("target/debug/dotrs-test-suite.exe")
-        .args(["--mode=test", "日本語引数 空白入り"])
-        .env("DOTRS_RUNNER_ENV", "from_runner_OK")
+    Ok(elapsed)
+}
+
+fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<(), String> {
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("テストバイナリの起動に失敗しました");
+        .map_err(|e| format!("[{label}] テストバイナリの起動に失敗しました: {e}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(
-                "1行目:標準入力テスト\r\n2行目:非同期読み取り\n3行目:Readトレイト経由".as_bytes(),
-            )
-            .expect("標準入力への書き込みに失敗しました");
+        if let Err(e) = stdin.write_all(STDIN_PAYLOAD)
+            && e.kind() != ErrorKind::BrokenPipe
+        {
+            return Err(format!("[{label}] 標準入力への書き込みに失敗しました: {e}"));
+        }
+        if let Err(e) = stdin.flush()
+            && e.kind() != ErrorKind::BrokenPipe
+        {
+            return Err(format!("[{label}] 標準入力のフラッシュに失敗しました: {e}"));
+        }
     }
 
     let output = child
         .wait_with_output()
-        .expect("テストバイナリの完了待機に失敗しました");
+        .map_err(|e| format!("[{label}] テストバイナリの完了待機に失敗しました: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    print!("{}", stdout);
+    print!("{stdout}");
 
-    assert!(
-        output.status.success(),
-        "テストバイナリが異常終了しました (code: {:?})\nstderr: {}",
-        output.status.code(),
-        stderr
-    );
-    assert!(
-        stdout.contains("PASS: System::Console::write_line"),
-        "期待されるコンソール出力が得られませんでした"
-    );
-    assert!(
-        stderr.contains("[STDERR_CHECK:エラー出力テストOK]")
-            && stderr.contains("[STDERR_STREAM_OK]"),
-        "期待される標準エラー出力が得られませんでした: {}",
-        stderr
-    );
+    if !output.status.success() {
+        return Err(format!(
+            "[{label}] テストバイナリが異常終了しました (code: {:?})\nstderr: {stderr}",
+            output.status.code()
+        ));
+    }
+    if stdout.lines().any(|line| line.starts_with("FAIL:")) {
+        return Err(format!("[{label}] 失敗したテスト項目が検出されました"));
+    }
+    if !stdout.contains("PASS: System::Console::write_line") {
+        return Err(format!(
+            "[{label}] 期待されるコンソール出力が得られませんでした"
+        ));
+    }
+    if !stdout
+        .contains("PASS: System::Console::read_line / read_line_async / Stdin (標準入力読み取り)")
+    {
+        return Err(format!(
+            "[{label}] 標準入力・環境変数・引数連携の PASS 出力が得られませんでした"
+        ));
+    }
+    if !stderr.contains("[STDERR_CHECK:エラー出力テストOK]")
+        || !stderr.contains("[STDERR_STREAM_OK]")
+    {
+        return Err(format!(
+            "[{label}] 期待される標準エラー出力が得られませんでした: {stderr}"
+        ));
+    }
 
-    // TODO: Linux (WSL) 対応時はここに `wsl -e cargo ...` の計測・実行を追加します
+    Ok(())
+}
 
-    println!("\nすべての検証が正常に完了しました！");
-    ExitCode::SUCCESS
+#[cfg(target_os = "windows")]
+mod host {
+    use super::{
+        MAX_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS, execute_and_verify_suite,
+        local_suite_binary_path, measure_build,
+    };
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    const DEFAULT_DEBIAN_DISTRO: &str = "dotrs-debian";
+    const DEFAULT_ALPINE_DISTRO: &str = "dotrs-alpine";
+    const DEFAULT_WSL_TARGET_DIR: &str = "/home/dotrs/.cache/dotrs-target";
+
+    struct WslEnvConfig {
+        has_env_file: bool,
+        wsl_workspace_dir: String,
+        primary_distro: String,
+        musl_distro: String,
+        debian_target_dir: String,
+        alpine_target_dir: String,
+    }
+
+    fn windows_path_to_wsl(win_path: &str) -> String {
+        let clean = win_path.strip_prefix(r"\\?\").unwrap_or(win_path);
+        let mut chars = clean.chars();
+        if let (Some(drive), Some(':')) = (chars.next(), chars.next())
+            && drive.is_ascii_alphabetic()
+        {
+            let rest = chars
+                .as_str()
+                .trim_start_matches(['\\', '/'])
+                .replace('\\', "/");
+            let lower = drive.to_ascii_lowercase();
+            if rest.is_empty() {
+                return format!("/mnt/{lower}");
+            }
+            return format!("/mnt/{lower}/{rest}");
+        }
+        clean.replace('\\', "/")
+    }
+
+    fn skip_ws(bytes: &[u8], mut idx: usize) -> usize {
+        while let Some(&b) = bytes.get(idx) {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        idx
+    }
+
+    fn parse_json_string(src: &str, start_quote: usize) -> Option<(String, usize)> {
+        let rest = src.get(start_quote..)?;
+        let mut chars = rest.char_indices();
+        if chars.next()?.1 != '"' {
+            return None;
+        }
+        let mut out = String::new();
+        while let Some((off, ch)) = chars.next() {
+            match ch {
+                '"' => return Some((out, start_quote + off + 1)),
+                '\\' => {
+                    let (_, esc) = chars.next()?;
+                    match esc {
+                        '"' => out.push('"'),
+                        '\\' => out.push('\\'),
+                        '/' => out.push('/'),
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        other => out.push(other),
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        None
+    }
+
+    fn find_field_value_start(obj: &str, key: &str) -> Option<usize> {
+        let bytes = obj.as_bytes();
+        let mut idx = skip_ws(bytes, 0);
+        if bytes.get(idx) != Some(&b'{') {
+            return None;
+        }
+        idx += 1;
+        let mut depth: usize = 1;
+        let mut expect_key = true;
+
+        while let Some(&b) = bytes.get(idx) {
+            if depth == 1 && expect_key {
+                idx = skip_ws(bytes, idx);
+                match bytes.get(idx) {
+                    Some(&b'}') => return None,
+                    Some(&b'"') => {
+                        let (parsed_key, after_key) = parse_json_string(obj, idx)?;
+                        let colon = skip_ws(bytes, after_key);
+                        if bytes.get(colon) != Some(&b':') {
+                            return None;
+                        }
+                        let val_start = skip_ws(bytes, colon + 1);
+                        if parsed_key == key {
+                            return Some(val_start);
+                        }
+                        idx = val_start;
+                        expect_key = false;
+                        continue;
+                    }
+                    _ => return None,
+                }
+            }
+
+            match b {
+                b'"' => {
+                    let (_, after_str) = parse_json_string(obj, idx)?;
+                    idx = after_str;
+                }
+                b'{' | b'[' => {
+                    depth += 1;
+                    idx += 1;
+                }
+                b'}' | b']' => {
+                    depth -= 1;
+                    idx += 1;
+                    if depth == 0 {
+                        return None;
+                    }
+                }
+                b',' if depth == 1 => {
+                    expect_key = true;
+                    idx += 1;
+                }
+                _ => {
+                    idx += 1;
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_object_slice<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+        let start = find_field_value_start(obj, key)?;
+        let bytes = obj.as_bytes();
+        if bytes.get(start) != Some(&b'{') {
+            return None;
+        }
+        let mut idx = start + 1;
+        let mut depth: usize = 1;
+        while let Some(&b) = bytes.get(idx) {
+            match b {
+                b'"' => {
+                    let (_, after_str) = parse_json_string(obj, idx)?;
+                    idx = after_str;
+                }
+                b'{' => {
+                    depth += 1;
+                    idx += 1;
+                }
+                b'}' => {
+                    depth -= 1;
+                    idx += 1;
+                    if depth == 0 {
+                        return obj.get(start..idx);
+                    }
+                }
+                _ => idx += 1,
+            }
+        }
+        None
+    }
+
+    fn extract_string_field(obj: &str, key: &str) -> Option<String> {
+        let start = find_field_value_start(obj, key)?;
+        parse_json_string(obj, start).map(|(val, _)| val)
+    }
+
+    fn load_wsl_config() -> Result<WslEnvConfig, String> {
+        let default_ws = std::env::current_dir()
+            .map(|p| windows_path_to_wsl(&p.to_string_lossy()))
+            .map_err(|e| format!("カレントディレクトリの取得に失敗しました: {e}"))?;
+
+        let mut cfg = WslEnvConfig {
+            has_env_file: false,
+            wsl_workspace_dir: default_ws,
+            primary_distro: String::from(DEFAULT_DEBIAN_DISTRO),
+            musl_distro: String::from(DEFAULT_ALPINE_DISTRO),
+            debian_target_dir: String::from(DEFAULT_WSL_TARGET_DIR),
+            alpine_target_dir: String::from(DEFAULT_WSL_TARGET_DIR),
+        };
+
+        if let Ok(raw) = std::fs::read_to_string("target/wsl-env.json") {
+            cfg.has_env_file = true;
+            if let Some(ws) = extract_string_field(&raw, "wsl_workspace_dir")
+                && !ws.is_empty()
+            {
+                cfg.wsl_workspace_dir = ws;
+            }
+            if let Some(p) = extract_string_field(&raw, "primary_distro")
+                && !p.is_empty()
+            {
+                cfg.primary_distro = p;
+            }
+            if let Some(m) = extract_string_field(&raw, "musl_distro")
+                && !m.is_empty()
+            {
+                cfg.musl_distro = m;
+            }
+            if let Some(envs) = extract_object_slice(&raw, "environments") {
+                if let Some(deb) = extract_object_slice(envs, &cfg.primary_distro)
+                    && let Some(dir) = extract_string_field(deb, "target_dir")
+                    && !dir.is_empty()
+                {
+                    cfg.debian_target_dir = dir;
+                }
+                if let Some(alp) = extract_object_slice(envs, &cfg.musl_distro)
+                    && let Some(dir) = extract_string_field(alp, "target_dir")
+                    && !dir.is_empty()
+                {
+                    cfg.alpine_target_dir = dir;
+                }
+            }
+        } else {
+            println!(
+                "INFO: target/wsl-env.json が未生成のため既定の WSL 構成値を使用します（未構築の場合は `cargo setup-wsl` を実行してください）。"
+            );
+        }
+
+        Ok(cfg)
+    }
+
+    fn shell_single_quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "'\"'\"'"))
+    }
+
+    fn run_wsl_stage(
+        distro: &str,
+        stage_title: &str,
+        label: &str,
+        workspace_dir: &str,
+        target_dir: &str,
+        has_env_file: bool,
+    ) -> Result<Duration, String> {
+        println!("\n=== {stage_title} ===");
+
+        // WSL VM のコールド起動遅延をビルド計測から除外するための事前ウォームアップ
+        let warmup = Command::new("wsl.exe")
+            .env("WSL_UTF8", "1")
+            .args(["-d", distro, "--", "true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        match warmup {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                let err_detail = String::from_utf8_lossy(&out.stderr);
+                if !has_env_file {
+                    return Err(format!(
+                        "target/wsl-env.json が未生成であり、WSL 環境 '{distro}' を起動できませんでした。先に `cargo setup-wsl` を実行して Linux 検証環境を構築してください。\n{err_detail}"
+                    ));
+                }
+                return Err(format!(
+                    "WSL 環境 '{distro}' の起動に失敗しました。`cargo setup-wsl --check` または `cargo setup-wsl` を実行して環境を確認してください。\n{err_detail}"
+                ));
+            }
+            Err(e) => {
+                if !has_env_file {
+                    return Err(format!(
+                        "target/wsl-env.json が未生成であり、WSL 環境 '{distro}' を起動できませんでした ({e})。先に `cargo setup-wsl` を実行してください。"
+                    ));
+                }
+                return Err(format!("wsl.exe による '{distro}' 起動に失敗しました: {e}"));
+            }
+        }
+
+        let build_script = format!(
+            "export PATH=\"$HOME/.cargo/bin:/usr/local/bin:$PATH\" && cd {} && CARGO_TARGET_DIR={} cargo build -p dotrs-test-suite",
+            shell_single_quote(workspace_dir),
+            shell_single_quote(target_dir)
+        );
+        let mut build_cmd = Command::new("wsl.exe");
+        build_cmd
+            .env("WSL_UTF8", "1")
+            .args(["-d", distro, "--", "sh", "-lc", &build_script]);
+        let build_elapsed = measure_build(label, &mut build_cmd)?;
+
+        let suite_bin = format!(
+            "{}/debug/dotrs-test-suite",
+            target_dir.trim_end_matches('/')
+        );
+        let run_script = format!(
+            "{}={} exec {} {} {}",
+            RUNNER_ENV_KEY,
+            shell_single_quote(RUNNER_ENV_VAL),
+            shell_single_quote(&suite_bin),
+            shell_single_quote(TEST_ARGS[0]),
+            shell_single_quote(TEST_ARGS[1])
+        );
+        let mut run_cmd = Command::new("wsl.exe");
+        run_cmd
+            .env("WSL_UTF8", "1")
+            .args(["-d", distro, "--", "sh", "-lc", &run_script]);
+        execute_and_verify_suite(label, &mut run_cmd)?;
+
+        Ok(build_elapsed)
+    }
+
+    pub fn run_all() -> Result<(), String> {
+        let cfg = load_wsl_config()?;
+
+        println!("=== [Stage 1/3] Windows (x86_64-pc-windows-msvc) ビルド＆実機テスト ===");
+        let mut win_build_cmd = Command::new("cargo");
+        win_build_cmd.args(["build", "-p", "dotrs-test-suite"]);
+        let win_elapsed = measure_build("Windows MSVC", &mut win_build_cmd)?;
+
+        let mut win_run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite.exe"));
+        win_run_cmd
+            .args(TEST_ARGS)
+            .env(RUNNER_ENV_KEY, RUNNER_ENV_VAL);
+        execute_and_verify_suite("Windows MSVC", &mut win_run_cmd)?;
+
+        let deb_label = format!("WSL Debian glibc ({})", cfg.primary_distro);
+        let deb_elapsed = run_wsl_stage(
+            &cfg.primary_distro,
+            &format!("[Stage 2/3] {deb_label} ビルド＆実機テスト"),
+            &deb_label,
+            &cfg.wsl_workspace_dir,
+            &cfg.debian_target_dir,
+            cfg.has_env_file,
+        )?;
+
+        let alp_label = format!("WSL Alpine musl ({})", cfg.musl_distro);
+        let alp_elapsed = run_wsl_stage(
+            &cfg.musl_distro,
+            &format!("[Stage 3/3] {alp_label} ビルド＆実機テスト"),
+            &alp_label,
+            &cfg.wsl_workspace_dir,
+            &cfg.alpine_target_dir,
+            cfg.has_env_file,
+        )?;
+
+        println!(
+            "\n=== 全 3 環境テスト検証サマリー (上限: {:.1} 秒) ===",
+            MAX_BUILD_DURATION.as_secs_f64()
+        );
+        println!(
+            "  [PASS] Windows (x86_64-pc-windows-msvc) : {:.3} 秒",
+            win_elapsed.as_secs_f64()
+        );
+        println!(
+            "  [PASS] {} : {:.3} 秒",
+            deb_label,
+            deb_elapsed.as_secs_f64()
+        );
+        println!(
+            "  [PASS] {} : {:.3} 秒",
+            alp_label,
+            alp_elapsed.as_secs_f64()
+        );
+        println!("\n全 3 環境のビルド・実機テスト検証が正常に完了しました！");
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod host {
+    use super::{
+        RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS, execute_and_verify_suite,
+        local_suite_binary_path, measure_build,
+    };
+    use std::process::Command;
+
+    pub fn run_all() -> Result<(), String> {
+        println!("=== [1/2] Linux ビルド＆所要時間計測 ===");
+        let mut build_cmd = Command::new("cargo");
+        build_cmd.args(["build", "-p", "dotrs-test-suite"]);
+        let elapsed = measure_build("Linux", &mut build_cmd)?;
+
+        println!("\n=== [2/2] Linux 実機バイナリ (#![no_std]) テスト実行 ===");
+        let mut run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite"));
+        run_cmd.args(TEST_ARGS).env(RUNNER_ENV_KEY, RUNNER_ENV_VAL);
+        execute_and_verify_suite("Linux", &mut run_cmd)?;
+
+        println!(
+            "\nすべての Linux 検証が正常に完了しました！（ビルド: {:.3} 秒）",
+            elapsed.as_secs_f64()
+        );
+        Ok(())
+    }
+}
+
+fn main() -> ExitCode {
+    match host::run_all() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("FAIL: {msg}");
+            ExitCode::FAILURE
+        }
+    }
 }
