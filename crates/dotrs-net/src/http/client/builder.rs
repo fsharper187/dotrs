@@ -1,0 +1,219 @@
+use alloc::sync::Arc;
+use core::time::Duration;
+use dotrs_pal::Mutex;
+
+use super::HttpClient;
+use super::pool::ConnectionPool;
+use crate::http::http1::Http1Options;
+use crate::http::{HttpError, HttpHeaders, HttpResult};
+#[cfg(feature = "tls")]
+use crate::tls::TlsClientConfig;
+use crate::uri::Uri;
+
+const DEFAULT_TIMEOUT_SECS: u64 = 100;
+const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_POOLED_LIFETIME_SECS: u64 = 120;
+const DEFAULT_POOLED_IDLE_TIMEOUT_SECS: u64 = 90;
+const DEFAULT_MAX_CONNECTIONS_PER_SERVER: usize = 8;
+const DEFAULT_MAX_REDIRECTS: usize = 10;
+
+pub(super) struct ClientInner {
+    pub(super) base_address: Option<Uri>,
+    pub(super) default_headers: HttpHeaders,
+    pub(super) timeout: Option<Duration>,
+    pub(super) connect_timeout: Option<Duration>,
+    pub(super) keep_alive: bool,
+    pub(super) max_connections_per_server: usize,
+    pub(super) pooled_connection_lifetime: Option<Duration>,
+    pub(super) pooled_connection_idle_timeout: Option<Duration>,
+    pub(super) allow_auto_redirect: bool,
+    pub(super) max_automatic_redirections: usize,
+    #[cfg(feature = "tls")]
+    pub(super) tls_config: TlsClientConfig,
+    pub(super) http1_options: Http1Options,
+    pub(super) pool: Mutex<ConnectionPool>,
+}
+
+/// `HttpClient` の不変設定を構築するビルダー（.NET の `SocketsHttpHandler` 設定に相当）
+#[derive(Clone, Debug)]
+pub struct HttpClientBuilder {
+    base_address: Option<Uri>,
+    default_headers: HttpHeaders,
+    timeout: Option<Duration>,
+    connect_timeout: Option<Duration>,
+    keep_alive: bool,
+    max_connections_per_server: usize,
+    pooled_connection_lifetime: Option<Duration>,
+    pooled_connection_idle_timeout: Option<Duration>,
+    allow_auto_redirect: bool,
+    max_automatic_redirections: usize,
+    #[cfg(feature = "tls")]
+    tls_config: TlsClientConfig,
+    http1_options: Http1Options,
+}
+
+impl Default for HttpClientBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HttpClientBuilder {
+    pub const fn new() -> Self {
+        Self {
+            base_address: None,
+            default_headers: HttpHeaders::new(),
+            timeout: Some(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+            connect_timeout: Some(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)),
+            keep_alive: true,
+            max_connections_per_server: DEFAULT_MAX_CONNECTIONS_PER_SERVER,
+            pooled_connection_lifetime: Some(Duration::from_secs(DEFAULT_POOLED_LIFETIME_SECS)),
+            pooled_connection_idle_timeout: Some(Duration::from_secs(
+                DEFAULT_POOLED_IDLE_TIMEOUT_SECS,
+            )),
+            allow_auto_redirect: true,
+            max_automatic_redirections: DEFAULT_MAX_REDIRECTS,
+            #[cfg(feature = "tls")]
+            tls_config: TlsClientConfig::new(),
+            http1_options: Http1Options::new(),
+        }
+    }
+
+    /// 相対 URI 解決の基準となるベースアドレスを設定します。
+    pub fn base_address(mut self, uri: &str) -> HttpResult<Self> {
+        let parsed = Uri::parse(uri)?;
+        if !parsed.is_http() && !parsed.is_https() {
+            return Err(HttpError::UnsupportedScheme);
+        }
+        self.base_address = Some(parsed);
+        Ok(self)
+    }
+
+    /// 解析済みの `Uri` をベースアドレスとして設定します。
+    pub fn base_uri(mut self, uri: Uri) -> HttpResult<Self> {
+        if !uri.is_http() && !uri.is_https() {
+            return Err(HttpError::UnsupportedScheme);
+        }
+        self.base_address = Some(uri);
+        Ok(self)
+    }
+
+    /// 全リクエストに既定で付与するヘッダーを設定（同名があれば上書き）します。
+    pub fn default_header(mut self, name: &str, value: &str) -> HttpResult<Self> {
+        self.default_headers.set(name, value)?;
+        Ok(self)
+    }
+
+    /// 全リクエストに既定で付与する複数値ヘッダーを追加します。
+    pub fn try_add_default_header(mut self, name: &str, value: &str) -> HttpResult<Self> {
+        self.default_headers.try_add(name, value)?;
+        Ok(self)
+    }
+
+    /// 既定の `User-Agent` ヘッダーを設定します。
+    pub fn user_agent(self, value: &str) -> HttpResult<Self> {
+        self.default_header("User-Agent", value)
+    }
+
+    /// リクエスト全体のタイムアウト時間（既定: 100 秒）を設定します。
+    pub const fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// リクエスト全体のタイムアウトを無制限にします。
+    pub const fn no_timeout(mut self) -> Self {
+        self.timeout = None;
+        self
+    }
+
+    /// TCP 接続確立のタイムアウト時間（既定: 30 秒）を設定します。
+    pub const fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = Some(timeout);
+        self
+    }
+
+    /// TCP 接続確立の個別タイムアウトを解除します。
+    pub const fn no_connect_timeout(mut self) -> Self {
+        self.connect_timeout = None;
+        self
+    }
+
+    /// HTTP Keep-Alive 接続再利用の有効・無効を設定します（既定: `true`）。
+    pub const fn keep_alive(mut self, enabled: bool) -> Self {
+        self.keep_alive = enabled;
+        self
+    }
+
+    /// 接続先ごとの最大アイドル保持接続数を設定します（既定: 8）。
+    pub const fn max_connections_per_server(mut self, max: usize) -> Self {
+        self.max_connections_per_server = max;
+        self
+    }
+
+    /// DNS 更新追従のためのプール内接続の最大寿命を設定します（既定: 120 秒）。
+    pub const fn pooled_connection_lifetime(mut self, lifetime: Option<Duration>) -> Self {
+        self.pooled_connection_lifetime = lifetime;
+        self
+    }
+
+    /// プール内アイドル接続の最大待機時間を設定します（既定: 90 秒）。
+    pub const fn pooled_connection_idle_timeout(mut self, idle_timeout: Option<Duration>) -> Self {
+        self.pooled_connection_idle_timeout = idle_timeout;
+        self
+    }
+
+    /// 3xx 応答時の自動リダイレクト追跡の有効・無効を設定します（既定: `true`）。
+    pub const fn allow_auto_redirect(mut self, allow: bool) -> Self {
+        self.allow_auto_redirect = allow;
+        self
+    }
+
+    /// 自動リダイレクトの最大追跡回数を設定します（既定: 10 回）。
+    pub const fn max_automatic_redirections(mut self, max: usize) -> Self {
+        self.max_automatic_redirections = max;
+        self
+    }
+
+    /// HTTPS 通信で使用する TLS クライアント設定を指定します。
+    #[cfg(feature = "tls")]
+    pub const fn tls_config(mut self, config: TlsClientConfig) -> Self {
+        self.tls_config = config;
+        self
+    }
+
+    /// 自己署名証明書などの未信頼サーバー証明書を許可するかどうかを設定します（テスト・開発用）。
+    #[cfg(feature = "tls")]
+    pub const fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
+        self.tls_config = self.tls_config.danger_accept_invalid_certs(accept);
+        self
+    }
+
+    /// HTTP/1.1 の最大ヘッダー長・最大ボディ長オプションを設定します。
+    pub const fn http1_options(mut self, options: Http1Options) -> Self {
+        self.http1_options = options;
+        self
+    }
+
+    /// 設定を確定して `HttpClient` インスタンスを生成します。
+    pub fn build(self) -> HttpClient {
+        HttpClient {
+            inner: Arc::new(ClientInner {
+                base_address: self.base_address,
+                default_headers: self.default_headers,
+                timeout: self.timeout,
+                connect_timeout: self.connect_timeout,
+                keep_alive: self.keep_alive,
+                max_connections_per_server: self.max_connections_per_server,
+                pooled_connection_lifetime: self.pooled_connection_lifetime,
+                pooled_connection_idle_timeout: self.pooled_connection_idle_timeout,
+                allow_auto_redirect: self.allow_auto_redirect,
+                max_automatic_redirections: self.max_automatic_redirections,
+                #[cfg(feature = "tls")]
+                tls_config: self.tls_config,
+                http1_options: self.http1_options,
+                pool: Mutex::new(ConnectionPool::new()),
+            }),
+        }
+    }
+}
