@@ -43,11 +43,17 @@ impl<T: AsRef<[u8]>> Read for Cursor<T> {
             Ok(p) if p < slice.len() => p,
             _ => return Ok(0),
         };
-        let available = &slice[pos..];
+        let Some(available) = slice.get(pos..) else {
+            return Ok(0);
+        };
         let amt = buf.len().min(available.len());
-        buf[..amt].copy_from_slice(&available[..amt]);
-        self.pos += amt as u64;
-        Ok(amt)
+        if let (Some(dst), Some(src)) = (buf.get_mut(..amt), available.get(..amt)) {
+            dst.copy_from_slice(src);
+            self.pos = self.pos.saturating_add(amt as u64);
+            Ok(amt)
+        } else {
+            Ok(0)
+        }
     }
 }
 
@@ -104,7 +110,13 @@ impl Write for Cursor<Vec<u8>> {
         if end > self.inner.len() {
             self.inner.resize(end, 0);
         }
-        self.inner[pos..end].copy_from_slice(buf);
+        let Some(dst) = self.inner.get_mut(pos..end) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidInput,
+                "バッファ書き込み範囲が不正です",
+            ));
+        };
+        dst.copy_from_slice(buf);
         self.pos = end as u64;
         Ok(buf.len())
     }

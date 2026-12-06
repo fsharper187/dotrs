@@ -113,8 +113,11 @@ impl JsonNumber {
             NumberRepr::Float(v) => {
                 let start = out.len();
                 let _ = write!(out, "{v}");
-                let written = &out[start..];
-                if !written.contains('.') && !written.contains('e') && !written.contains('E') {
+                if let Some(written) = out.get(start..)
+                    && !written.contains('.')
+                    && !written.contains('e')
+                    && !written.contains('E')
+                {
                     out.push_str(".0");
                 }
             }

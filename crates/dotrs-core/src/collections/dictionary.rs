@@ -1,9 +1,9 @@
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::fmt;
 use core::hash::Hash;
 use core::iter::FromIterator;
-use core::ops::Index;
 
 use super::hash::{CTRL_DELETED, CTRL_EMPTY, RandomState, h2, max_load};
 
@@ -19,6 +19,7 @@ struct Slot<K, V> {
 pub struct Dictionary<K, V> {
     ctrl: Vec<u8>,
     slots: Vec<Option<Slot<K, V>>>,
+    overflow: Option<Box<Slot<K, V>>>,
     len: usize,
     growth_left: usize,
     hash_builder: RandomState,
@@ -36,6 +37,7 @@ impl<K, V> Dictionary<K, V> {
         Self {
             ctrl: Vec::new(),
             slots: Vec::new(),
+            overflow: None,
             len: 0,
             growth_left: 0,
             hash_builder: RandomState::new(),
@@ -58,6 +60,7 @@ impl<K, V> Dictionary<K, V> {
         Self {
             ctrl,
             slots,
+            overflow: None,
             len: 0,
             growth_left: max_load(cap),
             hash_builder: RandomState::new(),
@@ -94,7 +97,10 @@ impl<K, V> Dictionary<K, V> {
 
     /// 確保済みメモリを維持したまま全要素を削除します。
     pub fn clear(&mut self) {
+        self.overflow = None;
         if self.ctrl.is_empty() {
+            self.len = 0;
+            self.growth_left = 0;
             return;
         }
         for slot in &mut self.slots {
@@ -110,15 +116,15 @@ impl<K, V> Dictionary<K, V> {
     where
         F: FnMut(&K, &mut V) -> bool,
     {
-        for i in 0..self.slots.len() {
-            let keep = match &mut self.slots[i] {
+        for (slot_opt, ctrl) in self.slots.iter_mut().zip(self.ctrl.iter_mut()) {
+            let keep = match slot_opt {
                 Some(slot) => f(&slot.key, &mut slot.value),
                 None => true,
             };
             if !keep {
-                self.slots[i] = None;
-                self.ctrl[i] = CTRL_DELETED;
-                self.len -= 1;
+                *slot_opt = None;
+                *ctrl = CTRL_DELETED;
+                self.len = self.len.saturating_sub(1);
             }
         }
     }
@@ -150,6 +156,7 @@ impl<K, V> Dictionary<K, V> {
     }
 
     fn rehash(&mut self, new_cap: usize) {
+        let new_cap = new_cap.next_power_of_two().max(8);
         let mut new_ctrl = Vec::with_capacity(new_cap);
         new_ctrl.resize(new_cap, CTRL_EMPTY);
 
@@ -165,9 +172,12 @@ impl<K, V> Dictionary<K, V> {
                 let tag = h2(slot.hash);
                 let mut idx = (slot.hash as usize) & mask;
                 for step in 1..=new_cap {
-                    if new_ctrl[idx] == CTRL_EMPTY {
-                        new_ctrl[idx] = tag;
-                        new_slots[idx] = Some(slot);
+                    if let (Some(ctrl_ref), Some(slot_ref)) =
+                        (new_ctrl.get_mut(idx), new_slots.get_mut(idx))
+                        && *ctrl_ref == CTRL_EMPTY
+                    {
+                        *ctrl_ref = tag;
+                        *slot_ref = Some(slot);
                         break;
                     }
                     idx = idx.wrapping_add(step) & mask;
@@ -177,7 +187,7 @@ impl<K, V> Dictionary<K, V> {
 
         self.ctrl = new_ctrl;
         self.slots = new_slots;
-        self.growth_left = max_load(new_cap) - self.len;
+        self.growth_left = max_load(new_cap).saturating_sub(self.len);
     }
 
     fn ensure_capacity_for_insert(&mut self) {
@@ -186,10 +196,10 @@ impl<K, V> Dictionary<K, V> {
         } else if self.growth_left == 0 {
             let cap = self.ctrl.len();
             // トゥームストーンが多いだけなら同じ容量で掃除し、本当に満杯なら2倍に拡張する
-            let next_cap = if self.len * 2 < max_load(cap) {
+            let next_cap = if self.len.saturating_mul(2) < max_load(cap) {
                 cap
             } else {
-                cap * 2
+                cap.saturating_mul(2)
             };
             self.rehash(next_cap);
         }
@@ -214,9 +224,11 @@ where
         let mut idx = (hash as usize) & mask;
 
         for step in 1..=cap {
-            let c = self.ctrl[idx];
+            let Some(&c) = self.ctrl.get(idx) else {
+                return None;
+            };
             if c == tag {
-                if let Some(slot) = &self.slots[idx]
+                if let Some(Some(slot)) = self.slots.get(idx)
                     && slot.hash == hash
                     && slot.key.borrow() == key
                 {
@@ -236,15 +248,20 @@ where
         let hash = self.hash_builder.hash_one(&key);
         let tag = h2(hash);
         let cap = self.ctrl.len();
+        if cap == 0 {
+            return None;
+        }
         let mask = cap - 1;
 
         let mut idx = (hash as usize) & mask;
         let mut first_deleted: Option<usize> = None;
 
         for step in 1..=cap {
-            let c = self.ctrl[idx];
+            let Some(&c) = self.ctrl.get(idx) else {
+                break;
+            };
             if c == tag {
-                if let Some(slot) = &mut self.slots[idx]
+                if let Some(Some(slot)) = self.slots.get_mut(idx)
                     && slot.hash == hash
                     && slot.key == key
                 {
@@ -259,22 +276,29 @@ where
                 let target = match first_deleted {
                     Some(del_idx) => del_idx,
                     None => {
-                        self.growth_left -= 1;
+                        self.growth_left = self.growth_left.saturating_sub(1);
                         idx
                     }
                 };
-                self.ctrl[target] = tag;
-                self.slots[target] = Some(Slot { hash, key, value });
-                self.len += 1;
+                if let (Some(ctrl_ref), Some(slot_ref)) =
+                    (self.ctrl.get_mut(target), self.slots.get_mut(target))
+                {
+                    *ctrl_ref = tag;
+                    *slot_ref = Some(Slot { hash, key, value });
+                    self.len = self.len.saturating_add(1);
+                }
                 return None;
             }
             idx = idx.wrapping_add(step) & mask;
         }
 
-        if let Some(del_idx) = first_deleted {
-            self.ctrl[del_idx] = tag;
-            self.slots[del_idx] = Some(Slot { hash, key, value });
-            self.len += 1;
+        if let Some(del_idx) = first_deleted
+            && let (Some(ctrl_ref), Some(slot_ref)) =
+                (self.ctrl.get_mut(del_idx), self.slots.get_mut(del_idx))
+        {
+            *ctrl_ref = tag;
+            *slot_ref = Some(Slot { hash, key, value });
+            self.len = self.len.saturating_add(1);
         }
         None
     }
@@ -285,15 +309,20 @@ where
         let hash = self.hash_builder.hash_one(&key);
         let tag = h2(hash);
         let cap = self.ctrl.len();
+        if cap == 0 {
+            return false;
+        }
         let mask = cap - 1;
 
         let mut idx = (hash as usize) & mask;
         let mut first_deleted: Option<usize> = None;
 
         for step in 1..=cap {
-            let c = self.ctrl[idx];
+            let Some(&c) = self.ctrl.get(idx) else {
+                break;
+            };
             if c == tag {
-                if let Some(slot) = &self.slots[idx]
+                if let Some(Some(slot)) = self.slots.get(idx)
                     && slot.hash == hash
                     && slot.key == key
                 {
@@ -307,14 +336,19 @@ where
                 let target = match first_deleted {
                     Some(del_idx) => del_idx,
                     None => {
-                        self.growth_left -= 1;
+                        self.growth_left = self.growth_left.saturating_sub(1);
                         idx
                     }
                 };
-                self.ctrl[target] = tag;
-                self.slots[target] = Some(Slot { hash, key, value });
-                self.len += 1;
-                return true;
+                if let (Some(ctrl_ref), Some(slot_ref)) =
+                    (self.ctrl.get_mut(target), self.slots.get_mut(target))
+                {
+                    *ctrl_ref = tag;
+                    *slot_ref = Some(Slot { hash, key, value });
+                    self.len = self.len.saturating_add(1);
+                    return true;
+                }
+                return false;
             }
             idx = idx.wrapping_add(step) & mask;
         }
@@ -326,41 +360,78 @@ where
     where
         F: FnOnce() -> V,
     {
-        self.ensure_capacity_for_insert();
         let hash = self.hash_builder.hash_one(&key);
-        if let Some(existing_idx) = self.find_slot_index(hash, &key) {
-            return &mut self.slots[existing_idx]
-                .as_mut()
-                .expect("occupied slot must exist")
-                .value;
-        }
-
         let tag = h2(hash);
-        let cap = self.ctrl.len();
-        let mask = cap - 1;
-        let mut idx = (hash as usize) & mask;
+        let mut target_idx: Option<usize> = None;
 
-        for step in 1..=cap {
-            let c = self.ctrl[idx];
-            if c == CTRL_DELETED || c == CTRL_EMPTY {
-                if c == CTRL_EMPTY {
-                    self.growth_left -= 1;
-                }
-                self.ctrl[idx] = tag;
-                self.slots[idx] = Some(Slot {
-                    hash,
-                    key,
-                    value: value_factory(),
-                });
-                self.len += 1;
-                return &mut self.slots[idx]
-                    .as_mut()
-                    .expect("inserted slot must exist")
-                    .value;
+        for attempt in 0..2 {
+            self.ensure_capacity_for_insert();
+            if let Some(existing_idx) = self.find_slot_index(hash, &key) {
+                target_idx = Some(existing_idx);
+                break;
             }
-            idx = idx.wrapping_add(step) & mask;
+
+            let cap = self.ctrl.len();
+            if cap == 0 {
+                continue;
+            }
+            let mask = cap - 1;
+            let mut idx = (hash as usize) & mask;
+            let mut free_idx: Option<usize> = None;
+
+            for step in 1..=cap {
+                let Some(&c) = self.ctrl.get(idx) else {
+                    break;
+                };
+                if c == CTRL_DELETED || c == CTRL_EMPTY {
+                    if c == CTRL_EMPTY {
+                        self.growth_left = self.growth_left.saturating_sub(1);
+                    }
+                    if let Some(ctrl_ref) = self.ctrl.get_mut(idx) {
+                        *ctrl_ref = tag;
+                    }
+                    self.len = self.len.saturating_add(1);
+                    free_idx = Some(idx);
+                    break;
+                }
+                idx = idx.wrapping_add(step) & mask;
+            }
+
+            if free_idx.is_some() {
+                target_idx = free_idx;
+                break;
+            }
+
+            if attempt == 0 {
+                self.rehash(cap.saturating_mul(2));
+            }
         }
-        unreachable!()
+
+        if let Some(idx) = target_idx
+            && let Some(slot_opt) = self.slots.get_mut(idx)
+        {
+            return match slot_opt {
+                Some(existing) => &mut existing.value,
+                None => {
+                    &mut slot_opt
+                        .insert(Slot {
+                            hash,
+                            key,
+                            value: value_factory(),
+                        })
+                        .value
+                }
+            };
+        }
+
+        &mut self
+            .overflow
+            .insert(Box::new(Slot {
+                hash,
+                key,
+                value: value_factory(),
+            }))
+            .value
     }
 
     /// 指定したキーに対応する値の参照を取得します（`String` キーに対して `&str` で検索可能）。
@@ -371,7 +442,33 @@ where
     {
         let hash = self.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        self.slots[idx].as_ref().map(|s| &s.value)
+        self.slots
+            .get(idx)
+            .and_then(Option::as_ref)
+            .map(|s| &s.value)
+    }
+
+    /// 指定したキーに対応する値の参照を `IoResult` で取得します（不在時は `IoErrorKind::NotFound`）。
+    pub fn try_get<Q>(&self, key: &Q) -> crate::io::IoResult<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.get(key).ok_or_else(|| {
+            crate::io::IoError::new(
+                crate::io::IoErrorKind::NotFound,
+                "指定されたキーが Dictionary 内に存在しません",
+            )
+        })
+    }
+
+    /// 指定したキーが存在すればその参照を、存在しなければ `default` を返します。
+    pub fn get_or<'a, Q>(&'a self, key: &Q, default: &'a V) -> &'a V
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.get(key).unwrap_or(default)
     }
 
     /// 指定したキーに対応する値の可変参照を取得します。
@@ -382,7 +479,10 @@ where
     {
         let hash = self.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        self.slots[idx].as_mut().map(|s| &mut s.value)
+        self.slots
+            .get_mut(idx)
+            .and_then(Option::as_mut)
+            .map(|s| &mut s.value)
     }
 
     /// 指定したキーが含まれているかを判定します（.NET の `ContainsKey` 相当）。
@@ -402,22 +502,14 @@ where
     {
         let hash = self.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        self.ctrl[idx] = CTRL_DELETED;
-        self.len -= 1;
-        self.slots[idx].take().map(|s| s.value)
-    }
-}
-
-impl<K, Q, V> Index<&Q> for Dictionary<K, V>
-where
-    K: Eq + Hash + Borrow<Q>,
-    Q: Eq + Hash + ?Sized,
-{
-    type Output = V;
-
-    fn index(&self, key: &Q) -> &Self::Output {
-        self.get(key)
-            .expect("指定されたキーが Dictionary 内に存在しません")
+        if let Some(ctrl_ref) = self.ctrl.get_mut(idx) {
+            *ctrl_ref = CTRL_DELETED;
+        }
+        self.len = self.len.saturating_sub(1);
+        self.slots
+            .get_mut(idx)
+            .and_then(Option::take)
+            .map(|s| s.value)
     }
 }
 
@@ -489,7 +581,7 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
     fn next(&mut self) -> Option<Self::Item> {
         for slot_opt in self.inner.by_ref() {
             if let Some(slot) = slot_opt {
-                self.remaining -= 1;
+                self.remaining = self.remaining.saturating_sub(1);
                 return Some((&slot.key, &slot.value));
             }
         }
@@ -514,7 +606,7 @@ impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     fn next(&mut self) -> Option<Self::Item> {
         for slot_opt in self.inner.by_ref() {
             if let Some(slot) = slot_opt {
-                self.remaining -= 1;
+                self.remaining = self.remaining.saturating_sub(1);
                 return Some((&slot.key, &mut slot.value));
             }
         }
@@ -539,7 +631,7 @@ impl<K, V> Iterator for IntoIter<K, V> {
     fn next(&mut self) -> Option<Self::Item> {
         for slot_opt in self.inner.by_ref() {
             if let Some(slot) = slot_opt {
-                self.remaining -= 1;
+                self.remaining = self.remaining.saturating_sub(1);
                 return Some((slot.key, slot.value));
             }
         }

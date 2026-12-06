@@ -328,28 +328,28 @@ impl UtcDateTime {
         if last != b'Z' && last != b'z' {
             return None;
         }
-        if bytes[4] != b'-'
-            || bytes[7] != b'-'
-            || (bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' ')
-            || bytes[13] != b':'
-            || bytes[16] != b':'
+        if bytes.get(4) != Some(&b'-')
+            || bytes.get(7) != Some(&b'-')
+            || !matches!(bytes.get(10), Some(b'T' | b't' | b' '))
+            || bytes.get(13) != Some(&b':')
+            || bytes.get(16) != Some(&b':')
         {
             return None;
         }
 
-        let year = parse_u32_digits(&bytes[0..4])? as i32;
-        let month = parse_u32_digits(&bytes[5..7])? as u8;
-        let day = parse_u32_digits(&bytes[8..10])? as u8;
-        let hour = parse_u32_digits(&bytes[11..13])? as u8;
-        let minute = parse_u32_digits(&bytes[14..16])? as u8;
-        let second = parse_u32_digits(&bytes[17..19])? as u8;
+        let year = parse_u32_digits(bytes.get(0..4)?)? as i32;
+        let month = parse_u32_digits(bytes.get(5..7)?)? as u8;
+        let day = parse_u32_digits(bytes.get(8..10)?)? as u8;
+        let hour = parse_u32_digits(bytes.get(11..13)?)? as u8;
+        let minute = parse_u32_digits(bytes.get(14..16)?)? as u8;
+        let second = parse_u32_digits(bytes.get(17..19)?)? as u8;
 
         let mut nano: u32 = 0;
         if bytes.len() > 20 {
-            if bytes[19] != b'.' {
+            if bytes.get(19) != Some(&b'.') {
                 return None;
             }
-            let frac = &bytes[20..bytes.len() - 1];
+            let frac = bytes.get(20..bytes.len().saturating_sub(1))?;
             if frac.is_empty() || frac.len() > 9 {
                 return None;
             }
@@ -358,7 +358,7 @@ impl UtcDateTime {
                 if !b.is_ascii_digit() {
                     return None;
                 }
-                nano += ((b - b'0') as u32) * scale;
+                nano = nano.saturating_add(((b - b'0') as u32).saturating_mul(scale));
                 scale /= 10;
             }
         }
@@ -469,7 +469,7 @@ fn parse_u32_digits(bytes: &[u8]) -> Option<u32> {
         if !b.is_ascii_digit() {
             return None;
         }
-        value = value * 10 + ((b - b'0') as u32);
+        value = value.checked_mul(10)?.checked_add((b - b'0') as u32)?;
     }
     Some(value)
 }

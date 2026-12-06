@@ -80,26 +80,34 @@ impl JsonWriter {
                 b'\r' => "\\r",
                 b'\t' => "\\t",
                 0x00..=0x1F => {
-                    if chunk_start < i {
-                        self.buf.push_str(&value[chunk_start..i]);
+                    if chunk_start < i
+                        && let Some(part) = value.get(chunk_start..i)
+                    {
+                        self.buf.push_str(part);
                     }
                     const HEX: &[u8; 16] = b"0123456789abcdef";
                     self.buf.push_str("\\u00");
-                    self.buf.push(HEX[(b >> 4) as usize] as char);
-                    self.buf.push(HEX[(b & 0x0F) as usize] as char);
+                    self.buf
+                        .push(HEX.get((b >> 4) as usize).copied().unwrap_or(b'0') as char);
+                    self.buf
+                        .push(HEX.get((b & 0x0F) as usize).copied().unwrap_or(b'0') as char);
                     chunk_start = i + 1;
                     continue;
                 }
                 _ => continue,
             };
-            if chunk_start < i {
-                self.buf.push_str(&value[chunk_start..i]);
+            if chunk_start < i
+                && let Some(part) = value.get(chunk_start..i)
+            {
+                self.buf.push_str(part);
             }
             self.buf.push_str(escaped);
             chunk_start = i + 1;
         }
-        if chunk_start < bytes.len() {
-            self.buf.push_str(&value[chunk_start..]);
+        if chunk_start < bytes.len()
+            && let Some(part) = value.get(chunk_start..)
+        {
+            self.buf.push_str(part);
         }
         self.buf.push('"');
     }

@@ -16,7 +16,7 @@ pub(super) fn h2(hash: u64) -> u8 {
 #[inline]
 pub(super) fn max_load(cap: usize) -> usize {
     // 負荷率 7/8（87.5%）上限。常に最低1つの CTRL_EMPTY が残ることを保証する
-    cap - (cap / 8)
+    cap.saturating_sub(cap / 8)
 }
 
 #[inline]
@@ -114,31 +114,31 @@ impl Hasher for SipHasher13 {
         let mut input = bytes;
 
         if self.ntail != 0 {
-            let needed = 8 - self.ntail;
-            if input.len() < needed {
+            let needed = 8usize.saturating_sub(self.ntail);
+            if let (Some(head), Some(rest)) = (input.get(..needed), input.get(needed..)) {
+                for &b in head {
+                    self.tail |= (b as u64) << (self.ntail * 8);
+                    self.ntail += 1;
+                }
+                self.process_word(self.tail);
+                self.tail = 0;
+                self.ntail = 0;
+                input = rest;
+            } else {
                 for &b in input {
                     self.tail |= (b as u64) << (self.ntail * 8);
                     self.ntail += 1;
                 }
                 return;
             }
-            for &b in &input[..needed] {
-                self.tail |= (b as u64) << (self.ntail * 8);
-                self.ntail += 1;
-            }
-            self.process_word(self.tail);
-            self.tail = 0;
-            self.ntail = 0;
-            input = &input[needed..];
         }
 
         let chunks = input.chunks_exact(8);
         let remainder = chunks.remainder();
         for chunk in chunks {
-            let word = u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            self.process_word(word);
+            if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+                self.process_word(u64::from_le_bytes(arr));
+            }
         }
 
         for &b in remainder {

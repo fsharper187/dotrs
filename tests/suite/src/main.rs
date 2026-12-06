@@ -35,6 +35,7 @@ fn assert_true(condition: bool, name: &str) {
 fn test_collections() {
     use alloc::string::String;
     use dotrs_core::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
+    use dotrs_core::System::IO::IoErrorKind;
 
     // 1. Dictionary の基本操作・TryAdd・&str によるゼロアロケーション検索
     let mut scores: Dictionary<String, i32> = Dictionary::new();
@@ -49,15 +50,20 @@ fn test_collections() {
     let added_dup = scores.try_add(String::from("FSharp"), 0);
     let added_new = scores.try_add(String::from("CSharp"), 88);
 
+    let missing_err = scores.try_get("Missing").err().map(|e| e.kind());
+    let fallback_default = -1;
     assert_true(
         old == Some(90)
             && !added_dup
             && added_new
             && scores.count() == 3
-            && scores["Rust"] == 95
+            && *scores.try_get("Rust").unwrap() == 95
             && scores.get("FSharp") == Some(&100)
-            && scores.contains_key("CSharp"),
-        "System::Collections::Dictionary 基本操作・TryAdd・インデクサ",
+            && scores.contains_key("CSharp")
+            && missing_err == Some(IoErrorKind::NotFound)
+            && *scores.get_or("Rust", &fallback_default) == 95
+            && *scores.get_or("Missing", &fallback_default) == -1,
+        "System::Collections::Dictionary 基本操作・TryAdd・try_get・get_or",
     );
 
     // 2. 大量要素のリサイズ・削除（トゥームストーン再利用）・整合性検証
@@ -98,7 +104,9 @@ fn test_collections() {
     }
     let collected: Dictionary<i32, i32> = (1..=4).map(|x| (x, x * x)).collect();
     assert_true(
-        word_counts["dotrs"] == 3 && word_counts["fsharp"] == 2 && collected[&4] == 16,
+        *word_counts.try_get("dotrs").unwrap() == 3
+            && *word_counts.try_get("fsharp").unwrap() == 2
+            && *collected.try_get(&4).unwrap() == 16,
         "Dictionary get_or_add 集計・FromIterator (.collect)",
     );
 

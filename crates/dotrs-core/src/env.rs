@@ -147,7 +147,13 @@ impl AsyncRead for Stdin {
             Ok(temp)
         })
         .await?;
-        buf[..chunk.len()].copy_from_slice(&chunk);
+        let Some(dst) = buf.get_mut(..chunk.len()) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "標準入力の読み取りサイズがバッファ長を超えました",
+            ));
+        };
+        dst.copy_from_slice(&chunk);
         Ok(chunk.len())
     }
 }

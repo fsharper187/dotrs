@@ -54,7 +54,7 @@ mod unified_scope {
 
         super::check(
             joined
-                && *shared.lock() + dict["core"] + dict["net"] == 43
+                && *shared.lock() + *dict.try_get("core").unwrap() + *dict.get_or("net", &0) == 43
                 && headers.get("x-dotrs-facade") == Some("ok")
                 && form.as_str().unwrap() == "lang=rust&mode=no_std"
                 && base_ref.is_none()

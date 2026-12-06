@@ -7,7 +7,7 @@ use dotrs_async::Task;
 use dotrs_pal::Mutex;
 use dotrs_pal::process::{RawPipeReader, RawPipeWriter};
 
-use crate::io::{AsyncRead, AsyncWrite, IoError, IoResult, Read, Write};
+use crate::io::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
 
 // ============================================================================
 // 子プロセス標準入出力パイプストリーム (Read / Write / AsyncRead / AsyncWrite)
@@ -66,8 +66,14 @@ fn read_pipe_to_end_sync(inner: &Mutex<RawPipeReader>, out: &mut Vec<u8>) -> IoR
         if n == 0 {
             break;
         }
-        out.extend_from_slice(&chunk[..n]);
-        total += n;
+        let Some(received) = chunk.get(..n) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "パイプ読み取りサイズがバッファ長を超えました",
+            ));
+        };
+        out.extend_from_slice(received);
+        total = total.saturating_add(n);
     }
     Ok(total)
 }
@@ -88,7 +94,13 @@ async fn read_pipe_async(inner: &Arc<Mutex<RawPipeReader>>, buf: &mut [u8]) -> I
         Ok(temp)
     })
     .await?;
-    buf[..chunk.len()].copy_from_slice(&chunk);
+    let Some(dst) = buf.get_mut(..chunk.len()) else {
+        return Err(IoError::new(
+            IoErrorKind::InvalidData,
+            "パイプ読み取りサイズがバッファ長を超えました",
+        ));
+    };
+    dst.copy_from_slice(&chunk);
     Ok(chunk.len())
 }
 

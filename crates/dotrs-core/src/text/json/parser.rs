@@ -35,7 +35,11 @@ impl<'a> Parser<'a> {
     }
 
     fn unexpected_char(&self) -> JsonError {
-        let ch = self.input[self.pos..].chars().next().unwrap_or('\0');
+        let ch = self
+            .input
+            .get(self.pos..)
+            .and_then(|s| s.chars().next())
+            .unwrap_or('\0');
         self.error(JsonErrorKind::UnexpectedToken(ch))
     }
 
@@ -60,10 +64,9 @@ impl<'a> Parser<'a> {
             }
 
             if self.options.allow_comments
-                && self.pos + 1 < self.bytes.len()
-                && self.bytes[self.pos] == b'/'
+                && self.bytes.get(self.pos) == Some(&b'/')
+                && let Some(&next) = self.bytes.get(self.pos + 1)
             {
-                let next = self.bytes[self.pos + 1];
                 if next == b'/' {
                     self.pos += 2;
                     while let Some(b) = self.peek() {
@@ -78,7 +81,7 @@ impl<'a> Parser<'a> {
                     self.pos += 2;
                     let mut closed = false;
                     while self.pos + 1 < self.bytes.len() {
-                        if self.bytes[self.pos] == b'*' && self.bytes[self.pos + 1] == b'/' {
+                        if self.bytes.get(self.pos..self.pos + 2) == Some(b"*/") {
                             self.pos += 2;
                             closed = true;
                             break;
@@ -113,14 +116,14 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_literal(&mut self, literal: &[u8], value: JsonValue) -> JsonResult<JsonValue> {
-        let rem = &self.bytes[self.pos..];
+        let rem = self.bytes.get(self.pos..).unwrap_or(&[]);
         if rem.len() < literal.len() {
             if literal.starts_with(rem) {
                 return Err(self.error_at(self.bytes.len(), JsonErrorKind::UnexpectedEof));
             }
             return Err(self.unexpected_char());
         }
-        if &rem[..literal.len()] == literal {
+        if rem.starts_with(literal) {
             self.pos += literal.len();
             Ok(value)
         } else {
@@ -133,22 +136,28 @@ impl<'a> Parser<'a> {
         let mut out = String::new();
         let mut chunk_start = self.pos;
 
-        while self.pos < self.bytes.len() {
-            let b = self.bytes[self.pos];
+        while let Some(&b) = self.bytes.get(self.pos) {
             if b == b'"' {
+                let slice = self
+                    .input
+                    .get(chunk_start..self.pos)
+                    .ok_or_else(|| self.error(JsonErrorKind::InvalidUtf8))?;
                 if out.is_empty() {
-                    let slice = &self.input[chunk_start..self.pos];
                     self.pos += 1;
                     return Ok(String::from(slice));
                 }
                 if chunk_start < self.pos {
-                    out.push_str(&self.input[chunk_start..self.pos]);
+                    out.push_str(slice);
                 }
                 self.pos += 1;
                 return Ok(out);
             } else if b == b'\\' {
                 if chunk_start < self.pos {
-                    out.push_str(&self.input[chunk_start..self.pos]);
+                    let slice = self
+                        .input
+                        .get(chunk_start..self.pos)
+                        .ok_or_else(|| self.error(JsonErrorKind::InvalidUtf8))?;
+                    out.push_str(slice);
                 }
                 let esc_start = self.pos;
                 self.pos += 1;
@@ -192,9 +201,8 @@ impl<'a> Parser<'a> {
                         self.pos += 1;
                         let code = self.parse_hex4(esc_start)?;
                         if (0xD800..=0xDBFF).contains(&code) {
-                            if self.pos + 6 > self.bytes.len()
-                                || self.bytes[self.pos] != b'\\'
-                                || self.bytes[self.pos + 1] != b'u'
+                            if self.pos.saturating_add(6) > self.bytes.len()
+                                || self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u")
                             {
                                 return Err(
                                     self.error_at(esc_start, JsonErrorKind::InvalidUnicodeEscape)
@@ -238,12 +246,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_hex4(&mut self, esc_start: usize) -> JsonResult<u16> {
-        if self.pos + 4 > self.bytes.len() {
+        let Some(hex) = self.bytes.get(self.pos..self.pos.saturating_add(4)) else {
             return Err(self.error_at(self.bytes.len(), JsonErrorKind::UnexpectedEof));
-        }
+        };
         let mut val = 0u16;
-        for i in 0..4 {
-            let b = self.bytes[self.pos + i];
+        for &b in hex {
             let digit = match b {
                 b'0'..=b'9' => (b - b'0') as u16,
                 b'a'..=b'f' => (b - b'a' + 10) as u16,
@@ -309,7 +316,9 @@ impl<'a> Parser<'a> {
             }
         }
 
-        let raw = &self.input[start..self.pos];
+        let Some(raw) = self.input.get(start..self.pos) else {
+            return Err(self.error_at(start, JsonErrorKind::InvalidNumber));
+        };
         if !is_float {
             if raw == "-0" {
                 return Ok(JsonValue::Number(JsonNumber::from_u64(0)));
@@ -431,7 +440,7 @@ fn compute_line_col(bytes: &[u8], offset: usize) -> (usize, usize) {
     let limit = offset.min(bytes.len());
     let mut line = 1usize;
     let mut col = 1usize;
-    for &b in &bytes[..limit] {
+    for &b in bytes.get(..limit).unwrap_or(bytes) {
         if b == b'\n' {
             line += 1;
             col = 1;

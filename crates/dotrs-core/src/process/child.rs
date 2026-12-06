@@ -111,7 +111,10 @@ impl Future for ProcessWaitFuture {
             return this.finish_cancelled();
         }
 
-        match Pin::new(this.worker.as_mut().expect("worker 初期化済み")).poll(cx) {
+        let Some(worker) = this.worker.as_mut() else {
+            return Poll::Pending;
+        };
+        match Pin::new(worker).poll(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Ok(Some(code))) => {
                 this.completed = true;
@@ -269,7 +272,7 @@ impl Process {
             if now >= deadline {
                 return self.try_wait();
             }
-            let rem_ms = (deadline - now).div_ceil(1_000_000);
+            let rem_ms = deadline.saturating_sub(now).div_ceil(1_000_000);
             let step_ms = rem_ms.min(0xFFFF_FFFE) as u32;
             match self
                 .raw

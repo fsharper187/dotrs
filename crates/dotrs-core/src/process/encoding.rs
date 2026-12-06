@@ -101,12 +101,15 @@ fn decode_utf16(bytes: &[u8], little_endian: bool, strict: bool) -> IoResult<Str
         ));
     }
 
-    let units = body.chunks_exact(2).map(|pair| {
-        if little_endian {
-            u16::from_le_bytes([pair[0], pair[1]])
+    let units = body.chunks_exact(2).filter_map(|pair| {
+        let &[b0, b1] = pair else {
+            return None;
+        };
+        Some(if little_endian {
+            u16::from_le_bytes([b0, b1])
         } else {
-            u16::from_be_bytes([pair[0], pair[1]])
-        }
+            u16::from_be_bytes([b0, b1])
+        })
     });
 
     let mut out = String::with_capacity(body.len() / 2);

@@ -24,7 +24,13 @@ pub trait Read {
                     "必要なバイト数を読み取る前に終端へ到達しました",
                 ));
             }
-            buf = &mut buf[n..];
+            let Some(rest) = buf.get_mut(n..) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "読み取りサイズがバッファ長を超えました",
+                ));
+            };
+            buf = rest;
         }
         Ok(())
     }
@@ -37,8 +43,14 @@ pub trait Read {
             if n == 0 {
                 break;
             }
-            out.extend_from_slice(&chunk[..n]);
-            total += n;
+            let Some(received) = chunk.get(..n) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "読み取りサイズがバッファ長を超えました",
+                ));
+            };
+            out.extend_from_slice(received);
+            total = total.saturating_add(n);
         }
         Ok(total)
     }
@@ -71,7 +83,13 @@ pub trait Write {
                     "0 バイトしか書き込めませんでした",
                 ));
             }
-            buf = &buf[n..];
+            let Some(rest) = buf.get(n..) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "書き込みサイズがバッファ長を超えました",
+                ));
+            };
+            buf = rest;
         }
         Ok(())
     }
@@ -103,7 +121,13 @@ pub trait AsyncRead {
                     "必要なバイト数を読み取る前に終端へ到達しました",
                 ));
             }
-            buf = &mut buf[n..];
+            let Some(rest) = buf.get_mut(n..) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "読み取りサイズがバッファ長を超えました",
+                ));
+            };
+            buf = rest;
         }
         Ok(())
     }
@@ -116,8 +140,14 @@ pub trait AsyncRead {
             if n == 0 {
                 break;
             }
-            out.extend_from_slice(&chunk[..n]);
-            total += n;
+            let Some(received) = chunk.get(..n) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "読み取りサイズがバッファ長を超えました",
+                ));
+            };
+            out.extend_from_slice(received);
+            total = total.saturating_add(n);
         }
         Ok(total)
     }
@@ -150,7 +180,13 @@ pub trait AsyncWrite {
                     "0 バイトしか書き込めませんでした",
                 ));
             }
-            buf = &buf[n..];
+            let Some(rest) = buf.get(n..) else {
+                return Err(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "書き込みサイズがバッファ長を超えました",
+                ));
+            };
+            buf = rest;
         }
         Ok(())
     }
@@ -198,10 +234,15 @@ impl<W: AsyncWrite> AsyncWrite for &mut W {
 impl Read for &[u8] {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         let amt = buf.len().min(self.len());
-        let (first, rest) = self.split_at(amt);
-        buf[..amt].copy_from_slice(first);
-        *self = rest;
-        Ok(amt)
+        if let (Some(dst), Some(first), Some(rest)) =
+            (buf.get_mut(..amt), self.get(..amt), self.get(amt..))
+        {
+            dst.copy_from_slice(first);
+            *self = rest;
+            Ok(amt)
+        } else {
+            Ok(0)
+        }
     }
 }
 

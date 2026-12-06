@@ -13,15 +13,11 @@ fn is_sep_byte(b: u8) -> bool {
 }
 
 fn root_prefix_len(s: &str) -> usize {
-    let b = s.as_bytes();
-    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && is_sep_byte(b[2]) {
-        3
-    } else if b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        2
-    } else if !b.is_empty() && is_sep_byte(b[0]) {
-        1
-    } else {
-        0
+    match s.as_bytes() {
+        [drive, b':', sep, ..] if drive.is_ascii_alphabetic() && is_sep_byte(*sep) => 3,
+        [drive, b':'] if drive.is_ascii_alphabetic() => 2,
+        [first, ..] if is_sep_byte(*first) => 1,
+        _ => 0,
     }
 }
 
@@ -29,10 +25,13 @@ fn trim_trailing_seps(s: &str) -> &str {
     let min_len = root_prefix_len(s);
     let b = s.as_bytes();
     let mut end = b.len();
-    while end > min_len && is_sep_byte(b[end - 1]) {
+    while end > min_len
+        && let Some(&prev) = b.get(end - 1)
+        && is_sep_byte(prev)
+    {
         end -= 1;
     }
-    &s[..end]
+    s.get(..end).unwrap_or(s)
 }
 
 /// 文字列や PathBuf を統一的にパス参照として受け取るためのトレイト
@@ -58,9 +57,11 @@ impl<'a> Path<'a> {
     }
 
     pub fn is_absolute(self) -> bool {
-        let b = self.0.as_bytes();
-        (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && is_sep_byte(b[2]))
-            || (!b.is_empty() && is_sep_byte(b[0]))
+        match self.0.as_bytes() {
+            [drive, b':', sep, ..] if drive.is_ascii_alphabetic() && is_sep_byte(*sep) => true,
+            [first, ..] if is_sep_byte(*first) => true,
+            _ => false,
+        }
     }
 
     pub fn is_relative(self) -> bool {
@@ -73,9 +74,9 @@ impl<'a> Path<'a> {
         if trimmed.len() <= min_len {
             return None;
         }
-        let tail = &trimmed[min_len..];
+        let tail = trimmed.get(min_len..)?;
         match tail.rfind(|c| c == '\\' || c == '/') {
-            Some(pos) => Some(&tail[pos + 1..]),
+            Some(pos) => tail.get(pos + 1..),
             None => Some(tail),
         }
     }
@@ -83,7 +84,7 @@ impl<'a> Path<'a> {
     pub fn file_stem(self) -> Option<&'a str> {
         let name = self.file_name()?;
         match name.rfind('.') {
-            Some(idx) if idx > 0 => Some(&name[..idx]),
+            Some(idx) if idx > 0 => name.get(..idx),
             _ => Some(name),
         }
     }
@@ -91,7 +92,7 @@ impl<'a> Path<'a> {
     pub fn extension(self) -> Option<&'a str> {
         let name = self.file_name()?;
         match name.rfind('.') {
-            Some(idx) if idx > 0 && idx + 1 < name.len() => Some(&name[idx + 1..]),
+            Some(idx) if idx > 0 && idx + 1 < name.len() => name.get(idx + 1..),
             _ => None,
         }
     }
@@ -102,10 +103,10 @@ impl<'a> Path<'a> {
         if trimmed.len() <= min_len {
             return None;
         }
-        let tail = &trimmed[min_len..];
+        let tail = trimmed.get(min_len..)?;
         match tail.rfind(|c| c == '\\' || c == '/') {
-            Some(pos) => Some(Path(&trimmed[..min_len + pos])),
-            None if min_len > 0 => Some(Path(&trimmed[..min_len])),
+            Some(pos) => trimmed.get(..min_len + pos).map(Path),
+            None if min_len > 0 => trimmed.get(..min_len).map(Path),
             None => Some(Path("")),
         }
     }

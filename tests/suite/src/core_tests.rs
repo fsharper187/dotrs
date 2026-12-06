@@ -51,8 +51,8 @@ pub fn run_step3a() {
     );
 
     // 3. Guid (UUID v4) の生成・一意性・パース検証
-    let g1 = Guid::new_guid();
-    let g2 = Guid::new_guid();
+    let g1 = Guid::create().unwrap();
+    let g2 = Guid::create().unwrap();
     let g1_str = g1.to_string();
     let roundtrip = Guid::try_parse(&g1_str);
     let compact = Guid::try_parse("00112233445566778899aabbccddeeff");
@@ -66,7 +66,9 @@ pub fn run_step3a() {
         "System::Guid (OS暗号乱数 UUID v4 生成 / パース)",
     );
 
-    // 4. Random のシード再現性・範囲指定・暗号乱数バイト埋め検証
+    // 4. Random の OS 乱数初期化・シード再現性・範囲指定・境界安全契約・暗号乱数バイト埋め検証
+    let mut os_rng = Random::new();
+    let _ = os_rng.next_u64();
     let mut rng1 = Random::from_seed(20261201);
     let mut rng2 = Random::from_seed(20261201);
     let same_seq = rng1.next_u64() == rng2.next_u64() && rng1.next_u64() == rng2.next_u64();
@@ -78,13 +80,17 @@ pub fn run_step3a() {
             in_range = false;
         }
     }
+    let panic_free_bounds = rng1.try_next_i64(10, 10).is_none()
+        && rng1.try_next_i32(10, 10).is_none()
+        && rng1.next_i64(10, 5) == 10
+        && rng1.next_i32(10, 5) == 10;
     let mut buf = [0u8; 20];
     rng1.fill_bytes(&mut buf);
     let mut secure_buf = [0u8; 32];
     let secure_ok = Random::fill_secure_bytes(&mut secure_buf) && secure_buf != [0u8; 32];
     check(
-        same_seq && in_range && buf != [0u8; 20] && secure_ok,
-        "System::Random (Xoshiro256** / 範囲乱数 / 暗号乱数)",
+        same_seq && in_range && panic_free_bounds && buf != [0u8; 20] && secure_ok,
+        "System::Random (Xoshiro256** / 範囲乱数 / 境界無パニック / 暗号乱数)",
     );
 
     // 5. Stopwatch の計測・停止・リセット検証
