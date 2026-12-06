@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use dotrs_core::System::IO::IoError;
+#[cfg(feature = "json")]
 use dotrs_core::System::Text::Json::{
     JsonDeserialize, JsonError, JsonSerialize, JsonSerializer, JsonValue,
 };
@@ -43,6 +44,7 @@ pub enum HttpError {
     /// 下位の TCP / TLS 入出力エラー
     Io(IoError),
     /// JSON のシリアライズまたはデシリアライズ失敗
+    #[cfg(feature = "json")]
     Json(JsonError),
 }
 
@@ -58,6 +60,7 @@ impl HttpError {
         }
     }
 
+    #[cfg(feature = "json")]
     pub const fn json_error(&self) -> Option<&JsonError> {
         match self {
             Self::Json(err) => Some(err),
@@ -84,6 +87,7 @@ impl fmt::Display for HttpError {
                 write!(f, "HTTP ステータスエラー: {} {}", status.as_u16(), reason)
             }
             Self::Io(e) => write!(f, "HTTP I/O エラー: {:?}", e.kind()),
+            #[cfg(feature = "json")]
             Self::Json(e) => write!(f, "HTTP JSON エラー: {}", e),
         }
     }
@@ -101,6 +105,7 @@ impl From<IoError> for HttpError {
     }
 }
 
+#[cfg(feature = "json")]
 impl From<JsonError> for HttpError {
     fn from(err: JsonError) -> Self {
         Self::Json(err)
@@ -638,22 +643,26 @@ impl HttpContent {
     }
 
     /// `JsonValue` から `application/json; charset=utf-8` のボディを生成します。
+    #[cfg(feature = "json")]
     pub fn json_value(value: &JsonValue) -> Self {
         Self::json(value.to_json_string())
     }
 
     /// 任意の型を JSON シリアライズして `HttpContent` を生成します（.NET の `JsonContent.Create` に相当）。
+    #[cfg(feature = "json")]
     pub fn from_json<T: JsonSerialize + ?Sized>(value: &T) -> HttpResult<Self> {
         let serialized = JsonSerializer::serialize(value)?;
         Ok(Self::json(serialized))
     }
 
     /// ボディを `JsonValue` として解析します。
+    #[cfg(feature = "json")]
     pub fn parse_json(&self) -> HttpResult<JsonValue> {
         Ok(JsonValue::parse(self.as_str()?)?)
     }
 
     /// ボディを JSON として指定した型 `T` へデシリアライズします。
+    #[cfg(feature = "json")]
     pub fn deserialize_json<T: JsonDeserialize>(&self) -> HttpResult<T> {
         Ok(JsonSerializer::deserialize(self.as_str()?)?)
     }
@@ -711,14 +720,17 @@ impl HttpRequestMessage {
         self
     }
 
+    #[cfg(feature = "json")]
     pub fn with_json<T: JsonSerialize + ?Sized>(self, value: &T) -> HttpResult<Self> {
         Ok(self.with_content(HttpContent::from_json(value)?))
     }
 
+    #[cfg(feature = "json")]
     pub fn post_json<T: JsonSerialize + ?Sized>(uri: &str, value: &T) -> HttpResult<Self> {
         Ok(Self::post(uri, HttpContent::from_json(value)?)?)
     }
 
+    #[cfg(feature = "json")]
     pub fn put_json<T: JsonSerialize + ?Sized>(uri: &str, value: &T) -> HttpResult<Self> {
         Ok(Self::put(uri, HttpContent::from_json(value)?)?)
     }
@@ -850,11 +862,13 @@ impl HttpResponseMessage {
     }
 
     /// レスポンスボディを `JsonValue` として解析します。
+    #[cfg(feature = "json")]
     pub fn json_value(&self) -> HttpResult<JsonValue> {
         self.content.parse_json()
     }
 
     /// レスポンスボディを JSON として型 `T` へデシリアライズします。
+    #[cfg(feature = "json")]
     pub fn json<T: JsonDeserialize>(&self) -> HttpResult<T> {
         self.content.deserialize_json()
     }

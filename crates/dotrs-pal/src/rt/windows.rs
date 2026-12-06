@@ -380,9 +380,11 @@ unsafe impl GlobalAlloc for WindowsHeapAllocator {
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[global_allocator]
 static GLOBAL_ALLOCATOR: WindowsHeapAllocator = WindowsHeapAllocator;
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     unsafe {
@@ -397,6 +399,7 @@ pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize)
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memset(s: *mut c_void, c: i32, n: usize) -> *mut c_void {
     unsafe {
@@ -410,6 +413,7 @@ pub unsafe extern "C" fn memset(s: *mut c_void, c: i32, n: usize) -> *mut c_void
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memcmp(s1: *const c_void, s2: *const c_void, n: usize) -> i32 {
     unsafe {
@@ -428,6 +432,7 @@ pub unsafe extern "C" fn memcmp(s1: *const c_void, s2: *const c_void, n: usize) 
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memmove(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     unsafe {
@@ -450,6 +455,7 @@ pub unsafe extern "C" fn memmove(dest: *mut c_void, src: *const c_void, n: usize
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strlen(s: *const core::ffi::c_char) -> usize {
     unsafe {
@@ -462,6 +468,7 @@ pub unsafe extern "C" fn strlen(s: *const core::ffi::c_char) -> usize {
 }
 
 /// `opt-level = "z"` + LTO 下で LLVM が UTF-16 終端走査から生成する `wcslen` シンボル定義
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wcslen(s: *const u16) -> usize {
     let mut len = 0usize;
@@ -471,11 +478,13 @@ pub unsafe extern "C" fn wcslen(s: *const u16) -> usize {
     len
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub extern "C" fn __CxxFrameHandler3() -> i32 {
     0
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub static _fltused: i32 = 0;
 

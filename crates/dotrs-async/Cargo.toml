@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-dotrs-pal = { path = "../dotrs-pal" }
+dotrs-pal = { path = "../dotrs-pal", default-features = false }

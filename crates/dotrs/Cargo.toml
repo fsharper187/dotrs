@@ -4,10 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["net"]
+default = ["standalone-runtime", "fs", "process", "json", "net", "tls"]
+standalone-runtime = ["dotrs-pal/standalone-runtime"]
+fs = ["dotrs-core/fs"]
+process = ["fs", "dotrs-core/process"]
+json = ["dotrs-core/json", "dotrs-net?/json"]
 net = ["dep:dotrs-net"]
+tls = ["net", "dotrs-net/tls"]
 
 [dependencies]
-dotrs-pal = { path = "../dotrs-pal" }
-dotrs-core = { path = "../dotrs-core" }
-dotrs-net = { path = "../dotrs-net", optional = true }
+dotrs-pal = { path = "../dotrs-pal", default-features = false }
+dotrs-core = { path = "../dotrs-core", default-features = false }
+dotrs-net = { path = "../dotrs-net", optional = true, default-features = false }

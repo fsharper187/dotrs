@@ -1,4 +1,3 @@
-use crate::fs::{FileOpenMode, RawFile};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -12,6 +11,8 @@ pub const NEW_LINE: &'static str = "\n";
 const STDIN_FILENO: i32 = 0;
 const STDOUT_FILENO: i32 = 1;
 const STDERR_FILENO: i32 = 2;
+const O_RDONLY: i32 = 0;
+const O_CLOEXEC: i32 = 0o2000000;
 
 const EINTR: i32 = 4;
 const EIO: u32 = 5;
@@ -39,8 +40,10 @@ mod ffi {
         pub static mut environ: *const *const u8;
 
         pub fn __errno_location() -> *mut i32;
+        pub fn open(pathname: *const u8, flags: i32, ...) -> i32;
         pub fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
         pub fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
+        pub fn close(fd: i32) -> i32;
         pub fn fsync(fd: i32) -> i32;
         pub fn getenv(name: *const u8) -> *const u8;
         pub fn setenv(name: *const u8, value: *const u8, overwrite: i32) -> i32;
@@ -365,21 +368,44 @@ pub fn read_stdin_line() -> Result<Option<Vec<u8>>, u32> {
 // コマンドライン・環境変数・カレントディレクトリ・システム情報
 // ========================================================================
 
+struct ProcFd(i32);
+
+impl Drop for ProcFd {
+    fn drop(&mut self) {
+        let _ = unsafe { ffi::close(self.0) };
+    }
+}
+
 pub fn args() -> Vec<String> {
-    let Ok(file) = RawFile::open("/proc/self/cmdline", FileOpenMode::Read) else {
+    let fd = loop {
+        let raw = unsafe { ffi::open(b"/proc/self/cmdline\0".as_ptr(), O_RDONLY | O_CLOEXEC) };
+        if raw >= 0 {
+            break ProcFd(raw);
+        }
+        if last_errno() == EINTR {
+            continue;
+        }
         return Vec::new();
     };
+
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Some(chunk) = buf.get(..n) {
-                    data.extend_from_slice(chunk);
-                }
+        let n = unsafe { ffi::read(fd.0, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            if last_errno() == EINTR {
+                continue;
             }
-            Err(_) => return Vec::new(),
+            return Vec::new();
+        }
+        let Ok(len) = usize::try_from(n) else {
+            return Vec::new();
+        };
+        if len == 0 {
+            break;
+        }
+        if let Some(chunk) = buf.get(..len) {
+            data.extend_from_slice(chunk);
         }
     }
     let body = data.strip_suffix(&[0]).unwrap_or(&data);

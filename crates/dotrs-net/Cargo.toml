@@ -3,7 +3,12 @@ name = "dotrs-net"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["tls", "json"]
+tls = ["dotrs-pal/tls"]
+json = ["dotrs-core/json"]
+
 [dependencies]
-dotrs-pal = { path = "../dotrs-pal" }
-dotrs-async = { path = "../dotrs-async" }
-dotrs-core = { path = "../dotrs-core" }
+dotrs-pal = { path = "../dotrs-pal", default-features = false, features = ["net"] }
+dotrs-async = { path = "../dotrs-async", default-features = false }
+dotrs-core = { path = "../dotrs-core", default-features = false }

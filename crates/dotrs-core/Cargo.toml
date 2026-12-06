@@ -3,6 +3,12 @@ name = "dotrs-core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["fs", "process", "json"]
+fs = ["dotrs-pal/fs"]
+process = ["dotrs-pal/process", "fs"]
+json = []
+
 [dependencies]
-dotrs-pal = { path = "../dotrs-pal" }
-dotrs-async = { path = "../dotrs-async" }
+dotrs-pal = { path = "../dotrs-pal", default-features = false }
+dotrs-async = { path = "../dotrs-async", default-features = false }

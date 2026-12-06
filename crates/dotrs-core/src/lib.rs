@@ -10,11 +10,14 @@ mod diagnostics;
 mod env;
 mod guid;
 mod io;
+#[cfg(feature = "process")]
 mod process;
 mod random;
+#[cfg(feature = "json")]
 mod text_json;
 mod time;
 
+#[cfg(feature = "json")]
 #[doc(hidden)]
 pub mod __json_private {
     pub use alloc::vec::Vec;
@@ -33,6 +36,7 @@ pub mod System {
 
     pub mod Diagnostics {
         pub use crate::diagnostics::Stopwatch;
+        #[cfg(feature = "process")]
         pub use crate::process::{
             ChildStderr, ChildStdin, ChildStdout, ExitStatus, Process, ProcessEncoding,
             ProcessOutput, ProcessStartInfo, Stdio,
@@ -44,6 +48,7 @@ pub mod System {
     }
 
     pub mod Text {
+        #[cfg(feature = "json")]
         pub mod Json {
             pub use crate::text_json::*;
             pub use crate::{impl_json_struct, json};

@@ -1,3 +1,4 @@
+#[cfg(feature = "tls")]
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -7,6 +8,7 @@ use core::fmt;
 use core::net::SocketAddr;
 use core::time::Duration;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
+#[cfg(feature = "json")]
 use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize};
 use dotrs_pal::Mutex;
 
@@ -19,6 +21,7 @@ use super::{
 };
 use crate::dns::Dns;
 use crate::tcp::TcpStream;
+#[cfg(feature = "tls")]
 use crate::tls::{TlsClientConfig, TlsStream};
 use crate::uri::Uri;
 
@@ -32,6 +35,7 @@ const MAX_POOLED_BUF_CAPACITY: usize = 16 * 1024;
 
 enum HttpStream {
     Plain(TcpStream),
+    #[cfg(feature = "tls")]
     Tls(Box<TlsStream<TcpStream>>),
 }
 
@@ -39,6 +43,7 @@ impl HttpStream {
     fn tcp_ref(&self) -> &TcpStream {
         match self {
             Self::Plain(tcp) => tcp,
+            #[cfg(feature = "tls")]
             Self::Tls(tls) => tls.get_ref(),
         }
     }
@@ -55,6 +60,7 @@ impl Read for HttpStream {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         match self {
             Self::Plain(s) => s.read(buf),
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.read(buf),
         }
     }
@@ -64,6 +70,7 @@ impl Write for HttpStream {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         match self {
             Self::Plain(s) => s.write(buf),
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.write(buf),
         }
     }
@@ -71,6 +78,7 @@ impl Write for HttpStream {
     fn flush(&mut self) -> IoResult<()> {
         match self {
             Self::Plain(s) => s.flush(),
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.flush(),
         }
     }
@@ -80,6 +88,7 @@ impl AsyncRead for HttpStream {
     async fn read_async(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         match self {
             Self::Plain(s) => s.read_async(buf).await,
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.read_async(buf).await,
         }
     }
@@ -89,6 +98,7 @@ impl AsyncWrite for HttpStream {
     async fn write_async(&mut self, buf: &[u8]) -> IoResult<usize> {
         match self {
             Self::Plain(s) => s.write_async(buf).await,
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.write_async(buf).await,
         }
     }
@@ -96,6 +106,7 @@ impl AsyncWrite for HttpStream {
     async fn flush_async(&mut self) -> IoResult<()> {
         match self {
             Self::Plain(s) => s.flush_async().await,
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.flush_async().await,
         }
     }
@@ -317,6 +328,7 @@ struct ClientInner {
     pooled_connection_idle_timeout: Option<Duration>,
     allow_auto_redirect: bool,
     max_automatic_redirections: usize,
+    #[cfg(feature = "tls")]
     tls_config: TlsClientConfig,
     http1_options: Http1Options,
     pool: Mutex<ConnectionPool>,
@@ -335,6 +347,7 @@ pub struct HttpClientBuilder {
     pooled_connection_idle_timeout: Option<Duration>,
     allow_auto_redirect: bool,
     max_automatic_redirections: usize,
+    #[cfg(feature = "tls")]
     tls_config: TlsClientConfig,
     http1_options: Http1Options,
 }
@@ -360,6 +373,7 @@ impl HttpClientBuilder {
             )),
             allow_auto_redirect: true,
             max_automatic_redirections: DEFAULT_MAX_REDIRECTS,
+            #[cfg(feature = "tls")]
             tls_config: TlsClientConfig::new(),
             http1_options: Http1Options::new(),
         }
@@ -462,12 +476,14 @@ impl HttpClientBuilder {
     }
 
     /// HTTPS 通信で使用する TLS クライアント設定を指定します。
+    #[cfg(feature = "tls")]
     pub const fn tls_config(mut self, config: TlsClientConfig) -> Self {
         self.tls_config = config;
         self
     }
 
     /// 自己署名証明書などの未信頼サーバー証明書を許可するかどうかを設定します（テスト・開発用）。
+    #[cfg(feature = "tls")]
     pub const fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
         self.tls_config = self.tls_config.danger_accept_invalid_certs(accept);
         self
@@ -493,6 +509,7 @@ impl HttpClientBuilder {
                 pooled_connection_idle_timeout: self.pooled_connection_idle_timeout,
                 allow_auto_redirect: self.allow_auto_redirect,
                 max_automatic_redirections: self.max_automatic_redirections,
+                #[cfg(feature = "tls")]
                 tls_config: self.tls_config,
                 http1_options: self.http1_options,
                 pool: Mutex::new(ConnectionPool::new()),
@@ -653,6 +670,7 @@ impl HttpClient {
     }
 
     /// GET を同期実行し、成功ステータスを確認したうえで JSON レスポンスを型 `T` へ変換します（.NET の `GetFromJson` 相当）。
+    #[cfg(feature = "json")]
     pub fn get_json<T: JsonDeserialize>(&self, uri: &str) -> HttpResult<T> {
         let res = self.get(uri)?;
         res.ensure_success_status_code()?;
@@ -660,6 +678,7 @@ impl HttpClient {
     }
 
     /// 値を JSON として同期 POST 送信し、`HttpResponseMessage` を返します（.NET の `PostAsJson` 相当）。
+    #[cfg(feature = "json")]
     pub fn post_as_json<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -669,6 +688,7 @@ impl HttpClient {
     }
 
     /// 値を JSON として同期 POST 送信し、成功確認後にレスポンス JSON を型 `Res` へ変換して返します。
+    #[cfg(feature = "json")]
     pub fn post_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -679,6 +699,7 @@ impl HttpClient {
         res.json()
     }
 
+    #[cfg(feature = "json")]
     pub fn put_as_json<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -687,6 +708,7 @@ impl HttpClient {
         self.put(uri, HttpContent::from_json(value)?)
     }
 
+    #[cfg(feature = "json")]
     pub fn put_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -697,6 +719,7 @@ impl HttpClient {
         res.json()
     }
 
+    #[cfg(feature = "json")]
     pub fn patch_as_json<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -705,6 +728,7 @@ impl HttpClient {
         self.patch(uri, HttpContent::from_json(value)?)
     }
 
+    #[cfg(feature = "json")]
     pub fn patch_json<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -800,6 +824,7 @@ impl HttpClient {
     }
 
     /// GET を非同期実行し、成功ステータスを確認したうえで JSON レスポンスを型 `T` へ変換します（.NET の `GetFromJsonAsync` 相当）。
+    #[cfg(feature = "json")]
     pub async fn get_json_async<T: JsonDeserialize>(&self, uri: &str) -> HttpResult<T> {
         let res = self.get_async(uri).await?;
         res.ensure_success_status_code()?;
@@ -807,6 +832,7 @@ impl HttpClient {
     }
 
     /// 値を JSON として非同期 POST 送信し、`HttpResponseMessage` を返します（.NET の `PostAsJsonAsync` 相当）。
+    #[cfg(feature = "json")]
     pub async fn post_as_json_async<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -816,6 +842,7 @@ impl HttpClient {
     }
 
     /// 値を JSON として非同期 POST 送信し、成功確認後にレスポンス JSON を型 `Res` へ変換して返します。
+    #[cfg(feature = "json")]
     pub async fn post_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -826,6 +853,7 @@ impl HttpClient {
         res.json()
     }
 
+    #[cfg(feature = "json")]
     pub async fn put_as_json_async<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -834,6 +862,7 @@ impl HttpClient {
         self.put_async(uri, HttpContent::from_json(value)?).await
     }
 
+    #[cfg(feature = "json")]
     pub async fn put_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -844,6 +873,7 @@ impl HttpClient {
         res.json()
     }
 
+    #[cfg(feature = "json")]
     pub async fn patch_as_json_async<T: JsonSerialize + ?Sized>(
         &self,
         uri: &str,
@@ -852,6 +882,7 @@ impl HttpClient {
         self.patch_async(uri, HttpContent::from_json(value)?).await
     }
 
+    #[cfg(feature = "json")]
     pub async fn patch_json_async<Req: JsonSerialize + ?Sized, Res: JsonDeserialize>(
         &self,
         uri: &str,
@@ -919,6 +950,11 @@ impl HttpClient {
         key: &PoolKey,
         deadline_micros: Option<u64>,
     ) -> HttpResult<ActiveConnection> {
+        #[cfg(not(feature = "tls"))]
+        if key.is_https {
+            return Err(HttpError::UnsupportedScheme);
+        }
+
         let _ = remaining_timeout(deadline_micros)?;
         let addrs = Dns::lookup_host(&key.host, key.port)?;
         let tcp = connect_tcp_sync(&addrs, self.inner.connect_timeout, deadline_micros)?;
@@ -928,12 +964,15 @@ impl HttpClient {
         tcp.set_read_timeout(rw_timeout)?;
         tcp.set_write_timeout(rw_timeout)?;
 
+        #[cfg(feature = "tls")]
         let stream = if key.is_https {
             let tls = TlsStream::connect_with_config(tcp, &key.host, &self.inner.tls_config)?;
             HttpStream::Tls(Box::new(tls))
         } else {
             HttpStream::Plain(tcp)
         };
+        #[cfg(not(feature = "tls"))]
+        let stream = HttpStream::Plain(tcp);
 
         Ok(ActiveConnection {
             stream,
@@ -947,6 +986,11 @@ impl HttpClient {
         key: &PoolKey,
         deadline_micros: Option<u64>,
     ) -> HttpResult<ActiveConnection> {
+        #[cfg(not(feature = "tls"))]
+        if key.is_https {
+            return Err(HttpError::UnsupportedScheme);
+        }
+
         let _ = remaining_timeout(deadline_micros)?;
         let addrs = Dns::lookup_host_async(&key.host, key.port).await?;
         let tcp = connect_tcp_async(&addrs, self.inner.connect_timeout, deadline_micros).await?;
@@ -956,6 +1000,7 @@ impl HttpClient {
         tcp.set_read_timeout(rw_timeout)?;
         tcp.set_write_timeout(rw_timeout)?;
 
+        #[cfg(feature = "tls")]
         let stream = if key.is_https {
             let tls = TlsStream::connect_with_config_async(tcp, &key.host, &self.inner.tls_config)
                 .await?;
@@ -963,6 +1008,8 @@ impl HttpClient {
         } else {
             HttpStream::Plain(tcp)
         };
+        #[cfg(not(feature = "tls"))]
+        let stream = HttpStream::Plain(tcp);
 
         Ok(ActiveConnection {
             stream,

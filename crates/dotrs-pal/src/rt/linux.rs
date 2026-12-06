@@ -128,14 +128,17 @@ unsafe impl GlobalAlloc for LinuxLibcAllocator {
     }
 }
 
+#[cfg(feature = "standalone-runtime")]
 #[global_allocator]
 static GLOBAL_ALLOCATOR: LinuxLibcAllocator = LinuxLibcAllocator;
 
 /// `panic = "abort"` 下でビルド済み `liballoc` が参照する DWARF EH パーソナリティ関数スタブ
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_eh_personality() {}
 
 /// `panic = "abort"` 下でビルド済み `liballoc` の到達不能クリーンアップパッドが参照するアンワインド再開スタブ
+#[cfg(feature = "standalone-runtime")]
 #[unsafe(no_mangle)]
 pub extern "C" fn _Unwind_Resume() -> ! {
     exit_process(101)

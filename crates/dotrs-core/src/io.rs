@@ -1,12 +1,17 @@
 #![allow(async_fn_in_trait)]
 
 use alloc::string::String;
+#[cfg(feature = "fs")]
 use alloc::sync::Arc;
+#[cfg(feature = "fs")]
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+#[cfg(feature = "fs")]
+use dotrs_pal::Mutex;
+use dotrs_pal::PalErrorKind;
+#[cfg(feature = "fs")]
 use dotrs_pal::fs::{self, FileOpenMode, RawFile};
-use dotrs_pal::{Mutex, PalErrorKind};
 
 /// 入出力エラーの分類
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,7 +476,7 @@ impl AsyncWrite for Cursor<Vec<u8>> {
 // Path / PathBuf / AsPath
 // ============================================================================
 
-pub use dotrs_pal::fs::MAIN_SEPARATOR;
+pub use dotrs_pal::MAIN_SEPARATOR;
 
 fn is_sep_byte(b: u8) -> bool {
     b == b'\\' || b == b'/'
@@ -603,14 +608,17 @@ impl<'a> Path<'a> {
         out
     }
 
+    #[cfg(feature = "fs")]
     pub fn exists(self) -> bool {
         fs::exists(self.0)
     }
 
+    #[cfg(feature = "fs")]
     pub fn is_file(self) -> bool {
         fs::is_file(self.0)
     }
 
+    #[cfg(feature = "fs")]
     pub fn is_dir(self) -> bool {
         fs::is_dir(self.0)
     }
@@ -623,6 +631,7 @@ impl Path<'static> {
     }
 
     /// OS の一時ディレクトリパスを取得します（.NET の Path.GetTempPath に相当）
+    #[cfg(feature = "fs")]
     pub fn temp_dir() -> IoResult<PathBuf> {
         fs::temp_dir()
             .map(PathBuf::from)
@@ -721,14 +730,17 @@ impl PathBuf {
         self.as_path().parent()
     }
 
+    #[cfg(feature = "fs")]
     pub fn exists(&self) -> bool {
         self.as_path().exists()
     }
 
+    #[cfg(feature = "fs")]
     pub fn is_file(&self) -> bool {
         self.as_path().is_file()
     }
 
+    #[cfg(feature = "fs")]
     pub fn is_dir(&self) -> bool {
         self.as_path().is_dir()
     }
@@ -807,10 +819,12 @@ impl AsPath for &PathBuf {
 // ============================================================================
 
 /// 同期・非同期の両方に対応したファイル型（スコープを抜けると自動でクローズ）
+#[cfg(feature = "fs")]
 pub struct File {
     inner: Arc<Mutex<RawFile>>,
 }
 
+#[cfg(feature = "fs")]
 impl File {
     fn open_with_mode(path: impl AsPath, mode: FileOpenMode) -> IoResult<Self> {
         let raw = RawFile::open(path.as_path().as_str(), mode).map_err(IoError::from_os_error)?;
@@ -946,12 +960,14 @@ impl File {
     }
 }
 
+#[cfg(feature = "fs")]
 impl Read for File {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         self.inner.lock().read(buf).map_err(IoError::from_os_error)
     }
 }
 
+#[cfg(feature = "fs")]
 impl Write for File {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         self.inner.lock().write(buf).map_err(IoError::from_os_error)
@@ -962,6 +978,7 @@ impl Write for File {
     }
 }
 
+#[cfg(feature = "fs")]
 impl Seek for File {
     fn seek(&mut self, pos: SeekFrom) -> IoResult<u64> {
         let (offset, method) = match pos {
@@ -981,6 +998,7 @@ impl Seek for File {
     }
 }
 
+#[cfg(feature = "fs")]
 impl AsyncRead for File {
     async fn read_async(&mut self, buf: &mut [u8]) -> IoResult<usize> {
         if buf.is_empty() {
@@ -1003,6 +1021,7 @@ impl AsyncRead for File {
     }
 }
 
+#[cfg(feature = "fs")]
 impl AsyncWrite for File {
     async fn write_async(&mut self, buf: &[u8]) -> IoResult<usize> {
         if buf.is_empty() {
@@ -1021,8 +1040,10 @@ impl AsyncWrite for File {
 }
 
 /// ディレクトリ操作（.NET の System.IO.Directory に相当）
+#[cfg(feature = "fs")]
 pub struct Directory;
 
+#[cfg(feature = "fs")]
 impl Directory {
     pub fn exists(path: impl AsPath) -> bool {
         fs::is_dir(path.as_path().as_str())

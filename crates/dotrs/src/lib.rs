@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+#[cfg(feature = "json")]
 pub use dotrs_core::{impl_json_struct, json};
 
 pub mod System {
@@ -28,9 +29,10 @@ pub mod runtime {
     use alloc::format;
     use core::fmt::Display;
 
+    #[cfg(feature = "standalone-runtime")]
     #[doc(hidden)]
     pub use dotrs_pal::pal_define_entry;
-    pub use dotrs_pal::{exit_process, now_micros};
+    pub use dotrs_pal::{SystemAllocator, exit_process, now_micros};
 
     fn report_exit_error(err: &dyn Display) -> u32 {
         let message = format!("Error: {err}");
@@ -79,13 +81,16 @@ pub mod prelude {
     pub use alloc::{format, vec};
 
     pub use crate::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
-    pub use crate::System::Diagnostics::{
-        Process, ProcessEncoding, ProcessStartInfo, Stdio, Stopwatch,
-    };
+    pub use crate::System::Diagnostics::Stopwatch;
+    #[cfg(feature = "process")]
+    pub use crate::System::Diagnostics::{Process, ProcessEncoding, ProcessStartInfo, Stdio};
     pub use crate::System::IO::{
-        AsPath, AsyncRead, AsyncWrite, Cursor, Directory, File, IoError, IoErrorKind, IoResult,
-        Path, PathBuf, Read, Seek, SeekFrom, Write,
+        AsPath, AsyncRead, AsyncWrite, Cursor, IoError, IoErrorKind, IoResult, Path, PathBuf, Read,
+        Seek, SeekFrom, Write,
     };
+    #[cfg(feature = "fs")]
+    pub use crate::System::IO::{Directory, File};
+    #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
     pub use crate::System::Threading::{
         CancellationToken, CancellationTokenSource, Task, block_on,
@@ -102,6 +107,7 @@ pub mod prelude {
 }
 
 /// `#![no_std]` + `#![no_main]` バイナリ用の同期エントリポイント定義マクロ
+#[cfg(feature = "standalone-runtime")]
 #[macro_export]
 macro_rules! entry {
     ($main_fn:path) => {
@@ -117,6 +123,7 @@ macro_rules! entry {
 }
 
 /// `#![no_std]` + `#![no_main]` バイナリ用の非同期 (`async fn`) エントリポイント定義マクロ
+#[cfg(feature = "standalone-runtime")]
 #[macro_export]
 macro_rules! async_entry {
     ($async_main_fn:path) => {

@@ -35,7 +35,7 @@ pub const MAIN_SEPARATOR: char = '\\';
 pub const MAIN_SEPARATOR: char = '/';
 
 /// OS ごとのバイナリエントリポイントシンボルを生成するマクロ
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "standalone-runtime", target_os = "windows"))]
 #[macro_export]
 macro_rules! pal_define_entry {
     ($body:expr) => {
@@ -47,7 +47,7 @@ macro_rules! pal_define_entry {
 }
 
 /// OS ごとのバイナリエントリポイントシンボルを生成するマクロ
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "standalone-runtime", target_os = "linux"))]
 #[macro_export]
 macro_rules! pal_define_entry {
     ($body:expr) => {
@@ -63,7 +63,11 @@ mod rt;
 pub use rt::*;
 
 pub mod env;
+#[cfg(feature = "fs")]
 pub mod fs;
+#[cfg(feature = "net")]
 pub mod net;
+#[cfg(feature = "process")]
 pub mod process;
+#[cfg(feature = "tls")]
 pub mod tls;

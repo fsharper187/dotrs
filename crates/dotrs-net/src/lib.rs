@@ -8,6 +8,7 @@ mod addr;
 mod dns;
 mod http;
 mod tcp;
+#[cfg(feature = "tls")]
 mod tls;
 mod uri;
 
@@ -33,6 +34,7 @@ pub mod System {
             };
         }
 
+        #[cfg(feature = "tls")]
         pub mod Security {
             pub use crate::tls::{SslProtocols, TlsClientConfig, TlsServerConfig, TlsStream};
         }
