@@ -69,23 +69,24 @@ impl Uri {
             }
         }
 
-        let Some(scheme_sep) = input.find("://") else {
+        let Some((scheme_part, rest)) = input.split_once("://") else {
             return Err(UriError::MissingScheme);
         };
-        let scheme_part = &input[..scheme_sep];
         validate_scheme(scheme_part)?;
 
-        let rest = &input[scheme_sep + 3..];
-        let (before_frag, frag_opt) = match rest.find('#') {
-            Some(idx) => (&rest[..idx], Some(&rest[idx + 1..])),
+        let (before_frag, frag_opt) = match rest.split_once('#') {
+            Some((before, frag)) => (before, Some(frag)),
             None => (rest, None),
         };
-        let (authority_and_path, query_opt) = match before_frag.find('?') {
-            Some(idx) => (&before_frag[..idx], Some(&before_frag[idx + 1..])),
+        let (authority_and_path, query_opt) = match before_frag.split_once('?') {
+            Some((ap, query)) => (ap, Some(query)),
             None => (before_frag, None),
         };
         let (authority_part, path_part) = match authority_and_path.find('/') {
-            Some(idx) => (&authority_and_path[..idx], &authority_and_path[idx..]),
+            Some(idx) => (
+                authority_and_path.get(..idx).unwrap_or(authority_and_path),
+                authority_and_path.get(idx..).unwrap_or(""),
+            ),
             None => (authority_and_path, ""),
         };
 
@@ -93,20 +94,19 @@ impl Uri {
             return Err(UriError::EmptyHost);
         }
 
-        let (user_info_opt, host_port_part) = match authority_part.rfind('@') {
-            Some(idx) => (Some(&authority_part[..idx]), &authority_part[idx + 1..]),
+        let (user_info_opt, host_port_part) = match authority_part.rsplit_once('@') {
+            Some((ui, hp)) => (Some(ui), hp),
             None => (None, authority_part),
         };
 
-        let (is_ipv6, host_clean, port) = if host_port_part.starts_with('[') {
-            let Some(close_idx) = host_port_part.find(']') else {
+        let (is_ipv6, host_clean, port) = if let Some(after_open) = host_port_part.strip_prefix('[')
+        {
+            let Some((ipv6_inner, after_bracket)) = after_open.split_once(']') else {
                 return Err(UriError::InvalidHost);
             };
-            let ipv6_inner = &host_port_part[1..close_idx];
             if ipv6_inner.parse::<Ipv6Addr>().is_err() {
                 return Err(UriError::InvalidHost);
             }
-            let after_bracket = &host_port_part[close_idx + 1..];
             let parsed_port = if after_bracket.is_empty() {
                 None
             } else if let Some(port_str) = after_bracket.strip_prefix(':') {
@@ -119,10 +119,8 @@ impl Uri {
             };
             (true, ipv6_inner, parsed_port)
         } else {
-            let (host_str, parsed_port) = match host_port_part.find(':') {
-                Some(colon_idx) => {
-                    let h = &host_port_part[..colon_idx];
-                    let p_str = &host_port_part[colon_idx + 1..];
+            let (host_str, parsed_port) = match host_port_part.split_once(':') {
+                Some((h, p_str)) => {
                     // ブラケットなしの IPv6 表記 (例: http://::1/) は不正とする
                     if p_str.contains(':') {
                         return Err(UriError::InvalidHost);
@@ -228,8 +226,9 @@ impl Uri {
 
     /// この URI を基準として相対 URI（または絶対 URI）を解決します（.NET の `new Uri(baseUri, relativeUri)` に相当）。
     pub fn resolve(&self, reference: &str) -> Result<Self, UriError> {
+        let base_without_frag = self.raw.get(..self.query_end).unwrap_or(&self.raw);
         if reference.is_empty() {
-            return Self::parse(&self.raw[..self.query_end]);
+            return Self::parse(base_without_frag);
         }
         for &b in reference.as_bytes() {
             if b <= 0x20 || b == 0x7F {
@@ -250,7 +249,6 @@ impl Uri {
         }
 
         if reference.starts_with('#') {
-            let base_without_frag = &self.raw[..self.query_end];
             let mut full = String::with_capacity(base_without_frag.len() + reference.len());
             full.push_str(base_without_frag);
             full.push_str(reference);
@@ -258,12 +256,15 @@ impl Uri {
         }
 
         let (ref_before_frag, ref_frag) = match reference.find('#') {
-            Some(idx) => (&reference[..idx], Some(&reference[idx..])),
+            Some(idx) => (
+                reference.get(..idx).unwrap_or(reference),
+                reference.get(idx..),
+            ),
             None => (reference, None),
         };
 
         if ref_before_frag.starts_with('?') {
-            let base_up_to_path = &self.raw[..self.path_end];
+            let base_up_to_path = self.raw.get(..self.path_end).unwrap_or(&self.raw);
             let mut full = String::with_capacity(base_up_to_path.len() + reference.len());
             full.push_str(base_up_to_path);
             full.push_str(ref_before_frag);
@@ -274,7 +275,10 @@ impl Uri {
         }
 
         let (ref_path, ref_query) = match ref_before_frag.find('?') {
-            Some(idx) => (&ref_before_frag[..idx], Some(&ref_before_frag[idx..])),
+            Some(idx) => (
+                ref_before_frag.get(..idx).unwrap_or(ref_before_frag),
+                ref_before_frag.get(idx..),
+            ),
             None => (ref_before_frag, None),
         };
 
@@ -282,18 +286,20 @@ impl Uri {
             normalize_dot_segments(ref_path)
         } else {
             let base_path = self.path();
-            let dir_end = base_path.rfind('/').map_or(0, |i| i + 1);
+            let dir_end = base_path.rfind('/').map_or(0, |i| i.saturating_add(1));
             let mut combined = String::with_capacity(dir_end + ref_path.len() + 1);
             if dir_end == 0 {
                 combined.push('/');
+            } else if let Some(dir_prefix) = base_path.get(..dir_end) {
+                combined.push_str(dir_prefix);
             } else {
-                combined.push_str(&base_path[..dir_end]);
+                combined.push('/');
             }
             combined.push_str(ref_path);
             normalize_dot_segments(&combined)
         };
 
-        let prefix = &self.raw[..self.authority_end];
+        let prefix = self.raw.get(..self.authority_end).unwrap_or(&self.raw);
         let mut full = String::with_capacity(prefix.len() + merged_path.len() + reference.len());
         full.push_str(prefix);
         full.push_str(&merged_path);
@@ -313,7 +319,7 @@ impl Uri {
 
     /// スキーム名（例: `"http"`, `"https"`）を小文字で返します。
     pub fn scheme(&self) -> &str {
-        &self.raw[..self.scheme_end]
+        self.raw.get(..self.scheme_end).unwrap_or("")
     }
 
     pub fn is_http(&self) -> bool {
@@ -326,17 +332,19 @@ impl Uri {
 
     /// ユーザー情報（`user:pass` 部分）が存在する場合に返します。
     pub fn user_info(&self) -> Option<&str> {
-        self.user_info_range.map(|(s, e)| &self.raw[s..e])
+        self.user_info_range.and_then(|(s, e)| self.raw.get(s..e))
     }
 
     /// オーソリティ全体（`[userinfo@]host[:port]`）を返します。
     pub fn authority(&self) -> &str {
-        &self.raw[self.scheme_end + 3..self.authority_end]
+        self.raw
+            .get(self.scheme_end.saturating_add(3)..self.authority_end)
+            .unwrap_or("")
     }
 
     /// DNS 解決・TCP 接続・TLS SNI にそのまま渡せるホスト名（IPv6 の `[` `]` を除いた値）を返します。
     pub fn host(&self) -> &str {
-        &self.raw[self.host_start..self.host_end]
+        self.raw.get(self.host_start..self.host_end).unwrap_or("")
     }
 
     /// 明示的に指定されたポート番号を返します。
@@ -352,31 +360,32 @@ impl Uri {
     /// HTTP/1.1 の `Host` ヘッダーに設定すべき値（既定ポート省略・IPv6 ブラケット保持）をゼロコピーで返します。
     pub fn host_header(&self) -> &str {
         let default_port = default_port_for_scheme(self.scheme());
-        match (self.port, default_port) {
-            (None, _) => &self.raw[self.host_raw_start..self.host_raw_end],
-            (Some(p), Some(def)) if p == def => &self.raw[self.host_raw_start..self.host_raw_end],
-            (Some(_), _) => &self.raw[self.host_raw_start..self.authority_end],
-        }
+        let end = match (self.port, default_port) {
+            (None, _) => self.host_raw_end,
+            (Some(p), Some(def)) if p == def => self.host_raw_end,
+            (Some(_), _) => self.authority_end,
+        };
+        self.raw.get(self.host_raw_start..end).unwrap_or("")
     }
 
     /// パス部分（最低でも `"/"`）を返します。
     pub fn path(&self) -> &str {
-        &self.raw[self.path_start..self.path_end]
+        self.raw.get(self.path_start..self.path_end).unwrap_or("/")
     }
 
     /// 先頭の `'?'` を除いたクエリ文字列を返します。
     pub fn query(&self) -> Option<&str> {
-        self.query_range.map(|(s, e)| &self.raw[s..e])
+        self.query_range.and_then(|(s, e)| self.raw.get(s..e))
     }
 
     /// HTTP リクエストラインにそのまま使える `path[?query]` をゼロコピーで返します（.NET の `PathAndQuery` に相当）。
     pub fn path_and_query(&self) -> &str {
-        &self.raw[self.path_start..self.query_end]
+        self.raw.get(self.path_start..self.query_end).unwrap_or("/")
     }
 
     /// 先頭の `'#'` を除いたフラグメント文字列を返します。
     pub fn fragment(&self) -> Option<&str> {
-        self.fragment_range.map(|(s, e)| &self.raw[s..e])
+        self.fragment_range.and_then(|(s, e)| self.raw.get(s..e))
     }
 
     /// RFC 3986 非予約文字以外を `%XX` へパーセントエンコードします（.NET の `Uri.EscapeDataString` に相当）。
@@ -386,9 +395,11 @@ impl Uri {
             if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
                 out.push(b as char);
             } else {
+                let hi = HEX_UPPER.get((b >> 4) as usize).copied().unwrap_or(b'0');
+                let lo = HEX_UPPER.get((b & 0x0F) as usize).copied().unwrap_or(b'0');
                 out.push('%');
-                out.push(HEX_UPPER[(b >> 4) as usize] as char);
-                out.push(HEX_UPPER[(b & 0x0F) as usize] as char);
+                out.push(hi as char);
+                out.push(lo as char);
             }
         }
         out
@@ -398,19 +409,22 @@ impl Uri {
     pub fn decode_component(input: &str) -> Result<String, UriError> {
         let bytes = input.as_bytes();
         let mut decoded = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%' {
-                if i + 2 >= bytes.len() {
+        let mut i = 0usize;
+        while let Some(&b) = bytes.get(i) {
+            if b == b'%' {
+                let Some(&hi_b) = bytes.get(i.saturating_add(1)) else {
                     return Err(UriError::InvalidPercentEncoding);
-                }
-                let hi = hex_val(bytes[i + 1]).ok_or(UriError::InvalidPercentEncoding)?;
-                let lo = hex_val(bytes[i + 2]).ok_or(UriError::InvalidPercentEncoding)?;
+                };
+                let Some(&lo_b) = bytes.get(i.saturating_add(2)) else {
+                    return Err(UriError::InvalidPercentEncoding);
+                };
+                let hi = hex_val(hi_b).ok_or(UriError::InvalidPercentEncoding)?;
+                let lo = hex_val(lo_b).ok_or(UriError::InvalidPercentEncoding)?;
                 decoded.push((hi << 4) | lo);
-                i += 3;
+                i = i.saturating_add(3);
             } else {
-                decoded.push(bytes[i]);
-                i += 1;
+                decoded.push(b);
+                i = i.saturating_add(1);
             }
         }
         String::from_utf8(decoded).map_err(|_| UriError::InvalidUtf8)
@@ -449,11 +463,13 @@ fn is_scheme_char(b: u8) -> bool {
 }
 
 fn validate_scheme(s: &str) -> Result<(), UriError> {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || !is_scheme_start(bytes[0]) {
+    let Some((&first, rest)) = s.as_bytes().split_first() else {
+        return Err(UriError::InvalidScheme);
+    };
+    if !is_scheme_start(first) {
         return Err(UriError::InvalidScheme);
     }
-    if bytes[1..].iter().all(|&b| is_scheme_char(b)) {
+    if rest.iter().all(|&b| is_scheme_char(b)) {
         Ok(())
     } else {
         Err(UriError::InvalidScheme)
@@ -461,14 +477,13 @@ fn validate_scheme(s: &str) -> Result<(), UriError> {
 }
 
 fn has_scheme_prefix(s: &str) -> bool {
-    let Some(sep) = s.find("://") else {
+    let Some((prefix, _)) = s.split_once("://") else {
         return false;
     };
-    if sep == 0 {
+    let Some((&first, rest)) = prefix.as_bytes().split_first() else {
         return false;
-    }
-    let prefix = &s.as_bytes()[..sep];
-    is_scheme_start(prefix[0]) && prefix[1..].iter().all(|&b| is_scheme_char(b))
+    };
+    is_scheme_start(first) && rest.iter().all(|&b| is_scheme_char(b))
 }
 
 fn normalize_dot_segments(path: &str) -> String {

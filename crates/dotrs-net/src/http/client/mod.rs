@@ -740,7 +740,9 @@ fn connect_tcp_sync(
             Err(e) => last_err = Some(e),
         }
     }
-    Err(HttpError::Io(last_err.unwrap()))
+    Err(HttpError::Io(last_err.unwrap_or_else(|| {
+        IoError::new(IoErrorKind::InvalidInput, "接続先アドレスが見つかりません")
+    })))
 }
 
 async fn connect_tcp_async(
@@ -769,5 +771,7 @@ async fn connect_tcp_async(
             Err(e) => last_err = Some(e),
         }
     }
-    Err(HttpError::Io(last_err.unwrap()))
+    Err(HttpError::Io(last_err.unwrap_or_else(|| {
+        IoError::new(IoErrorKind::InvalidInput, "接続先アドレスが見つかりません")
+    })))
 }

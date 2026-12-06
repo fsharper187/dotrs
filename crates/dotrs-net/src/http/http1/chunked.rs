@@ -8,7 +8,7 @@ const MAX_CHUNK_LINE_BYTES: usize = 8 * 1024;
 
 fn parse_chunk_size(line: &[u8]) -> HttpResult<usize> {
     let size_part = match line.iter().position(|&b| b == b';') {
-        Some(idx) => &line[..idx],
+        Some(idx) => line.get(..idx).unwrap_or(line),
         None => line,
     };
     let trimmed = trim_ows(size_part);
@@ -45,7 +45,13 @@ pub(super) fn read_chunked_body_sync<R: Read>(
     let mut temp = [0u8; 4096];
 
     loop {
-        while find_crlf(read_buf).is_none() {
+        let line_end = loop {
+            if let Some(pos) = find_crlf(read_buf) {
+                if pos > MAX_CHUNK_LINE_BYTES {
+                    return Err(HttpError::InvalidProtocol("チャンクサイズ行が長すぎます"));
+                }
+                break pos;
+            }
             if read_buf.len() > MAX_CHUNK_LINE_BYTES {
                 return Err(HttpError::InvalidProtocol("チャンクサイズ行が長すぎます"));
             }
@@ -56,17 +62,36 @@ pub(super) fn read_chunked_body_sync<R: Read>(
                     "チャンクサイズ行の途中で接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&temp[..n]);
-        }
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
+        };
 
-        let line_end = find_crlf(read_buf).unwrap();
-        let chunk_size = parse_chunk_size(&read_buf[..line_end])?;
-        read_buf.drain(..line_end + 2);
+        let chunk_size = {
+            let Some(line) = read_buf.get(..line_end) else {
+                return Err(HttpError::InvalidProtocol(
+                    "チャンクサイズ行の範囲が不正です",
+                ));
+            };
+            parse_chunk_size(line)?
+        };
+        let drain_end = line_end.saturating_add(2).min(read_buf.len());
+        read_buf.drain(..drain_end);
 
         if chunk_size == 0 {
             // トレーラーヘッダー（存在する場合）を読み飛ばし、終端の空行 (\r\n) まで消費する
             loop {
-                while find_crlf(read_buf).is_none() {
+                let tr_end = loop {
+                    if let Some(pos) = find_crlf(read_buf) {
+                        if pos > options.max_response_headers_bytes {
+                            return Err(HttpError::HeadersTooLarge);
+                        }
+                        break pos;
+                    }
                     if read_buf.len() > options.max_response_headers_bytes {
                         return Err(HttpError::HeadersTooLarge);
                     }
@@ -77,10 +102,16 @@ pub(super) fn read_chunked_body_sync<R: Read>(
                             "チャンク終端トレーラーの途中で接続が切断されました",
                         )));
                     }
-                    read_buf.extend_from_slice(&temp[..n]);
-                }
-                let tr_end = find_crlf(read_buf).unwrap();
-                read_buf.drain(..tr_end + 2);
+                    let Some(received) = temp.get(..n) else {
+                        return Err(HttpError::Io(IoError::new(
+                            IoErrorKind::InvalidData,
+                            "チャンク受信サイズがバッファ長を超えました",
+                        )));
+                    };
+                    read_buf.extend_from_slice(received);
+                };
+                let tr_drain = tr_end.saturating_add(2).min(read_buf.len());
+                read_buf.drain(..tr_drain);
                 if tr_end == 0 {
                     break;
                 }
@@ -97,35 +128,38 @@ pub(super) fn read_chunked_body_sync<R: Read>(
         }
 
         let avail = read_buf.len().min(chunk_size);
-        if avail > 0 {
-            body.extend_from_slice(&read_buf[..avail]);
+        if avail > 0
+            && let Some(prefix) = read_buf.get(..avail)
+        {
+            body.extend_from_slice(prefix);
             read_buf.drain(..avail);
         }
-        let mut remaining = chunk_size - avail;
+        let mut remaining = chunk_size.saturating_sub(avail);
         while remaining > 0 {
-            if remaining >= temp.len() {
-                let n = stream.read(&mut temp)?;
-                if n == 0 {
-                    return Err(HttpError::Io(IoError::new(
-                        IoErrorKind::UnexpectedEof,
-                        "チャンクデータの途中で接続が切断されました",
-                    )));
-                }
-                body.extend_from_slice(&temp[..n]);
-                remaining -= n;
+            let n = stream.read(&mut temp)?;
+            if n == 0 {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::UnexpectedEof,
+                    "チャンクデータの途中で接続が切断されました",
+                )));
+            }
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            if remaining >= received.len() {
+                body.extend_from_slice(received);
+                remaining = remaining.saturating_sub(received.len());
             } else {
-                let n = stream.read(&mut temp)?;
-                if n == 0 {
-                    return Err(HttpError::Io(IoError::new(
-                        IoErrorKind::UnexpectedEof,
-                        "チャンクデータの途中で接続が切断されました",
-                    )));
-                }
-                read_buf.extend_from_slice(&temp[..n]);
+                read_buf.extend_from_slice(received);
                 let take = read_buf.len().min(remaining);
-                body.extend_from_slice(&read_buf[..take]);
-                read_buf.drain(..take);
-                remaining -= take;
+                if let Some(part) = read_buf.get(..take) {
+                    body.extend_from_slice(part);
+                    read_buf.drain(..take);
+                }
+                remaining = remaining.saturating_sub(take);
             }
         }
 
@@ -137,12 +171,18 @@ pub(super) fn read_chunked_body_sync<R: Read>(
                     "チャンク終端 CRLF の前に接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&temp[..n]);
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
         }
-        if &read_buf[..2] != b"\r\n" {
+        if read_buf.get(..2) != Some(b"\r\n") {
             return Err(HttpError::InvalidProtocol("チャンク終端の CRLF が不正です"));
         }
-        read_buf.drain(..2);
+        read_buf.drain(..2.min(read_buf.len()));
     }
 
     Ok(body)
@@ -157,7 +197,13 @@ pub(super) async fn read_chunked_body_async<R: AsyncRead>(
     let mut temp = [0u8; 4096];
 
     loop {
-        while find_crlf(read_buf).is_none() {
+        let line_end = loop {
+            if let Some(pos) = find_crlf(read_buf) {
+                if pos > MAX_CHUNK_LINE_BYTES {
+                    return Err(HttpError::InvalidProtocol("チャンクサイズ行が長すぎます"));
+                }
+                break pos;
+            }
             if read_buf.len() > MAX_CHUNK_LINE_BYTES {
                 return Err(HttpError::InvalidProtocol("チャンクサイズ行が長すぎます"));
             }
@@ -168,16 +214,35 @@ pub(super) async fn read_chunked_body_async<R: AsyncRead>(
                     "チャンクサイズ行の途中で接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&temp[..n]);
-        }
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
+        };
 
-        let line_end = find_crlf(read_buf).unwrap();
-        let chunk_size = parse_chunk_size(&read_buf[..line_end])?;
-        read_buf.drain(..line_end + 2);
+        let chunk_size = {
+            let Some(line) = read_buf.get(..line_end) else {
+                return Err(HttpError::InvalidProtocol(
+                    "チャンクサイズ行の範囲が不正です",
+                ));
+            };
+            parse_chunk_size(line)?
+        };
+        let drain_end = line_end.saturating_add(2).min(read_buf.len());
+        read_buf.drain(..drain_end);
 
         if chunk_size == 0 {
             loop {
-                while find_crlf(read_buf).is_none() {
+                let tr_end = loop {
+                    if let Some(pos) = find_crlf(read_buf) {
+                        if pos > options.max_response_headers_bytes {
+                            return Err(HttpError::HeadersTooLarge);
+                        }
+                        break pos;
+                    }
                     if read_buf.len() > options.max_response_headers_bytes {
                         return Err(HttpError::HeadersTooLarge);
                     }
@@ -188,10 +253,16 @@ pub(super) async fn read_chunked_body_async<R: AsyncRead>(
                             "チャンク終端トレーラーの途中で接続が切断されました",
                         )));
                     }
-                    read_buf.extend_from_slice(&temp[..n]);
-                }
-                let tr_end = find_crlf(read_buf).unwrap();
-                read_buf.drain(..tr_end + 2);
+                    let Some(received) = temp.get(..n) else {
+                        return Err(HttpError::Io(IoError::new(
+                            IoErrorKind::InvalidData,
+                            "チャンク受信サイズがバッファ長を超えました",
+                        )));
+                    };
+                    read_buf.extend_from_slice(received);
+                };
+                let tr_drain = tr_end.saturating_add(2).min(read_buf.len());
+                read_buf.drain(..tr_drain);
                 if tr_end == 0 {
                     break;
                 }
@@ -208,35 +279,38 @@ pub(super) async fn read_chunked_body_async<R: AsyncRead>(
         }
 
         let avail = read_buf.len().min(chunk_size);
-        if avail > 0 {
-            body.extend_from_slice(&read_buf[..avail]);
+        if avail > 0
+            && let Some(prefix) = read_buf.get(..avail)
+        {
+            body.extend_from_slice(prefix);
             read_buf.drain(..avail);
         }
-        let mut remaining = chunk_size - avail;
+        let mut remaining = chunk_size.saturating_sub(avail);
         while remaining > 0 {
-            if remaining >= temp.len() {
-                let n = stream.read_async(&mut temp).await?;
-                if n == 0 {
-                    return Err(HttpError::Io(IoError::new(
-                        IoErrorKind::UnexpectedEof,
-                        "チャンクデータの途中で接続が切断されました",
-                    )));
-                }
-                body.extend_from_slice(&temp[..n]);
-                remaining -= n;
+            let n = stream.read_async(&mut temp).await?;
+            if n == 0 {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::UnexpectedEof,
+                    "チャンクデータの途中で接続が切断されました",
+                )));
+            }
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            if remaining >= received.len() {
+                body.extend_from_slice(received);
+                remaining = remaining.saturating_sub(received.len());
             } else {
-                let n = stream.read_async(&mut temp).await?;
-                if n == 0 {
-                    return Err(HttpError::Io(IoError::new(
-                        IoErrorKind::UnexpectedEof,
-                        "チャンクデータの途中で接続が切断されました",
-                    )));
-                }
-                read_buf.extend_from_slice(&temp[..n]);
+                read_buf.extend_from_slice(received);
                 let take = read_buf.len().min(remaining);
-                body.extend_from_slice(&read_buf[..take]);
-                read_buf.drain(..take);
-                remaining -= take;
+                if let Some(part) = read_buf.get(..take) {
+                    body.extend_from_slice(part);
+                    read_buf.drain(..take);
+                }
+                remaining = remaining.saturating_sub(take);
             }
         }
 
@@ -248,12 +322,18 @@ pub(super) async fn read_chunked_body_async<R: AsyncRead>(
                     "チャンク終端 CRLF の前に接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&temp[..n]);
+            let Some(received) = temp.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "チャンク受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
         }
-        if &read_buf[..2] != b"\r\n" {
+        if read_buf.get(..2) != Some(b"\r\n") {
             return Err(HttpError::InvalidProtocol("チャンク終端の CRLF が不正です"));
         }
-        read_buf.drain(..2);
+        read_buf.drain(..2.min(read_buf.len()));
     }
 
     Ok(body)

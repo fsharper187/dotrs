@@ -11,10 +11,7 @@ impl Dns {
     /// ホスト名とポート番号から接続候補となる SocketAddr 一覧を取得します。
     pub fn lookup_host(host: &str, port: u16) -> IoResult<Vec<SocketAddr>> {
         if host.is_empty() {
-            return Err(IoError::new(
-                IoErrorKind::InvalidInput,
-                "ホスト名が空です",
-            ));
+            return Err(IoError::new(IoErrorKind::InvalidInput, "ホスト名が空です"));
         }
         let clean = host
             .strip_prefix('[')

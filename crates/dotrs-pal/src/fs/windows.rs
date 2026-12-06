@@ -286,12 +286,18 @@ pub fn temp_dir() -> Result<String, u32> {
         return Err(last_error());
     }
     if (len as usize) < buf.len() {
-        return Ok(String::from_utf16_lossy(&buf[..len as usize]));
+        return buf
+            .get(..len as usize)
+            .map(String::from_utf16_lossy)
+            .ok_or(ERROR_INVALID_PARAMETER);
     }
     let mut dynamic = alloc::vec![0u16; (len as usize) + 1];
     let len2 = unsafe { GetTempPathW(dynamic.len() as u32, dynamic.as_mut_ptr()) };
     if len2 == 0 || (len2 as usize) >= dynamic.len() {
         return Err(last_error());
     }
-    Ok(String::from_utf16_lossy(&dynamic[..len2 as usize]))
+    dynamic
+        .get(..len2 as usize)
+        .map(String::from_utf16_lossy)
+        .ok_or(ERROR_INVALID_PARAMETER)
 }

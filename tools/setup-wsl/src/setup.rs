@@ -266,8 +266,8 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     };
 
     let mut i = 1usize;
-    while i < args.len() {
-        let arg = args[i].as_str();
+    while let Some(arg_str) = args.get(i) {
+        let arg = arg_str.as_str();
         match arg {
             "--" => {}
             "--check" => opts.check_only = true,
@@ -279,7 +279,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
             "--enable-virtiofs" => opts.enable_virtiofs = true,
             "--help" | "-h" | "/?" => opts.show_help = true,
             "--target" => {
-                i += 1;
+                i = i.saturating_add(1);
                 let Some(val) = args.get(i) else {
                     return Err(String::from(
                         "--target の後に all / debian / alpine を指定してください",
@@ -297,7 +297,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
                 ));
             }
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
 
     if opts.check_only && (opts.reset || opts.purge_cache || opts.enable_virtiofs) {
@@ -816,17 +816,23 @@ cargo --version
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    if lines.len() < 5 {
+    let (Some(&user_s), Some(&home_s), Some(&wayland_s), Some(&rustc_s), Some(&cargo_s)) = (
+        lines.first(),
+        lines.get(1),
+        lines.get(2),
+        lines.get(3),
+        lines.get(4),
+    ) else {
         return Err(format!(
             "{distro_name} の環境情報出力が不正です: {probe_text}"
         ));
-    }
+    };
 
-    let linux_user = String::from(lines[0]);
-    let linux_home = String::from(lines[1]);
-    let wslg_wayland = lines[2] == "yes";
-    let rustc_version = String::from(lines[3]);
-    let cargo_version = String::from(lines[4]);
+    let linux_user = String::from(user_s);
+    let linux_home = String::from(home_s);
+    let wslg_wayland = wayland_s == "yes";
+    let rustc_version = String::from(rustc_s);
+    let cargo_version = String::from(cargo_s);
     let target_dir = format!("{linux_home}/.cache/dotrs-target");
 
     Console::write_line(&format!("  Linux rustc    : {rustc_version}"));
@@ -1327,14 +1333,18 @@ fn parse_wsl_distros(text: &str) -> Vec<WslDistro> {
         if tokens.len() < 3 {
             continue;
         }
-        let Some(ver_str) = tokens.last() else {
+        let (Some(&name_s), Some(&state_s), Some(&ver_str)) = (
+            tokens.first(),
+            tokens.get(tokens.len().saturating_sub(2)),
+            tokens.last(),
+        ) else {
             continue;
         };
         let Ok(version) = ver_str.parse::<u32>() else {
             continue;
         };
-        let name = String::from(tokens[0]);
-        let state = String::from(tokens[tokens.len() - 2]);
+        let name = String::from(name_s);
+        let state = String::from(state_s);
         list.push(WslDistro {
             name,
             state,
@@ -1373,9 +1383,12 @@ fn strip_verbatim_prefix(path: &str) -> &str {
 fn windows_path_to_wsl_fallback(win_path: &str) -> String {
     let clean = strip_verbatim_prefix(win_path);
     let bytes = clean.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        let drive = (bytes[0] as char).to_ascii_lowercase();
-        let rest = clean[2..]
+    if let (Some(&drive_b), Some(&b':'), Some(after_colon)) =
+        (bytes.first(), bytes.get(1), clean.get(2..))
+        && drive_b.is_ascii_alphabetic()
+    {
+        let drive = (drive_b as char).to_ascii_lowercase();
+        let rest = after_colon
             .trim_start_matches(['\\', '/'])
             .replace('\\', "/");
         if rest.is_empty() {

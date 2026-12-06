@@ -237,9 +237,11 @@ impl TlsSession {
         };
 
         if status == SEC_E_INCOMPLETE_MESSAGE {
-            if !out_buffers[0].pvBuffer.is_null() {
+            if let Some(out_buf) = out_buffers.first()
+                && !out_buf.pvBuffer.is_null()
+            {
                 unsafe {
-                    FreeContextBuffer(out_buffers[0].pvBuffer);
+                    FreeContextBuffer(out_buf.pvBuffer);
                 }
             }
             return Ok(HandshakeStep::NeedMoreData);
@@ -248,36 +250,40 @@ impl TlsSession {
         if status == SEC_I_COMPLETE_NEEDED || status == SEC_I_COMPLETE_AND_CONTINUE {
             let comp = unsafe { CompleteAuthToken(&self.context, &mut out_desc) };
             if comp != SEC_E_OK {
-                if !out_buffers[0].pvBuffer.is_null() {
+                if let Some(out_buf) = out_buffers.first()
+                    && !out_buf.pvBuffer.is_null()
+                {
                     unsafe {
-                        FreeContextBuffer(out_buffers[0].pvBuffer);
+                        FreeContextBuffer(out_buf.pvBuffer);
                     }
                 }
                 return Err(comp);
             }
         }
 
-        if !out_buffers[0].pvBuffer.is_null() {
-            if out_buffers[0].cbBuffer > 0 {
+        if let Some(out_buf) = out_buffers.first()
+            && !out_buf.pvBuffer.is_null()
+        {
+            if out_buf.cbBuffer > 0 {
                 let slice = unsafe {
                     core::slice::from_raw_parts(
-                        out_buffers[0].pvBuffer as *const u8,
-                        out_buffers[0].cbBuffer as usize,
+                        out_buf.pvBuffer as *const u8,
+                        out_buf.cbBuffer as usize,
                     )
                 };
                 out_token.extend_from_slice(slice);
             }
             unsafe {
-                FreeContextBuffer(out_buffers[0].pvBuffer);
+                FreeContextBuffer(out_buf.pvBuffer);
             }
         }
 
         let consumed = if in_data.is_empty() {
             0
-        } else if in_buffers[1].BufferType == SECBUFFER_EXTRA {
-            in_data
-                .len()
-                .saturating_sub(in_buffers[1].cbBuffer as usize)
+        } else if let Some(extra) = in_buffers.get(1)
+            && extra.BufferType == SECBUFFER_EXTRA
+        {
+            in_data.len().saturating_sub(extra.cbBuffer as usize)
         } else {
             in_data.len()
         };
@@ -320,7 +326,12 @@ impl TlsSession {
         let trailer_len = self.stream_sizes.cbTrailer as usize;
 
         let mut work = alloc::vec![0u8; header_len + msg_len + trailer_len];
-        work[header_len..header_len + msg_len].copy_from_slice(&plaintext[..msg_len]);
+        let body_end = header_len.saturating_add(msg_len);
+        if let (Some(dst), Some(src)) =
+            (work.get_mut(header_len..body_end), plaintext.get(..msg_len))
+        {
+            dst.copy_from_slice(src);
+        }
 
         let base_ptr = work.as_mut_ptr();
         let mut buffers = [
@@ -356,14 +367,19 @@ impl TlsSession {
             return Err(status);
         }
 
-        let total_len = (buffers[0].cbBuffer + buffers[1].cbBuffer + buffers[2].cbBuffer) as usize;
-        out_record.reserve(total_len);
-        for buf in &buffers[..3] {
-            if buf.cbBuffer > 0 && !buf.pvBuffer.is_null() {
-                let slice = unsafe {
-                    core::slice::from_raw_parts(buf.pvBuffer as *const u8, buf.cbBuffer as usize)
-                };
-                out_record.extend_from_slice(slice);
+        if let Some(out_slice) = buffers.get(..3) {
+            let total_len: usize = out_slice.iter().map(|b| b.cbBuffer as usize).sum();
+            out_record.reserve(total_len);
+            for buf in out_slice {
+                if buf.cbBuffer > 0 && !buf.pvBuffer.is_null() {
+                    let slice = unsafe {
+                        core::slice::from_raw_parts(
+                            buf.pvBuffer as *const u8,
+                            buf.cbBuffer as usize,
+                        )
+                    };
+                    out_record.extend_from_slice(slice);
+                }
             }
         }
         Ok(msg_len)
@@ -514,18 +530,20 @@ impl TlsSession {
             },
         };
 
-        if !out_buffers[0].pvBuffer.is_null() {
-            if out_buffers[0].cbBuffer > 0 {
+        if let Some(out_buf) = out_buffers.first()
+            && !out_buf.pvBuffer.is_null()
+        {
+            if out_buf.cbBuffer > 0 {
                 let slice = unsafe {
                     core::slice::from_raw_parts(
-                        out_buffers[0].pvBuffer as *const u8,
-                        out_buffers[0].cbBuffer as usize,
+                        out_buf.pvBuffer as *const u8,
+                        out_buf.cbBuffer as usize,
                     )
                 };
                 out_token.extend_from_slice(slice);
             }
             unsafe {
-                FreeContextBuffer(out_buffers[0].pvBuffer);
+                FreeContextBuffer(out_buf.pvBuffer);
             }
         }
 

@@ -178,7 +178,10 @@ fn write_std_str(kind: u32, text: &str) -> Result<(), u32> {
             if written == 0 {
                 break;
             }
-            rest = &rest[written as usize..];
+            let Some(next) = rest.get(written as usize..) else {
+                break;
+            };
+            rest = next;
         }
         Ok(())
     } else {
@@ -188,7 +191,10 @@ fn write_std_str(kind: u32, text: &str) -> Result<(), u32> {
             if n == 0 {
                 break;
             }
-            rest = &rest[n..];
+            let Some(next) = rest.get(n..) else {
+                break;
+            };
+            rest = next;
         }
         Ok(())
     }
@@ -312,10 +318,13 @@ fn fill_stdin_buf(state: &mut StdinState) -> Result<usize, u32> {
         if ok == 0 {
             return Err(unsafe { GetLastError() });
         }
-        if read_chars == 0 || wbuf[0] == 0x1A {
+        let Some(units) = wbuf.get(..read_chars as usize) else {
+            return Err(ERROR_INVALID_PARAMETER);
+        };
+        if units.is_empty() || units.first() == Some(&0x1A) {
             return Ok(0);
         }
-        let decoded = String::from_utf16_lossy(&wbuf[..read_chars as usize]);
+        let decoded = String::from_utf16_lossy(units);
         state.buf.extend_from_slice(decoded.as_bytes());
         Ok(state.buf.len())
     } else {
@@ -340,7 +349,10 @@ fn fill_stdin_buf(state: &mut StdinState) -> Result<usize, u32> {
         if read_bytes == 0 {
             return Ok(0);
         }
-        state.buf.extend_from_slice(&chunk[..read_bytes as usize]);
+        let Some(received) = chunk.get(..read_bytes as usize) else {
+            return Err(ERROR_INVALID_PARAMETER);
+        };
+        state.buf.extend_from_slice(received);
         Ok(state.buf.len())
     }
 }
@@ -356,8 +368,12 @@ pub fn read_stdin(out: &mut [u8]) -> Result<usize, u32> {
         return Ok(0);
     }
     let amt = out.len().min(available);
-    out[..amt].copy_from_slice(&state.buf[state.pos..state.pos + amt]);
-    state.pos += amt;
+    let end = state.pos.saturating_add(amt);
+    let (Some(src), Some(dst)) = (state.buf.get(state.pos..end), out.get_mut(..amt)) else {
+        return Err(ERROR_INVALID_PARAMETER);
+    };
+    dst.copy_from_slice(src);
+    state.pos = end;
     if state.pos >= state.buf.len() {
         state.buf.clear();
         state.pos = 0;
@@ -371,10 +387,14 @@ pub fn read_stdin_line() -> Result<Option<Vec<u8>>, u32> {
     let mut line = Vec::new();
     loop {
         if state.pos < state.buf.len() {
-            let rest = &state.buf[state.pos..];
+            let Some(rest) = state.buf.get(state.pos..) else {
+                return Err(ERROR_INVALID_PARAMETER);
+            };
             if let Some(nl_idx) = rest.iter().position(|&b| b == b'\n') {
-                line.extend_from_slice(&rest[..nl_idx]);
-                state.pos += nl_idx + 1;
+                if let Some(part) = rest.get(..nl_idx) {
+                    line.extend_from_slice(part);
+                }
+                state.pos = state.pos.saturating_add(nl_idx).saturating_add(1);
                 if state.pos >= state.buf.len() {
                     state.buf.clear();
                     state.pos = 0;
@@ -506,9 +526,11 @@ pub fn vars() -> Vec<(String, String)> {
             // Windows 内部の隠しエントリ（"=C:=..." など先頭が '=' のもの）を除外
             if let Some(eq_pos) = entry.iter().position(|&c| c == b'=' as u16)
                 && eq_pos > 0
+                && let (Some(key_u), Some(val_u)) =
+                    (entry.get(..eq_pos), entry.get(eq_pos.saturating_add(1)..))
             {
-                let key = String::from_utf16_lossy(&entry[..eq_pos]);
-                let val = String::from_utf16_lossy(&entry[eq_pos + 1..]);
+                let key = String::from_utf16_lossy(key_u);
+                let val = String::from_utf16_lossy(val_u);
                 result.push((key, val));
             }
             p = p.add(len + 1);
@@ -590,6 +612,8 @@ pub fn machine_name() -> Result<String, u32> {
     if ok == 0 {
         Err(unsafe { GetLastError() })
     } else {
-        Ok(String::from_utf16_lossy(&buf[..size as usize]))
+        buf.get(..size as usize)
+            .map(String::from_utf16_lossy)
+            .ok_or(ERROR_INVALID_PARAMETER)
     }
 }

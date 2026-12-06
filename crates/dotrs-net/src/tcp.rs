@@ -151,7 +151,13 @@ impl TcpStream {
             Ok(temp)
         })
         .await?;
-        buf[..chunk.len()].copy_from_slice(&chunk);
+        let Some(dst) = buf.get_mut(..chunk.len()) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "TCP peek サイズがバッファ長を超えました",
+            ));
+        };
+        dst.copy_from_slice(&chunk);
         Ok(chunk.len())
     }
 
@@ -222,7 +228,13 @@ impl AsyncRead for TcpStream {
             Ok(temp)
         })
         .await?;
-        buf[..chunk.len()].copy_from_slice(&chunk);
+        let Some(dst) = buf.get_mut(..chunk.len()) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "TCP 受信サイズがバッファ長を超えました",
+            ));
+        };
+        dst.copy_from_slice(&chunk);
         Ok(chunk.len())
     }
 }
@@ -269,7 +281,10 @@ impl TcpListener {
             }
         }
         Err(last_err.unwrap_or_else(|| {
-            IoError::new(IoErrorKind::InvalidInput, "バインド先アドレスが見つかりません")
+            IoError::new(
+                IoErrorKind::InvalidInput,
+                "バインド先アドレスが見つかりません",
+            )
         }))
     }
 

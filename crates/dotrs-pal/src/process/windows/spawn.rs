@@ -410,9 +410,12 @@ pub fn spawn(config: &ProcessConfig<'_>) -> Result<SpawnedProcess, u32> {
     ] {
         if !candidate.is_null()
             && candidate != INVALID_HANDLE_VALUE
-            && !handle_list[..handle_count].contains(&candidate)
+            && handle_list
+                .get(..handle_count)
+                .is_some_and(|list| !list.contains(&candidate))
+            && let Some(slot) = handle_list.get_mut(handle_count)
         {
-            handle_list[handle_count] = candidate;
+            *slot = candidate;
             handle_count += 1;
         }
     }

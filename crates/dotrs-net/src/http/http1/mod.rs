@@ -160,7 +160,13 @@ pub fn read_response<R: Read>(
     options: &Http1Options,
 ) -> HttpResult<(HttpResponseMessage, bool)> {
     let (version, status, reason, headers) = loop {
-        while find_header_end(read_buf).is_none() {
+        let header_end = loop {
+            if let Some(pos) = find_header_end(read_buf) {
+                if pos > options.max_response_headers_bytes {
+                    return Err(HttpError::HeadersTooLarge);
+                }
+                break pos;
+            }
             if read_buf.len() > options.max_response_headers_bytes {
                 return Err(HttpError::HeadersTooLarge);
             }
@@ -175,17 +181,22 @@ pub fn read_response<R: Read>(
                     "HTTP レスポンスヘッダーの途中で接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&chunk[..n]);
-            if read_buf.len() > options.max_response_headers_bytes
-                && find_header_end(read_buf).is_none()
-            {
-                return Err(HttpError::HeadersTooLarge);
-            }
-        }
+            let Some(received) = chunk.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "HTTP 受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
+        };
 
-        let header_end = find_header_end(read_buf).unwrap();
-        let parsed = parse_response_head(&read_buf[..header_end])?;
-        read_buf.drain(..header_end);
+        let Some(head_slice) = read_buf.get(..header_end) else {
+            return Err(HttpError::InvalidProtocol(
+                "HTTP レスポンスヘッダーの範囲が不正です",
+            ));
+        };
+        let parsed = parse_response_head(head_slice)?;
+        read_buf.drain(..header_end.min(read_buf.len()));
 
         // 100 Continue 等の 1xx 中間応答（101 を除く）は読み飛ばして本応答を待つ
         if parsed.1.is_informational() && parsed.1 != HttpStatusCode::SWITCHING_PROTOCOLS {
@@ -211,7 +222,8 @@ pub fn read_response<R: Read>(
         if len_u64 > options.max_response_body_bytes as u64 {
             return Err(HttpError::BodyTooLarge);
         }
-        read_exact_body_sync(stream, read_buf, len_u64 as usize)?
+        let len = usize::try_from(len_u64).map_err(|_| HttpError::BodyTooLarge)?;
+        read_exact_body_sync(stream, read_buf, len)?
     } else {
         can_keep_alive = false;
         read_to_eof_body_sync(stream, read_buf, options)?
@@ -231,7 +243,13 @@ pub async fn read_response_async<R: AsyncRead>(
     options: &Http1Options,
 ) -> HttpResult<(HttpResponseMessage, bool)> {
     let (version, status, reason, headers) = loop {
-        while find_header_end(read_buf).is_none() {
+        let header_end = loop {
+            if let Some(pos) = find_header_end(read_buf) {
+                if pos > options.max_response_headers_bytes {
+                    return Err(HttpError::HeadersTooLarge);
+                }
+                break pos;
+            }
             if read_buf.len() > options.max_response_headers_bytes {
                 return Err(HttpError::HeadersTooLarge);
             }
@@ -246,17 +264,22 @@ pub async fn read_response_async<R: AsyncRead>(
                     "HTTP レスポンスヘッダーの途中で接続が切断されました",
                 )));
             }
-            read_buf.extend_from_slice(&chunk[..n]);
-            if read_buf.len() > options.max_response_headers_bytes
-                && find_header_end(read_buf).is_none()
-            {
-                return Err(HttpError::HeadersTooLarge);
-            }
-        }
+            let Some(received) = chunk.get(..n) else {
+                return Err(HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidData,
+                    "HTTP 受信サイズがバッファ長を超えました",
+                )));
+            };
+            read_buf.extend_from_slice(received);
+        };
 
-        let header_end = find_header_end(read_buf).unwrap();
-        let parsed = parse_response_head(&read_buf[..header_end])?;
-        read_buf.drain(..header_end);
+        let Some(head_slice) = read_buf.get(..header_end) else {
+            return Err(HttpError::InvalidProtocol(
+                "HTTP レスポンスヘッダーの範囲が不正です",
+            ));
+        };
+        let parsed = parse_response_head(head_slice)?;
+        read_buf.drain(..header_end.min(read_buf.len()));
 
         if parsed.1.is_informational() && parsed.1 != HttpStatusCode::SWITCHING_PROTOCOLS {
             continue;
@@ -280,7 +303,8 @@ pub async fn read_response_async<R: AsyncRead>(
         if len_u64 > options.max_response_body_bytes as u64 {
             return Err(HttpError::BodyTooLarge);
         }
-        read_exact_body_async(stream, read_buf, len_u64 as usize).await?
+        let len = usize::try_from(len_u64).map_err(|_| HttpError::BodyTooLarge)?;
+        read_exact_body_async(stream, read_buf, len).await?
     } else {
         can_keep_alive = false;
         read_to_eof_body_async(stream, read_buf, options).await?
@@ -302,7 +326,7 @@ fn is_bodyless_response(method: HttpMethod, status: HttpStatusCode) -> bool {
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .map(|pos| pos + 4)
+        .map(|pos| pos.saturating_add(4))
 }
 
 pub(super) fn find_crlf(buf: &[u8]) -> Option<usize> {
@@ -312,14 +336,14 @@ pub(super) fn find_crlf(buf: &[u8]) -> Option<usize> {
 pub(super) fn trim_ows(mut bytes: &[u8]) -> &[u8] {
     while let Some(&first) = bytes.first() {
         if first == b' ' || first == b'\t' {
-            bytes = &bytes[1..];
+            bytes = bytes.get(1..).unwrap_or(&[]);
         } else {
             break;
         }
     }
     while let Some(&last) = bytes.last() {
         if last == b' ' || last == b'\t' {
-            bytes = &bytes[..bytes.len() - 1];
+            bytes = bytes.get(..bytes.len().saturating_sub(1)).unwrap_or(&[]);
         } else {
             break;
         }
@@ -330,13 +354,19 @@ pub(super) fn trim_ows(mut bytes: &[u8]) -> &[u8] {
 fn parse_response_head(
     head_bytes: &[u8],
 ) -> HttpResult<(HttpVersion, HttpStatusCode, String, HttpHeaders)> {
-    let content = &head_bytes[..head_bytes.len() - 4];
+    let content =
+        head_bytes
+            .get(..head_bytes.len().saturating_sub(4))
+            .ok_or(HttpError::InvalidProtocol(
+                "HTTP レスポンスヘッダーが不正です",
+            ))?;
     let first_crlf = content
         .windows(2)
         .position(|w| w == b"\r\n")
         .unwrap_or(content.len());
 
-    let status_line = core::str::from_utf8(&content[..first_crlf])
+    let status_line_bytes = content.get(..first_crlf).unwrap_or(content);
+    let status_line = core::str::from_utf8(status_line_bytes)
         .map_err(|_| HttpError::InvalidProtocol("HTTP ステータス行が UTF-8 ではありません"))?;
 
     let (version, rest) = if let Some(r) = status_line.strip_prefix("HTTP/1.1 ") {
@@ -354,18 +384,23 @@ fn parse_response_head(
             "HTTP ステータスコードが欠落しています",
         ));
     }
-    if rest.len() > 3 && rest.as_bytes()[3] != b' ' {
+    if let Some(&sep) = rest.as_bytes().get(3)
+        && sep != b' '
+    {
         return Err(HttpError::InvalidProtocol(
             "HTTP ステータスコードの桁数が不正です",
         ));
     }
 
-    let code_num = rest[..3]
+    let code_str = rest.get(..3).ok_or(HttpError::InvalidProtocol(
+        "HTTP ステータスコードが数値ではありません",
+    ))?;
+    let code_num = code_str
         .parse::<u16>()
         .map_err(|_| HttpError::InvalidProtocol("HTTP ステータスコードが数値ではありません"))?;
     let status = HttpStatusCode::from_u16(code_num)?;
 
-    let raw_reason = if rest.len() > 4 { &rest[4..] } else { "" };
+    let raw_reason = rest.get(4..).unwrap_or("");
     let reason = if raw_reason.is_empty() {
         String::from(status.reason_phrase())
     } else {
@@ -374,20 +409,21 @@ fn parse_response_head(
 
     let mut headers = HttpHeaders::new();
     if first_crlf < content.len() {
-        let mut cursor = first_crlf + 2;
-        while cursor <= content.len() {
-            let rem = &content[cursor..];
+        let mut cursor = first_crlf.saturating_add(2);
+        while let Some(rem) = content.get(cursor..) {
             let line_len = find_crlf(rem).unwrap_or(rem.len());
-            let line = &rem[..line_len];
+            let line = rem.get(..line_len).unwrap_or(rem);
             if !line.is_empty() {
                 let Some(colon) = line.iter().position(|&b| b == b':') else {
                     return Err(HttpError::InvalidProtocol(
                         "HTTP ヘッダー行に ':' が含まれていません",
                     ));
                 };
-                let name = core::str::from_utf8(&line[..colon])
+                let name_bytes = line.get(..colon).unwrap_or(&[]);
+                let name = core::str::from_utf8(name_bytes)
                     .map_err(|_| HttpError::InvalidHeader("ヘッダー名が UTF-8 ではありません"))?;
-                let val_bytes = trim_ows(&line[colon + 1..]);
+                let raw_val = line.get(colon.saturating_add(1)..).unwrap_or(&[]);
+                let val_bytes = trim_ows(raw_val);
                 match core::str::from_utf8(val_bytes) {
                     Ok(val_str) => headers.try_add(name, val_str)?,
                     Err(_) => {
@@ -396,10 +432,10 @@ fn parse_response_head(
                     }
                 }
             }
-            if cursor + line_len >= content.len() {
+            if cursor.saturating_add(line_len) >= content.len() {
                 break;
             }
-            cursor += line_len + 2;
+            cursor = cursor.saturating_add(line_len).saturating_add(2);
         }
     }
 
@@ -413,23 +449,34 @@ fn read_exact_body_sync<R: Read>(
 ) -> HttpResult<Vec<u8>> {
     let mut body = Vec::with_capacity(len.min(PREALLOC_CAP_LIMIT));
     let from_buf = read_buf.len().min(len);
-    if from_buf > 0 {
-        body.extend_from_slice(&read_buf[..from_buf]);
+    if from_buf > 0
+        && let Some(prefix) = read_buf.get(..from_buf)
+    {
+        body.extend_from_slice(prefix);
         read_buf.drain(..from_buf);
     }
 
     let mut chunk = [0u8; 4096];
     while body.len() < len {
-        let remaining = len - body.len();
+        let remaining = len.saturating_sub(body.len());
         let to_read = remaining.min(chunk.len());
-        let n = stream.read(&mut chunk[..to_read])?;
+        let Some(buf_slice) = chunk.get_mut(..to_read) else {
+            break;
+        };
+        let n = stream.read(buf_slice)?;
         if n == 0 {
             return Err(HttpError::Io(IoError::new(
                 IoErrorKind::UnexpectedEof,
                 "Content-Length 分のボディ受信完了前に接続が切断されました",
             )));
         }
-        body.extend_from_slice(&chunk[..n]);
+        let Some(received) = buf_slice.get(..n) else {
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::InvalidData,
+                "HTTP ボディ受信サイズがバッファ長を超えました",
+            )));
+        };
+        body.extend_from_slice(received);
     }
     Ok(body)
 }
@@ -441,23 +488,34 @@ async fn read_exact_body_async<R: AsyncRead>(
 ) -> HttpResult<Vec<u8>> {
     let mut body = Vec::with_capacity(len.min(PREALLOC_CAP_LIMIT));
     let from_buf = read_buf.len().min(len);
-    if from_buf > 0 {
-        body.extend_from_slice(&read_buf[..from_buf]);
+    if from_buf > 0
+        && let Some(prefix) = read_buf.get(..from_buf)
+    {
+        body.extend_from_slice(prefix);
         read_buf.drain(..from_buf);
     }
 
     let mut chunk = [0u8; 4096];
     while body.len() < len {
-        let remaining = len - body.len();
+        let remaining = len.saturating_sub(body.len());
         let to_read = remaining.min(chunk.len());
-        let n = stream.read_async(&mut chunk[..to_read]).await?;
+        let Some(buf_slice) = chunk.get_mut(..to_read) else {
+            break;
+        };
+        let n = stream.read_async(buf_slice).await?;
         if n == 0 {
             return Err(HttpError::Io(IoError::new(
                 IoErrorKind::UnexpectedEof,
                 "Content-Length 分のボディ受信完了前に接続が切断されました",
             )));
         }
-        body.extend_from_slice(&chunk[..n]);
+        let Some(received) = buf_slice.get(..n) else {
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::InvalidData,
+                "HTTP ボディ受信サイズがバッファ長を超えました",
+            )));
+        };
+        body.extend_from_slice(received);
     }
     Ok(body)
 }
@@ -480,7 +538,13 @@ fn read_to_eof_body_sync<R: Read>(
         if body.len().saturating_add(n) > options.max_response_body_bytes {
             return Err(HttpError::BodyTooLarge);
         }
-        body.extend_from_slice(&chunk[..n]);
+        let Some(received) = chunk.get(..n) else {
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::InvalidData,
+                "HTTP ボディ受信サイズがバッファ長を超えました",
+            )));
+        };
+        body.extend_from_slice(received);
     }
     Ok(body)
 }
@@ -503,7 +567,13 @@ async fn read_to_eof_body_async<R: AsyncRead>(
         if body.len().saturating_add(n) > options.max_response_body_bytes {
             return Err(HttpError::BodyTooLarge);
         }
-        body.extend_from_slice(&chunk[..n]);
+        let Some(received) = chunk.get(..n) else {
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::InvalidData,
+                "HTTP ボディ受信サイズがバッファ長を超えました",
+            )));
+        };
+        body.extend_from_slice(received);
     }
     Ok(body)
 }
