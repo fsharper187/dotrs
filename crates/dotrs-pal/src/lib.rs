@@ -528,6 +528,16 @@ mod windows {
         }
     }
 
+    /// `opt-level = "z"` + LTO 下で LLVM が UTF-16 終端走査から生成する `wcslen` シンボル定義
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wcslen(s: *const u16) -> usize {
+        let mut len = 0usize;
+        while unsafe { core::ptr::read_volatile(s.add(len)) } != 0 {
+            len = len.wrapping_add(1);
+        }
+        len
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn __CxxFrameHandler3() -> i32 {
         0

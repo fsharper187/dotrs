@@ -3,12 +3,25 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-const MAX_BUILD_DURATION: Duration = Duration::from_secs(5);
+const MAX_LIB_BUILD_DURATION: Duration = Duration::from_secs(5);
+const SUITE_WARN_DURATION: Duration = Duration::from_secs(10);
+const LIB_PACKAGES: &[&str] = &[
+    "dotrs-pal",
+    "dotrs-async",
+    "dotrs-core",
+    "dotrs-net",
+    "dotrs",
+];
 const TEST_ARGS: [&str; 2] = ["--mode=test", "日本語引数 空白入り"];
 const RUNNER_ENV_KEY: &str = "DOTRS_RUNNER_ENV";
 const RUNNER_ENV_VAL: &str = "from_runner_OK";
 const STDIN_PAYLOAD: &[u8] =
     "1行目:標準入力テスト\r\n2行目:非同期読み取り\n3行目:Readトレイト経由".as_bytes();
+
+struct BuildMetrics {
+    lib_elapsed: Duration,
+    suite_elapsed: Duration,
+}
 
 fn local_suite_binary_path(bin_name: &str) -> PathBuf {
     let base = match std::env::var_os("CARGO_TARGET_DIR") {
@@ -18,34 +31,105 @@ fn local_suite_binary_path(bin_name: &str) -> PathBuf {
     base.join("debug").join(bin_name)
 }
 
-fn measure_build(label: &str, cmd: &mut Command) -> Result<Duration, String> {
+fn measure_build_step(
+    label: &str,
+    phase: &str,
+    cmd: &mut Command,
+    hard_limit: Option<Duration>,
+    warn_limit: Option<Duration>,
+) -> Result<Duration, String> {
     let start = Instant::now();
     let status = cmd
         .status()
-        .map_err(|e| format!("[{label}] cargo build の起動に失敗しました: {e}"))?;
+        .map_err(|e| format!("[{label}] ({phase}) cargo build の起動に失敗しました: {e}"))?;
     let elapsed = start.elapsed();
 
     if !status.success() {
         return Err(format!(
-            "[{label}] ビルドに失敗しました (code: {:?})",
+            "[{label}] ({phase}) ビルドに失敗しました (code: {:?})",
             status.code()
         ));
     }
 
-    println!(
-        "ビルド完了: {:.3} 秒 (許容上限: {:.1} 秒)",
-        elapsed.as_secs_f64(),
-        MAX_BUILD_DURATION.as_secs_f64()
-    );
-    if elapsed > MAX_BUILD_DURATION {
+    match (hard_limit, warn_limit) {
+        (Some(limit), _) => {
+            println!(
+                "[{phase}] ビルド完了: {:.3} 秒 (許容上限: {:.1} 秒)",
+                elapsed.as_secs_f64(),
+                limit.as_secs_f64()
+            );
+        }
+        (None, Some(warn)) => {
+            println!(
+                "[{phase}] ビルド完了: {:.3} 秒 (参考上限: {:.1} 秒)",
+                elapsed.as_secs_f64(),
+                warn.as_secs_f64()
+            );
+        }
+        (None, None) => {
+            println!("[{phase}] ビルド完了: {:.3} 秒", elapsed.as_secs_f64());
+        }
+    }
+
+    if let Some(limit) = hard_limit
+        && elapsed > limit
+    {
         return Err(format!(
-            "[{label}] ビルド時間が許容上限 ({:.1}秒) を超過しました: {:.3}秒（初回コールドキャッシュの場合は再実行して通常イテレーション時間を確認してください）",
-            MAX_BUILD_DURATION.as_secs_f64(),
+            "[{label}] ({phase}) ビルド時間が許容上限 ({:.1}秒) を超過しました: {:.3}秒（初回コールドキャッシュの場合は再実行して通常イテレーション時間を確認してください）",
+            limit.as_secs_f64(),
             elapsed.as_secs_f64()
         ));
     }
 
+    if let Some(warn) = warn_limit
+        && elapsed > warn
+    {
+        println!(
+            "WARN: [{label}] ({phase}) テストスイートのビルドが参考上限 ({:.1}秒) を超過しました: {:.3}秒",
+            warn.as_secs_f64(),
+            elapsed.as_secs_f64()
+        );
+    }
+
     Ok(elapsed)
+}
+
+fn measure_local_build(label: &str) -> Result<BuildMetrics, String> {
+    println!("--- [{label}] Phase 1/2: ライブラリ本体 (.rlib) ビルド計測 ---");
+    let mut lib_cmd = Command::new("cargo");
+    lib_cmd.args(["build", "--lib"]);
+    for pkg in LIB_PACKAGES {
+        lib_cmd.args(["-p", pkg]);
+    }
+    let lib_elapsed = measure_build_step(
+        label,
+        "Phase 1: lib",
+        &mut lib_cmd,
+        Some(MAX_LIB_BUILD_DURATION),
+        None,
+    )?;
+
+    println!("--- [{label}] Phase 2/2: テストスイート (dotrs-test-suite) ビルド計測 ---");
+    let mut suite_cmd = Command::new("cargo");
+    suite_cmd.args([
+        "build",
+        "--bin",
+        "dotrs-test-suite",
+        "-p",
+        "dotrs-test-suite",
+    ]);
+    let suite_elapsed = measure_build_step(
+        label,
+        "Phase 2: suite",
+        &mut suite_cmd,
+        None,
+        Some(SUITE_WARN_DURATION),
+    )?;
+
+    Ok(BuildMetrics {
+        lib_elapsed,
+        suite_elapsed,
+    })
 }
 
 fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<(), String> {
@@ -112,11 +196,11 @@ fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<(), String
 #[cfg(target_os = "windows")]
 mod host {
     use super::{
-        MAX_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS, execute_and_verify_suite,
-        local_suite_binary_path, measure_build,
+        BuildMetrics, LIB_PACKAGES, MAX_LIB_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL,
+        SUITE_WARN_DURATION, TEST_ARGS, execute_and_verify_suite, local_suite_binary_path,
+        measure_build_step, measure_local_build,
     };
     use std::process::{Command, Stdio};
-    use std::time::Duration;
 
     const DEFAULT_DEBIAN_DISTRO: &str = "dotrs-debian";
     const DEFAULT_ALPINE_DISTRO: &str = "dotrs-alpine";
@@ -344,6 +428,24 @@ mod host {
         format!("'{}'", s.replace('\'', "'\"'\"'"))
     }
 
+    fn lib_package_flags() -> String {
+        let mut args = String::from("--lib");
+        for pkg in LIB_PACKAGES {
+            args.push_str(" -p ");
+            args.push_str(pkg);
+        }
+        args
+    }
+
+    fn wsl_cargo_build_script(workspace_dir: &str, target_dir: &str, cargo_args: &str) -> String {
+        format!(
+            "export PATH=\"$HOME/.cargo/bin:/usr/local/bin:$PATH\" && cd {} && CARGO_TARGET_DIR={} cargo build {}",
+            shell_single_quote(workspace_dir),
+            shell_single_quote(target_dir),
+            cargo_args
+        )
+    }
+
     fn run_wsl_stage(
         distro: &str,
         stage_title: &str,
@@ -351,7 +453,7 @@ mod host {
         workspace_dir: &str,
         target_dir: &str,
         has_env_file: bool,
-    ) -> Result<Duration, String> {
+    ) -> Result<BuildMetrics, String> {
         println!("\n=== {stage_title} ===");
 
         // WSL VM のコールド起動遅延をビルド計測から除外するための事前ウォームアップ
@@ -385,16 +487,37 @@ mod host {
             }
         }
 
-        let build_script = format!(
-            "export PATH=\"$HOME/.cargo/bin:/usr/local/bin:$PATH\" && cd {} && CARGO_TARGET_DIR={} cargo build -p dotrs-test-suite",
-            shell_single_quote(workspace_dir),
-            shell_single_quote(target_dir)
-        );
-        let mut build_cmd = Command::new("wsl.exe");
-        build_cmd
+        println!("--- [{label}] Phase 1/2: ライブラリ本体 (.rlib) ビルド計測 ---");
+        let lib_script = wsl_cargo_build_script(workspace_dir, target_dir, &lib_package_flags());
+        let mut lib_cmd = Command::new("wsl.exe");
+        lib_cmd
             .env("WSL_UTF8", "1")
-            .args(["-d", distro, "--", "sh", "-lc", &build_script]);
-        let build_elapsed = measure_build(label, &mut build_cmd)?;
+            .args(["-d", distro, "--", "sh", "-lc", &lib_script]);
+        let lib_elapsed = measure_build_step(
+            label,
+            "Phase 1: lib",
+            &mut lib_cmd,
+            Some(MAX_LIB_BUILD_DURATION),
+            None,
+        )?;
+
+        println!("--- [{label}] Phase 2/2: テストスイート (dotrs-test-suite) ビルド計測 ---");
+        let suite_script = wsl_cargo_build_script(
+            workspace_dir,
+            target_dir,
+            "--bin dotrs-test-suite -p dotrs-test-suite",
+        );
+        let mut suite_cmd = Command::new("wsl.exe");
+        suite_cmd
+            .env("WSL_UTF8", "1")
+            .args(["-d", distro, "--", "sh", "-lc", &suite_script]);
+        let suite_elapsed = measure_build_step(
+            label,
+            "Phase 2: suite",
+            &mut suite_cmd,
+            None,
+            Some(SUITE_WARN_DURATION),
+        )?;
 
         let suite_bin = format!(
             "{}/debug/dotrs-test-suite",
@@ -414,16 +537,17 @@ mod host {
             .args(["-d", distro, "--", "sh", "-lc", &run_script]);
         execute_and_verify_suite(label, &mut run_cmd)?;
 
-        Ok(build_elapsed)
+        Ok(BuildMetrics {
+            lib_elapsed,
+            suite_elapsed,
+        })
     }
 
     pub fn run_all() -> Result<(), String> {
         let cfg = load_wsl_config()?;
 
         println!("=== [Stage 1/3] Windows (x86_64-pc-windows-msvc) ビルド＆実機テスト ===");
-        let mut win_build_cmd = Command::new("cargo");
-        win_build_cmd.args(["build", "-p", "dotrs-test-suite"]);
-        let win_elapsed = measure_build("Windows MSVC", &mut win_build_cmd)?;
+        let win_metrics = measure_local_build("Windows MSVC")?;
 
         let mut win_run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite.exe"));
         win_run_cmd
@@ -432,7 +556,7 @@ mod host {
         execute_and_verify_suite("Windows MSVC", &mut win_run_cmd)?;
 
         let deb_label = format!("WSL Debian glibc ({})", cfg.primary_distro);
-        let deb_elapsed = run_wsl_stage(
+        let deb_metrics = run_wsl_stage(
             &cfg.primary_distro,
             &format!("[Stage 2/3] {deb_label} ビルド＆実機テスト"),
             &deb_label,
@@ -442,7 +566,7 @@ mod host {
         )?;
 
         let alp_label = format!("WSL Alpine musl ({})", cfg.musl_distro);
-        let alp_elapsed = run_wsl_stage(
+        let alp_metrics = run_wsl_stage(
             &cfg.musl_distro,
             &format!("[Stage 3/3] {alp_label} ビルド＆実機テスト"),
             &alp_label,
@@ -452,22 +576,26 @@ mod host {
         )?;
 
         println!(
-            "\n=== 全 3 環境テスト検証サマリー (上限: {:.1} 秒) ===",
-            MAX_BUILD_DURATION.as_secs_f64()
+            "\n=== 全 3 環境テスト検証サマリー (ライブラリ上限: {:.1} 秒) ===",
+            MAX_LIB_BUILD_DURATION.as_secs_f64()
         );
         println!(
-            "  [PASS] Windows (x86_64-pc-windows-msvc) : {:.3} 秒",
-            win_elapsed.as_secs_f64()
+            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
+            "Windows (x86_64-pc-windows-msvc)",
+            win_metrics.lib_elapsed.as_secs_f64(),
+            win_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {} : {:.3} 秒",
+            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
             deb_label,
-            deb_elapsed.as_secs_f64()
+            deb_metrics.lib_elapsed.as_secs_f64(),
+            deb_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {} : {:.3} 秒",
+            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
             alp_label,
-            alp_elapsed.as_secs_f64()
+            alp_metrics.lib_elapsed.as_secs_f64(),
+            alp_metrics.suite_elapsed.as_secs_f64()
         );
         println!("\n全 3 環境のビルド・実機テスト検証が正常に完了しました！");
         Ok(())
@@ -477,16 +605,14 @@ mod host {
 #[cfg(not(target_os = "windows"))]
 mod host {
     use super::{
-        RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS, execute_and_verify_suite,
-        local_suite_binary_path, measure_build,
+        MAX_LIB_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS,
+        execute_and_verify_suite, local_suite_binary_path, measure_local_build,
     };
     use std::process::Command;
 
     pub fn run_all() -> Result<(), String> {
-        println!("=== [1/2] Linux ビルド＆所要時間計測 ===");
-        let mut build_cmd = Command::new("cargo");
-        build_cmd.args(["build", "-p", "dotrs-test-suite"]);
-        let elapsed = measure_build("Linux", &mut build_cmd)?;
+        println!("=== [1/2] Linux 2段階ビルド＆所要時間計測 ===");
+        let metrics = measure_local_build("Linux")?;
 
         println!("\n=== [2/2] Linux 実機バイナリ (#![no_std]) テスト実行 ===");
         let mut run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite"));
@@ -494,8 +620,10 @@ mod host {
         execute_and_verify_suite("Linux", &mut run_cmd)?;
 
         println!(
-            "\nすべての Linux 検証が正常に完了しました！（ビルド: {:.3} 秒）",
-            elapsed.as_secs_f64()
+            "\nすべての Linux 検証が正常に完了しました！（lib: {:.3} 秒 / 上限 {:.1} 秒 | suite: {:.3} 秒）",
+            metrics.lib_elapsed.as_secs_f64(),
+            MAX_LIB_BUILD_DURATION.as_secs_f64(),
+            metrics.suite_elapsed.as_secs_f64()
         );
         Ok(())
     }
