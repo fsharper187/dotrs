@@ -13,8 +13,7 @@ mod io;
 #[cfg(feature = "process")]
 mod process;
 mod random;
-#[cfg(feature = "json")]
-mod text_json;
+mod text;
 mod time;
 
 #[cfg(feature = "json")]
@@ -50,7 +49,7 @@ pub mod System {
     pub mod Text {
         #[cfg(feature = "json")]
         pub mod Json {
-            pub use crate::text_json::*;
+            pub use crate::text::json::*;
             pub use crate::{impl_json_struct, json};
         }
     }
