@@ -4,6 +4,18 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod linux;
 
+/// 条件変数（`Condvar::wait_timeout`）の待機結果（タイムアウト有無）を表します。
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitTimeoutResult(pub(crate) bool);
+
+impl WaitTimeoutResult {
+    /// 指定した待機時間を超過してタイムアウトした場合に `true` を返します。
+    pub const fn timed_out(&self) -> bool {
+        self.0
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub use windows::{
     Condvar, Mutex, MutexGuard, ThreadHandle, WindowsHeapAllocator as SystemAllocator,

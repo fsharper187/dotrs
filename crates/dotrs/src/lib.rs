@@ -21,7 +21,9 @@ pub mod System {
 
     pub mod Threading {
         pub use dotrs_core::System::Threading::*;
-        pub use dotrs_pal::{Condvar, Mutex, MutexGuard, ThreadHandle, sleep_ms, spawn_thread};
+        pub use dotrs_pal::{
+            Condvar, Mutex, MutexGuard, ThreadHandle, WaitTimeoutResult, sleep_ms, spawn_thread,
+        };
     }
 }
 

@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+mod timer;
+
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::task::Wake;
@@ -83,12 +85,12 @@ impl fmt::Display for OperationCanceledError {
 
 impl Error for OperationCanceledError {}
 
-struct CancellationState {
-    cancelled: bool,
+pub(crate) struct CancellationState {
+    pub(crate) cancelled: bool,
     wakers: Vec<Waker>,
 }
 
-fn cancel_state(state: &Mutex<CancellationState>) {
+pub(crate) fn cancel_state(state: &Mutex<CancellationState>) {
     let wakers = {
         let mut guard = state.lock();
         if guard.cancelled {
@@ -149,25 +151,7 @@ impl CancellationTokenSource {
         }
 
         let deadline_micros = dotrs_pal::now_micros().saturating_add((millis as u64) * 1_000);
-        let state = Arc::clone(&self.state);
-        let handle = dotrs_pal::spawn_thread(move || {
-            loop {
-                let now = dotrs_pal::now_micros();
-                if now >= deadline_micros {
-                    break;
-                }
-                if state.lock().cancelled {
-                    return;
-                }
-                let remaining_micros = deadline_micros - now;
-                let step_ms = remaining_micros.div_ceil(1_000).clamp(1, 20) as u32;
-                dotrs_pal::sleep_ms(step_ms);
-            }
-            cancel_state(&state);
-        });
-        if handle.is_none() {
-            panic!("キャンセル用タイマースレッドの起動に失敗しました");
-        }
+        timer::schedule_cancel(deadline_micros, &self.state);
     }
 }
 
@@ -283,43 +267,11 @@ impl<T> Future for RunTask<T> {
     }
 }
 
-struct DelayState {
-    completed: bool,
-    aborted: bool,
-    started: bool,
-    waker: Option<Waker>,
-}
-
-fn spawn_delay_timer(state: Arc<Mutex<DelayState>>, deadline_micros: u64) {
-    let handle = dotrs_pal::spawn_thread(move || {
-        loop {
-            let now = dotrs_pal::now_micros();
-            if now >= deadline_micros {
-                break;
-            }
-            if state.lock().aborted {
-                return;
-            }
-            let remaining_micros = deadline_micros - now;
-            let step_ms = remaining_micros.div_ceil(1_000).clamp(1, 20) as u32;
-            dotrs_pal::sleep_ms(step_ms);
-        }
-
-        let waker = {
-            let mut guard = state.lock();
-            if guard.aborted {
-                return;
-            }
-            guard.completed = true;
-            guard.waker.take()
-        };
-        if let Some(w) = waker {
-            w.wake();
-        }
-    });
-    if handle.is_none() {
-        panic!("タイマースレッドの起動に失敗しました");
-    }
+pub(crate) struct DelayState {
+    pub(crate) completed: bool,
+    pub(crate) aborted: bool,
+    pub(crate) started: bool,
+    pub(crate) waker: Option<Waker>,
 }
 
 fn poll_delay_state(
@@ -351,8 +303,20 @@ fn poll_delay_state(
         }
     };
 
-    if should_spawn {
-        spawn_delay_timer(Arc::clone(state), deadline_micros);
+    if should_spawn && !timer::schedule_delay(deadline_micros, state) {
+        state.lock().started = false;
+        let rem_micros = deadline_micros.saturating_sub(dotrs_pal::now_micros());
+        if rem_micros == 0 {
+            state.lock().completed = true;
+            return Poll::Ready(());
+        }
+        let step_ms = rem_micros.div_ceil(1_000).clamp(1, 5) as u32;
+        dotrs_pal::sleep_ms(step_ms);
+        if dotrs_pal::now_micros() >= deadline_micros {
+            state.lock().completed = true;
+            return Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
     }
 
     Poll::Pending
@@ -455,12 +419,11 @@ impl<F1: Future, F2: Future> Future for WhenAll2<F1, F2> {
         }
 
         if this.f1.is_none() && this.f2.is_none() {
-            let out1 = this.r1.take().expect("f1 完了済み");
-            let out2 = this.r2.take().expect("f2 完了済み");
-            Poll::Ready((out1, out2))
-        } else {
-            Poll::Pending
+            if let (Some(out1), Some(out2)) = (this.r1.take(), this.r2.take()) {
+                return Poll::Ready((out1, out2));
+            }
         }
+        Poll::Pending
     }
 }
 
@@ -469,8 +432,8 @@ pub struct Task;
 
 impl Task {
     /// 重い計算やブロッキング処理を別 OS スレッドへ逃がし、完了を `.await` できるタスクを起動します。
-    /// （C# の `Task.Run(...)` に相当）
-    pub fn run<F, T>(f: F) -> RunTask<T>
+    /// スレッド起動に失敗した場合は `None` を返します。
+    pub fn try_run<F, T>(f: F) -> Option<RunTask<T>>
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
@@ -481,8 +444,42 @@ impl Task {
         }));
         let worker_state = Arc::clone(&state);
 
-        let handle = dotrs_pal::spawn_thread(move || {
+        dotrs_pal::spawn_thread(move || {
             let value = f();
+            let waker = {
+                let mut guard = worker_state.lock();
+                guard.result = Some(value);
+                guard.waker.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+        })?;
+
+        Some(RunTask { state })
+    }
+
+    /// 重い計算やブロッキング処理を別 OS スレッドへ逃がし、完了を `.await` できるタスクを起動します。
+    /// （C# の `Task.Run(...)` に相当）
+    /// スレッド起動に失敗した場合は呼び出し側スレッドで同期実行して結果を格納します。
+    pub fn run<F, T>(f: F) -> RunTask<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let state = Arc::new(Mutex::new(RunState {
+            result: None,
+            waker: None,
+        }));
+        let worker_state = Arc::clone(&state);
+        let task_fn = Arc::new(Mutex::new(Some(f)));
+        let worker_fn = Arc::clone(&task_fn);
+
+        let handle = dotrs_pal::spawn_thread(move || {
+            let Some(func) = worker_fn.lock().take() else {
+                return;
+            };
+            let value = func();
             let waker = {
                 let mut guard = worker_state.lock();
                 guard.result = Some(value);
@@ -493,8 +490,12 @@ impl Task {
             }
         });
 
-        if handle.is_none() {
-            panic!("ワーカースレッドの起動に失敗しました");
+        if handle.is_none()
+            && let Some(func) = task_fn.lock().take()
+        {
+            let value = func();
+            let mut guard = state.lock();
+            guard.result = Some(value);
         }
 
         RunTask { state }

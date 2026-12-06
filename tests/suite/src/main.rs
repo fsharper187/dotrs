@@ -291,6 +291,123 @@ fn suite_main() -> u32 {
         "キャンセル完了待機 (token.cancelled().await)",
     );
 
+    // 9. Condvar::wait_timeout・const fn 静的初期化・WaitTimeoutResult 再公開のテスト
+    static STATIC_SYNC: (Mutex<u32>, Condvar) = (Mutex::new(7), Condvar::new());
+    let static_val = *STATIC_SYNC.0.lock();
+    let timeout_lock = Mutex::new(false);
+    let timeout_cvar = Condvar::new();
+    let (timeout_guard, timeout_res): (_, dotrs::System::Threading::WaitTimeoutResult) =
+        timeout_cvar.wait_timeout(timeout_lock.lock(), core::time::Duration::from_millis(20));
+    drop(timeout_guard);
+
+    let notify_sig = Arc::new((Mutex::new(false), Condvar::new()));
+    let notify_worker_sig = Arc::clone(&notify_sig);
+    let notify_start = dotrs_pal::now_micros();
+    let notify_worker = dotrs_pal::spawn_thread(move || {
+        dotrs_pal::sleep_ms(15);
+        let (lock, cvar) = &*notify_worker_sig;
+        let mut ready = lock.lock();
+        *ready = true;
+        cvar.notify_one();
+    });
+    let notified_ok = {
+        let (lock, cvar) = &*notify_sig;
+        let mut ready = lock.lock();
+        while !*ready {
+            let (next_guard, res) =
+                cvar.wait_timeout(ready, core::time::Duration::from_millis(2_000));
+            ready = next_guard;
+            if res.timed_out() {
+                break;
+            }
+        }
+        *ready
+    };
+    let notify_elapsed = dotrs_pal::now_micros() - notify_start;
+    if let Some(h) = notify_worker {
+        h.join();
+    }
+    assert_true(
+        static_val == 7 && timeout_res.timed_out() && notified_ok && notify_elapsed < 1_000_000,
+        "Condvar::wait_timeout (const初期化・タイムアウト・事前通知)",
+    );
+
+    // 10. 単一常駐タイマーディスパッチャ（早期ドロップ圧縮＋12本同時並行 Task::delay）
+    struct NoopWake;
+    impl alloc::task::Wake for NoopWake {
+        fn wake(self: Arc<Self>) {}
+    }
+    struct JoinAll<F: core::future::Future> {
+        items: Vec<Option<core::pin::Pin<alloc::boxed::Box<F>>>>,
+        results: Vec<Option<F::Output>>,
+    }
+    impl<F: core::future::Future> Unpin for JoinAll<F> {}
+    impl<F: core::future::Future> core::future::Future for JoinAll<F> {
+        type Output = Vec<F::Output>;
+        fn poll(
+            self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<Self::Output> {
+            let this = self.get_mut();
+            let mut all_done = true;
+            for (slot, res) in this.items.iter_mut().zip(this.results.iter_mut()) {
+                if let Some(fut) = slot.as_mut() {
+                    match fut.as_mut().poll(cx) {
+                        core::task::Poll::Ready(v) => {
+                            *res = Some(v);
+                            *slot = None;
+                        }
+                        core::task::Poll::Pending => {
+                            all_done = false;
+                        }
+                    }
+                }
+            }
+            if all_done {
+                let out = this.results.iter_mut().filter_map(|r| r.take()).collect();
+                core::task::Poll::Ready(out)
+            } else {
+                core::task::Poll::Pending
+            }
+        }
+    }
+
+    let noop_waker = core::task::Waker::from(Arc::new(NoopWake));
+    let mut noop_cx = core::task::Context::from_waker(&noop_waker);
+    let mut early_delays = Vec::new();
+    for _ in 0..70 {
+        let mut d = alloc::boxed::Box::pin(Task::delay(10_000));
+        let _ = core::future::Future::poll(d.as_mut(), &mut noop_cx);
+        early_delays.push(d);
+    }
+    drop(early_delays);
+
+    let multi_start = dotrs_pal::now_micros();
+    let mut items = Vec::new();
+    let mut results = Vec::new();
+    for idx in 1..=12usize {
+        items.push(Some(alloc::boxed::Box::pin(async move {
+            Task::delay(25).await;
+            idx
+        })));
+        results.push(None);
+    }
+    let multi_vals = block_on(JoinAll { items, results });
+    let multi_elapsed = dotrs_pal::now_micros() - multi_start;
+    let multi_sum: usize = multi_vals.into_iter().sum();
+    assert_true(
+        multi_sum == 78 && multi_elapsed >= 20_000 && multi_elapsed < 1_000_000,
+        "単一タイマーディスパッチャ (早期ドロップ圧縮・12本並行 Task::delay)",
+    );
+
+    // 11. Task::try_run のテスト
+    let try_task = Task::try_run(|| 21 * 2);
+    let try_val = try_task.map(block_on);
+    assert_true(
+        try_val == Some(42),
+        "Task::try_run (スレッド起動成功・結果取得)",
+    );
+
     core_tests::run_step3a();
     test_collections();
     io_test::run();

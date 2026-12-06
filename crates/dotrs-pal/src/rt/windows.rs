@@ -7,6 +7,7 @@ use core::ops::{Deref, DerefMut};
 type Handle = *mut c_void;
 const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
 const INFINITE: u32 = 0xFFFF_FFFF;
+const ERROR_TIMEOUT: u32 = 1460;
 const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
 
 #[repr(C)]
@@ -59,6 +60,7 @@ unsafe extern "system" {
     fn WaitForSingleObject(hHandle: Handle, dwMilliseconds: u32) -> u32;
     fn CloseHandle(hObject: Handle) -> i32;
     fn Sleep(dwMilliseconds: u32);
+    fn GetLastError() -> u32;
 
     // ロック・待機通知（条件変数）用 API
     fn AcquireSRWLockExclusive(SRWLock: *mut SRWLOCK);
@@ -233,34 +235,28 @@ where
     }
 }
 
-struct MutexInner<T> {
-    lock: UnsafeCell<SRWLOCK>,
-    data: UnsafeCell<T>,
-}
-
 /// Windows SRWLOCK を用いた排他ロック
 pub struct Mutex<T> {
-    inner: Box<MutexInner<T>>,
+    lock: UnsafeCell<SRWLOCK>,
+    data: UnsafeCell<T>,
 }
 
 unsafe impl<T: Send> Send for Mutex<T> {}
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
-    pub fn new(value: T) -> Self {
+    pub const fn new(value: T) -> Self {
         Self {
-            inner: Box::new(MutexInner {
-                lock: UnsafeCell::new(SRWLOCK {
-                    ptr: core::ptr::null_mut(),
-                }),
-                data: UnsafeCell::new(value),
+            lock: UnsafeCell::new(SRWLOCK {
+                ptr: core::ptr::null_mut(),
             }),
+            data: UnsafeCell::new(value),
         }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
         unsafe {
-            AcquireSRWLockExclusive(self.inner.lock.get());
+            AcquireSRWLockExclusive(self.lock.get());
         }
         MutexGuard { mutex: self }
     }
@@ -274,27 +270,27 @@ impl<T> Deref for MutexGuard<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        unsafe { &*self.mutex.inner.data.get() }
+        unsafe { &*self.mutex.data.get() }
     }
 }
 
 impl<T> DerefMut for MutexGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        unsafe { &mut *self.mutex.inner.data.get() }
+        unsafe { &mut *self.mutex.data.get() }
     }
 }
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
         unsafe {
-            ReleaseSRWLockExclusive(self.mutex.inner.lock.get());
+            ReleaseSRWLockExclusive(self.mutex.lock.get());
         }
     }
 }
 
 /// Windows CONDITION_VARIABLE を用いたスレッド間待機・通知プリミティブ
 pub struct Condvar {
-    inner: Box<UnsafeCell<CONDITION_VARIABLE>>,
+    inner: UnsafeCell<CONDITION_VARIABLE>,
 }
 
 unsafe impl Send for Condvar {}
@@ -307,19 +303,64 @@ impl Default for Condvar {
 }
 
 impl Condvar {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
-            inner: Box::new(UnsafeCell::new(CONDITION_VARIABLE {
+            inner: UnsafeCell::new(CONDITION_VARIABLE {
                 ptr: core::ptr::null_mut(),
-            })),
+            }),
         }
     }
 
     pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
         unsafe {
-            SleepConditionVariableSRW(self.inner.get(), guard.mutex.inner.lock.get(), INFINITE, 0);
+            SleepConditionVariableSRW(self.inner.get(), guard.mutex.lock.get(), INFINITE, 0);
         }
         guard
+    }
+
+    /// 指定した最大待機時間だけ条件変数の通知を待機します。
+    pub fn wait_timeout<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        timeout: core::time::Duration,
+    ) -> (MutexGuard<'a, T>, super::WaitTimeoutResult) {
+        if timeout.is_zero() {
+            let ok = unsafe {
+                SleepConditionVariableSRW(self.inner.get(), guard.mutex.lock.get(), 0, 0)
+            };
+            if ok != 0 {
+                return (guard, super::WaitTimeoutResult(false));
+            }
+            let timed_out = unsafe { GetLastError() } == ERROR_TIMEOUT;
+            return (guard, super::WaitTimeoutResult(timed_out));
+        }
+
+        const MAX_WAIT_MS: u128 = 0xFFFF_FFFE;
+        let start_nanos = now_nanos();
+        let total_nanos = timeout.as_nanos();
+
+        loop {
+            let elapsed = (now_nanos().saturating_sub(start_nanos)) as u128;
+            if elapsed >= total_nanos {
+                return (guard, super::WaitTimeoutResult(true));
+            }
+            let rem_nanos = total_nanos - elapsed;
+            let rem_ms = ((rem_nanos - 1) / 1_000_000) + 1;
+            let step_ms = rem_ms.min(MAX_WAIT_MS) as u32;
+
+            let ok = unsafe {
+                SleepConditionVariableSRW(self.inner.get(), guard.mutex.lock.get(), step_ms, 0)
+            };
+            if ok != 0 {
+                return (guard, super::WaitTimeoutResult(false));
+            }
+            if unsafe { GetLastError() } != ERROR_TIMEOUT {
+                return (guard, super::WaitTimeoutResult(false));
+            }
+            if start_nanos == 0 {
+                return (guard, super::WaitTimeoutResult(true));
+            }
+        }
     }
 
     pub fn notify_one(&self) {

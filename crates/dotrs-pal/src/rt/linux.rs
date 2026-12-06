@@ -14,6 +14,7 @@ const STDOUT_FILENO: i32 = 1;
 const CLOCK_REALTIME: i32 = 0;
 const CLOCK_MONOTONIC: i32 = 1;
 const EINTR: i32 = 4;
+const ETIMEDOUT: i32 = 110;
 const MAX_WRITE_CHUNK: usize = 0x7FFF_F000;
 
 const FUTEX_WAIT_PRIVATE: i32 = 128;
@@ -358,7 +359,7 @@ unsafe impl<T: Send> Send for Mutex<T> {}
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
-    pub fn new(value: T) -> Self {
+    pub const fn new(value: T) -> Self {
         Self {
             state: AtomicU32::new(0),
             data: UnsafeCell::new(value),
@@ -410,7 +411,7 @@ impl Default for Condvar {
 }
 
 impl Condvar {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             seq: AtomicU32::new(0),
         }
@@ -422,6 +423,71 @@ impl Condvar {
         futex_wait(&self.seq, seq);
         raw_lock(&guard.mutex.state);
         guard
+    }
+
+    /// 指定した最大待機時間だけ条件変数の通知を待機します。
+    pub fn wait_timeout<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        timeout: core::time::Duration,
+    ) -> (MutexGuard<'a, T>, super::WaitTimeoutResult) {
+        let seq = self.seq.load(Ordering::Acquire);
+        let start_nanos = now_nanos();
+        let total_nanos = timeout.as_nanos();
+
+        raw_unlock(&guard.mutex.state);
+
+        let mut first = true;
+        let timed_out = loop {
+            if self.seq.load(Ordering::Acquire) != seq {
+                break false;
+            }
+
+            let elapsed = (now_nanos().saturating_sub(start_nanos)) as u128;
+            if !first && elapsed >= total_nanos {
+                break true;
+            }
+            first = false;
+
+            let rem_nanos = total_nanos.saturating_sub(elapsed);
+            let secs_u128 = rem_nanos / 1_000_000_000;
+            let (tv_sec, tv_nsec) = if secs_u128 > (i64::MAX as u128) {
+                (i64::MAX, 0)
+            } else {
+                (secs_u128 as i64, (rem_nanos % 1_000_000_000) as i64)
+            };
+            let ts = Timespec { tv_sec, tv_nsec };
+            let null = core::ptr::null::<c_void>();
+            let rc = unsafe {
+                syscall(
+                    SYS_FUTEX,
+                    self.seq.as_ptr(),
+                    FUTEX_WAIT_PRIVATE,
+                    seq,
+                    &ts as *const Timespec,
+                    null,
+                    0u32,
+                )
+            };
+
+            if rc == 0 {
+                break false;
+            }
+            let errno = last_errno();
+            if rc == -(ETIMEDOUT as c_long) || errno == ETIMEDOUT {
+                if secs_u128 > (i64::MAX as u128) {
+                    continue;
+                }
+                break true;
+            }
+            if rc == -(EINTR as c_long) || errno == EINTR {
+                continue;
+            }
+            break false;
+        };
+
+        raw_lock(&guard.mutex.state);
+        (guard, super::WaitTimeoutResult(timed_out))
     }
 
     pub fn notify_one(&self) {
