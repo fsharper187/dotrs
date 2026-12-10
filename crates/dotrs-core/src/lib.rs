@@ -10,11 +10,13 @@ mod diagnostics;
 mod env;
 mod guid;
 mod io;
+mod math;
 #[cfg(feature = "process")]
 mod process;
 mod random;
 mod text;
 mod time;
+mod version;
 
 #[cfg(feature = "json")]
 #[doc(hidden)]
@@ -26,8 +28,10 @@ pub mod System {
     pub use crate::console::Console;
     pub use crate::env::{Environment, Stderr, Stdin, Stdout};
     pub use crate::guid::Guid;
+    pub use crate::math::{Math, MathF, MidpointRounding};
     pub use crate::random::Random;
     pub use crate::time::{TimeSpan, UtcDateTime};
+    pub use crate::version::{SemVer, Version, VersionParseError};
 
     pub mod Collections {
         pub use crate::collections::*;
