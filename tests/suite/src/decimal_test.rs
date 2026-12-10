@@ -1,7 +1,9 @@
+use alloc::string::ToString;
 use core::cmp::Ordering;
 use core::convert::TryFrom;
 use dotrs_core::System::Collections::Dictionary;
-use dotrs_core::System::{Console, Decimal};
+use dotrs_core::System::Text::Json::{JsonSerializer, JsonValue};
+use dotrs_core::System::{Console, Decimal, DecimalParseError, MidpointRounding};
 
 fn check(condition: bool, name: &str) {
     if !condition {
@@ -200,10 +202,211 @@ pub fn run() {
         "System::Decimal checked_mul (28桁超 ToEven 丸め) と飽和演算子",
     );
 
-    // 6. dotrs::System::Decimal / dotrs::prelude::Decimal 再公開確認
-    let prelude_val: dotrs::prelude::Decimal = dotrs::System::Decimal::ONE;
+    // 6. checked_div / checked_div_with_rounding / 除算演算子
+    let three = Decimal::from_i64(3);
+    let div_1_3 = Decimal::ONE.checked_div(three);
+    let div_2_3_even = Decimal::TWO.checked_div(three);
+    let div_2_3_zero = Decimal::TWO.checked_div_with_rounding(three, MidpointRounding::ToZero);
+    let div_exact = match (Decimal::try_parse("10"), Decimal::try_parse("0.25")) {
+        (Some(a), Some(b)) => a.checked_div(b),
+        _ => None,
+    };
+    let div_norm = match (Decimal::try_parse("1.000"), Decimal::try_parse("2.5")) {
+        (Some(a), Some(b)) => a.checked_div(b),
+        _ => None,
+    };
+    let div_max_overflow = Decimal::try_parse("0.1").and_then(|d| Decimal::MAX.checked_div(d));
+    let sat_div_overflow = match Decimal::try_parse("0.1") {
+        Some(d) => Decimal::MAX / d == Decimal::MAX && Decimal::MAX / (-d) == Decimal::MIN,
+        None => false,
+    };
+    let mut div_assign_val = Decimal::TEN;
+    div_assign_val /= Decimal::TWO;
+    let div_ok = div_1_3
+        .is_some_and(|v| v.scale() == 28 && v.to_string() == "0.3333333333333333333333333333")
+        && div_2_3_even
+            .is_some_and(|v| v.scale() == 28 && v.to_string() == "0.6666666666666666666666666667")
+        && div_2_3_zero
+            .is_some_and(|v| v.scale() == 28 && v.to_string() == "0.6666666666666666666666666666")
+        && div_exact
+            .is_some_and(|v| v == Decimal::from_i64(40) && v.scale() == 0 && v.to_string() == "40")
+        && div_norm.is_some_and(|v| v.scale() == 1 && v.to_string() == "0.4")
+        && Decimal::ONE.checked_div(Decimal::ZERO).is_none()
+        && div_max_overflow.is_none()
+        && (Decimal::ONE / Decimal::ZERO) == Decimal::ZERO
+        && sat_div_overflow
+        && div_assign_val == Decimal::from_i64(5);
     check(
-        prelude_val == Decimal::ONE,
-        "dotrs::System::Decimal / dotrs::prelude::Decimal 再公開",
+        div_ok,
+        "System::Decimal checked_div (1/3, 2/3, 10/0.25) と飽和/ゼロ除算保護",
+    );
+
+    // 7. checked_rem / 剰余演算子
+    let rem_pos = Decimal::try_parse("10.5").and_then(|a| a.checked_rem(three));
+    let rem_neg = Decimal::try_parse("-10.5").and_then(|a| a.checked_rem(three));
+    let rem_neg_rhs = Decimal::try_parse("10.5").and_then(|a| a.checked_rem(-three));
+    let rem_max_01 = Decimal::try_parse("0.1").and_then(|d| Decimal::MAX.checked_rem(d));
+    let rem_max_minus1_03 = match (
+        Decimal::MAX.checked_sub(Decimal::ONE),
+        Decimal::try_parse("0.3"),
+        Decimal::try_parse("0.2"),
+    ) {
+        (Some(m), Some(d03), Some(d02)) => m.checked_rem(d03) == Some(d02),
+        _ => false,
+    };
+    let mut rem_assign_val = Decimal::from_i64(10);
+    rem_assign_val %= three;
+    let rem_ok = rem_pos.is_some_and(|v| v.to_string() == "1.5")
+        && rem_neg.is_some_and(|v| v.to_string() == "-1.5")
+        && rem_neg_rhs.is_some_and(|v| v.to_string() == "1.5")
+        && rem_max_01 == Some(Decimal::ZERO)
+        && rem_max_minus1_03
+        && Decimal::ONE.checked_rem(Decimal::ZERO).is_none()
+        && (Decimal::ONE % Decimal::ZERO) == Decimal::ZERO
+        && rem_assign_val == Decimal::ONE;
+    check(
+        rem_ok,
+        "System::Decimal checked_rem (10.5%3 / -10.5%3 / MAX%0.1 オーバーフローなし)",
+    );
+
+    // 8. MidpointRounding 全 5 モード丸め・trunc/floor/ceil/fract・数値変換
+    let round_modes_ok = match (
+        Decimal::try_parse("2.5"),
+        Decimal::try_parse("3.5"),
+        Decimal::try_parse("-2.5"),
+        Decimal::try_parse("12.345"),
+        Decimal::try_parse("12.355"),
+        Decimal::try_parse("-2.75"),
+    ) {
+        (Some(v25), Some(v35), Some(vn25), Some(v12345), Some(v12355), Some(vn275)) => {
+            v25.round_with_mode(0, MidpointRounding::ToEven) == Decimal::TWO
+                && v35.round_with_mode(0, MidpointRounding::ToEven) == Decimal::from_i64(4)
+                && v25.round_with_mode(0, MidpointRounding::AwayFromZero) == three
+                && v25.round_with_mode(0, MidpointRounding::ToZero) == Decimal::TWO
+                && v25.round_with_mode(0, MidpointRounding::ToNegativeInfinity) == Decimal::TWO
+                && v25.round_with_mode(0, MidpointRounding::ToPositiveInfinity) == three
+                && vn25.round_with_mode(0, MidpointRounding::ToEven) == Decimal::from_i64(-2)
+                && vn25.round_with_mode(0, MidpointRounding::AwayFromZero) == Decimal::from_i64(-3)
+                && vn25.round_with_mode(0, MidpointRounding::ToZero) == Decimal::from_i64(-2)
+                && vn25.round_with_mode(0, MidpointRounding::ToNegativeInfinity)
+                    == Decimal::from_i64(-3)
+                && vn25.round_with_mode(0, MidpointRounding::ToPositiveInfinity)
+                    == Decimal::from_i64(-2)
+                && v12345.round(2).to_string() == "12.34"
+                && v12355.round(2).to_string() == "12.36"
+                && vn275.trunc() == Decimal::from_i64(-2)
+                && vn275.floor() == Decimal::from_i64(-3)
+                && vn275.ceil() == Decimal::from_i64(-2)
+                && vn275.fract().to_string() == "-0.75"
+        }
+        _ => false,
+    };
+    let conv_ok = match (
+        Decimal::try_parse("-0.9"),
+        Decimal::try_from_f64(0.1),
+        Decimal::try_parse("12.5"),
+    ) {
+        (Some(vn09), Some(f01), Some(d125)) => {
+            Decimal::from_i64(i64::MIN).to_i64() == Some(i64::MIN)
+                && Decimal::MAX.to_i64().is_none()
+                && Decimal::from_u64(u64::MAX).to_u64() == Some(u64::MAX)
+                && vn09.to_u64() == Some(0)
+                && Decimal::MINUS_ONE.to_u64().is_none()
+                && Decimal::from_i64(-12345).to_i128() == Some(-12345)
+                && f01.to_string() == "0.1"
+                && Decimal::try_from_f64(f64::NAN).is_none()
+                && Decimal::try_from_f64(f64::INFINITY).is_none()
+                && (d125.to_f64() - 12.5).abs() < 1e-12
+        }
+        _ => false,
+    };
+    check(
+        round_modes_ok && conv_ok,
+        "System::Decimal MidpointRounding 全5モード / floor・ceil・trunc・fract / 数値変換",
+    );
+
+    // 9. 文字列パース・フォーマット往復と DecimalParseError
+    let parse_format_ok = match (
+        Decimal::try_parse("12.50"),
+        Decimal::try_parse("0.005"),
+        Decimal::try_parse("-0.00"),
+        Decimal::try_parse(".5"),
+        Decimal::try_parse("100."),
+        Decimal::try_parse("1.25e-3"),
+        Decimal::try_parse("1e-100"),
+        "12345678901234567890123456789".parse::<Decimal>(),
+    ) {
+        (Some(p1), Some(p2), Some(p3), Some(p4), Some(p5), Some(p6), Some(p7), Ok(p8)) => {
+            p1.scale() == 2
+                && p1.to_string() == "12.50"
+                && p2.to_string() == "0.005"
+                && p3.scale() == 2
+                && p3.to_string() == "0.00"
+                && !p3.is_negative()
+                && p4.to_string() == "0.5"
+                && p5.to_string() == "100"
+                && p6.to_string() == "0.00125"
+                && p7 == Decimal::ZERO
+                && p7.to_string() == "0"
+                && p8.to_string() == "12345678901234567890123456789"
+        }
+        _ => false,
+    };
+    let parse_err_ok = Decimal::parse("  ") == Err(DecimalParseError::Empty)
+        && Decimal::parse("abc") == Err(DecimalParseError::InvalidFormat)
+        && Decimal::parse("79228162514264337593543950336") == Err(DecimalParseError::Overflow);
+    check(
+        parse_format_ok && parse_err_ok,
+        "System::Decimal 文字列パース / 固定小数点フォーマット / DecimalParseError",
+    );
+
+    // 10. JSON シリアライズ / デシリアライズ往復（文字列・数値双方受理）
+    let json_ok = match (
+        Decimal::try_parse("12345678901234567890.123456789"),
+        Decimal::try_parse("12.50"),
+    ) {
+        (Some(big), Some(d1250)) => {
+            let ser_big = JsonSerializer::serialize(&big);
+            let de_big = match &ser_big {
+                Ok(s) => JsonSerializer::deserialize::<Decimal>(s),
+                Err(_) => Err(dotrs_core::System::Text::Json::JsonError::invalid_value(
+                    "serialize failed",
+                )),
+            };
+            let ser_1250 = JsonSerializer::serialize(&d1250);
+            let de_1250 = match &ser_1250 {
+                Ok(s) => JsonSerializer::deserialize::<Decimal>(s),
+                Err(_) => Err(dotrs_core::System::Text::Json::JsonError::invalid_value(
+                    "serialize failed",
+                )),
+            };
+            let from_num_f = JsonSerializer::deserialize::<Decimal>("19.99");
+            let from_num_u = JsonSerializer::deserialize::<Decimal>("18446744073709551615");
+            let val_obj = dotrs::json!({ "price": d1250 });
+
+            ser_big.as_deref() == Ok("\"12345678901234567890.123456789\"")
+                && de_big == Ok(big)
+                && ser_1250.as_deref() == Ok("\"12.50\"")
+                && de_1250.is_ok_and(|v| v.scale() == 2 && v.to_string() == "12.50")
+                && match Decimal::new(1999, 2) {
+                    Some(expected) => from_num_f == Ok(expected),
+                    None => false,
+                }
+                && from_num_u == Ok(Decimal::from_u64(u64::MAX))
+                && val_obj.get("price") == Some(&JsonValue::from(d1250))
+        }
+        _ => false,
+    };
+    check(
+        json_ok,
+        "System::Decimal JSON 往復 (29桁精度保護・JSON Number デシリアライズ)",
+    );
+
+    // 11. dotrs::System::Decimal / DecimalParseError / dotrs::prelude::Decimal 再公開確認
+    let prelude_val: dotrs::prelude::Decimal = dotrs::System::Decimal::ONE;
+    let err_reexport: dotrs::System::DecimalParseError = DecimalParseError::InvalidFormat;
+    check(
+        prelude_val == Decimal::ONE && err_reexport == DecimalParseError::InvalidFormat,
+        "dotrs::System::Decimal / DecimalParseError / dotrs::prelude::Decimal 再公開",
     );
 }

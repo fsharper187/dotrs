@@ -1,6 +1,9 @@
 use core::convert::TryFrom;
 
 mod arith;
+mod format;
+
+pub use format::DecimalParseError;
 
 pub(super) const SIGN_MASK: u32 = 0x8000_0000;
 pub(super) const SCALE_SHIFT: u32 = 16;

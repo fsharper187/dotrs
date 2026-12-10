@@ -9,8 +9,8 @@ pub use dotrs_core::{impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{
-        Console, Decimal, Environment, Guid, Math, MathF, MidpointRounding, Random, SemVer, Stderr,
-        Stdin, Stdout, TimeSpan, UtcDateTime, Version, VersionParseError,
+        Console, Decimal, DecimalParseError, Environment, Guid, Math, MathF, MidpointRounding,
+        Random, SemVer, Stderr, Stdin, Stdout, TimeSpan, UtcDateTime, Version, VersionParseError,
     };
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Uri, UriError};
