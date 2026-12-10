@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod collections;
 mod console;
+mod decimal;
 mod diagnostics;
 mod env;
 mod guid;
@@ -26,6 +27,7 @@ pub mod __json_private {
 
 pub mod System {
     pub use crate::console::Console;
+    pub use crate::decimal::Decimal;
     pub use crate::env::{Environment, Stderr, Stdin, Stdout};
     pub use crate::guid::Guid;
     pub use crate::math::{Math, MathF, MidpointRounding};

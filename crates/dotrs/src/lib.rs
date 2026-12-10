@@ -9,8 +9,8 @@ pub use dotrs_core::{impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{
-        Console, Environment, Guid, Math, MathF, MidpointRounding, Random, SemVer, Stderr, Stdin,
-        Stdout, TimeSpan, UtcDateTime, Version, VersionParseError,
+        Console, Decimal, Environment, Guid, Math, MathF, MidpointRounding, Random, SemVer, Stderr,
+        Stdin, Stdout, TimeSpan, UtcDateTime, Version, VersionParseError,
     };
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Uri, UriError};
@@ -99,8 +99,8 @@ pub mod prelude {
         CancellationToken, CancellationTokenSource, Task, block_on,
     };
     pub use crate::System::{
-        Console, Environment, Guid, MidpointRounding, Random, SemVer, TimeSpan, UtcDateTime,
-        Version,
+        Console, Decimal, Environment, Guid, MidpointRounding, Random, SemVer, TimeSpan,
+        UtcDateTime, Version,
     };
 
     #[cfg(feature = "net")]

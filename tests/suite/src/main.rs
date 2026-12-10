@@ -5,6 +5,7 @@
 
 extern crate alloc;
 mod core_tests;
+mod decimal_test;
 
 use alloc::format;
 use alloc::sync::Arc;
@@ -417,6 +418,7 @@ fn suite_main() -> u32 {
     );
 
     core_tests::run_step3a();
+    decimal_test::run();
     test_collections();
     io_test::run();
     env_test::run();
