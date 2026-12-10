@@ -94,6 +94,9 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod linux;
 
+#[cfg(target_os = "linux")]
+pub(crate) use linux::with_env_lock;
+
 #[cfg(target_os = "windows")]
 pub use windows::{
     NEW_LINE, args, command_line, current_dir, current_exe, flush_stderr, flush_stdout, get_var,

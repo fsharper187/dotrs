@@ -4,8 +4,9 @@ use dotrs_core::System::Console;
 use dotrs_core::System::Diagnostics::Stopwatch;
 use dotrs_core::System::Threading::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::{
-    Guid, Math, MathF, MidpointRounding, Random, SemVer, TimeSpan, UtcDateTime, Version,
-    VersionParseError,
+    DateOnly, DayOfWeek, Guid, JstDateTime, Math, MathF, MidpointRounding, OffsetDateTime, Random,
+    SemVer, TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
+    local_utc_offset_minutes,
 };
 
 fn check(condition: bool, name: &str) {
@@ -366,5 +367,177 @@ fn run_step8_01() {
             && prelude_ver.major() == 1
             && prelude_sv.major() == 1,
         "System::SemVer / dotrs::prelude 再公開 (SemVer 2.0.0 優先順位・互換判定)",
+    );
+
+    run_step8_04();
+}
+
+fn run_step8_04() {
+    // 1. TimeSpan::try_parse と単位・要素ゲッター検証
+    let ts_colon = TimeSpan::try_parse("-1.02:03:04.500");
+    let ts_10s = TimeSpan::try_parse("10s");
+    let ts_250ms = TimeSpan::try_parse("250ms");
+    let ts_2h = TimeSpan::try_parse("2h");
+    let ts_micro = TimeSpan::try_parse("100µs");
+    let ts_nano = TimeSpan::try_parse("00:00:01.002003004");
+    let ts_parse_ok = match (ts_colon, ts_10s, ts_250ms, ts_2h, ts_micro, ts_nano) {
+        (Some(c), Some(s10), Some(ms250), Some(h2), Some(us100), Some(nano)) => {
+            c.days() == -1
+                && c.hours() == -2
+                && c.minutes() == -3
+                && c.seconds() == -4
+                && c.milliseconds() == -500
+                && s10.total_secs() == 10
+                && ms250.total_millis() == 250
+                && (h2.total_hours_f64() - 2.0).abs() < 1e-12
+                && (h2.total_minutes_f64() - 120.0).abs() < 1e-12
+                && (TimeSpan::from_hours(12).total_days_f64() - 0.5).abs() < 1e-12
+                && us100.microseconds() == 100
+                && nano.seconds() == 1
+                && nano.milliseconds() == 2
+                && nano.microseconds() == 3
+                && nano.nanoseconds() == 4
+                && "01:30:00".parse::<TimeSpan>() == Ok(TimeSpan::from_minutes(90))
+        }
+        _ => false,
+    };
+    let ts_invalid_ok = TimeSpan::try_parse("").is_none()
+        && TimeSpan::try_parse("10").is_none()
+        && TimeSpan::try_parse("25:00:00").is_none()
+        && TimeSpan::try_parse("1.5ns").is_none();
+
+    check(
+        ts_parse_ok && ts_invalid_ok,
+        "System::TimeSpan::try_parse (コロン/単位記法・要素ゲッター)",
+    );
+
+    // 2. UtcDateTime::day_of_week / day_of_year / HTTP-date 往復検証
+    let epoch_dow = UtcDateTime::UNIX_EPOCH.day_of_week();
+    let leap_end = UtcDateTime::from_ymd_hms(2024, 12, 31, 0, 0, 0);
+    let normal_end = UtcDateTime::from_ymd_hms(2025, 12, 31, 0, 0, 0);
+    let http_sample = UtcDateTime::from_ymd_hms(2026, 12, 1, 10, 40, 30);
+    let utc_ext_ok = match (leap_end, normal_end, http_sample) {
+        (Some(le), Some(ne), Some(hs)) => {
+            let http_str = hs.to_http_date();
+            let http_round = UtcDateTime::parse_http_date(&http_str);
+            let bad_wday = UtcDateTime::parse_http_date("Mon, 01 Dec 2026 10:40:30 GMT");
+            epoch_dow == DayOfWeek::Thursday
+                && DayOfWeek::Thursday.number_from_sunday() == 4
+                && DayOfWeek::Sunday.iso_weekday_number() == 7
+                && le.day_of_year() == 366
+                && ne.day_of_year() == 365
+                && http_str == "Tue, 01 Dec 2026 10:40:30 GMT"
+                && http_round == Some(hs)
+                && bad_wday.is_none()
+        }
+        _ => false,
+    };
+    check(
+        utc_ext_ok,
+        "System::UtcDateTime (DayOfWeek / day_of_year / HTTP-date 往復)",
+    );
+
+    // 3. DateOnly / TimeOnly 検証
+    let d_jan_leap = DateOnly::from_ymd(2024, 1, 31);
+    let d_jan_norm = DateOnly::from_ymd(2025, 1, 31);
+    let d_leap_day = DateOnly::from_ymd(2024, 2, 29);
+    let t_late = TimeOnly::from_hms(23, 30, 0);
+    let t_early = TimeOnly::from_hms(0, 30, 0);
+    let civil_ok = match (d_jan_leap, d_jan_norm, d_leap_day, t_late, t_early) {
+        (Some(dl), Some(dn), Some(d29), Some(tl), Some(te)) => {
+            let feb_leap = dl.add_months(1);
+            let feb_norm = dn.add_months(1);
+            let next_yr = d29.add_years(1);
+            let (wrap_fwd, days_fwd) = tl.add_wrapping(TimeSpan::from_hours(1));
+            let (wrap_bwd, days_bwd) = te.add_wrapping(TimeSpan::from_hours(-1));
+            let elapsed = te.elapsed_since(tl);
+            let parsed_t = TimeOnly::try_parse("09:05:06.123456789");
+            let parsed_t_hm = TimeOnly::try_parse("09:05");
+            let parsed_d = DateOnly::try_parse("2026-12-01");
+            let jst_combined = parsed_d.and_then(|d| parsed_t_hm.map(|t| d.and_time_jst(t)));
+            let utc_combined = parsed_d.and_then(|d| parsed_t_hm.map(|t| d.and_time_utc(t)));
+            feb_leap == DateOnly::from_ymd(2024, 2, 29)
+                && feb_norm == DateOnly::from_ymd(2025, 2, 28)
+                && next_yr == DateOnly::from_ymd(2025, 2, 28)
+                && Some(DateOnly::default()) == DateOnly::from_ymd(1970, 1, 1)
+                && DateOnly::MIN.add_days(-1).is_none()
+                && DateOnly::MAX.add_days(1).is_none()
+                && wrap_fwd == te
+                && days_fwd == 1
+                && wrap_bwd == tl
+                && days_bwd == -1
+                && elapsed == TimeSpan::from_hours(1)
+                && parsed_t.map(|t| t.nanosecond()) == Some(123_456_789)
+                && parsed_t_hm.map(|t| (t.hour(), t.minute(), t.second())) == Some((9, 5, 0))
+                && parsed_d.map(|d| d.to_iso8601()) == Some("2026-12-01".to_string())
+                && jst_combined.map(|j| (j.to_utc().hour(), j.hour())) == Some((0, 9))
+                && utc_combined.map(|u| (Some(u.date()), Some(u.time())))
+                    == Some((parsed_d, parsed_t_hm))
+        }
+        _ => false,
+    };
+    check(
+        civil_ok,
+        "System::DateOnly / TimeOnly (月末クランプ / 日またぎ折り返し / ISO8601)",
+    );
+
+    // 4. JstDateTime / OffsetDateTime / local_utc_offset / prelude 再公開検証
+    let utc_mid = UtcDateTime::from_ymd_hms(2026, 12, 1, 0, 0, 0);
+    let jst_9 = JstDateTime::from_ymd_hms(2026, 12, 1, 9, 0, 0);
+    let utc_yearend = UtcDateTime::from_ymd_hms(2026, 12, 31, 20, 0, 0);
+    let jst_local = JstDateTime::parse_local_jst("2026-12-01 19:40:30");
+    let odt_utc = OffsetDateTime::parse_iso8601("2026-12-01T00:00:00Z");
+    let odt_jst = OffsetDateTime::parse_iso8601("2026-12-01T09:00:00+09:00");
+    let odt_ny = OffsetDateTime::parse_iso8601("2026-11-30T19:00:00-0500");
+
+    let offset_mins = local_utc_offset_minutes();
+    let offset_span = local_utc_offset();
+    let local_now = UtcDateTime::now().to_local();
+
+    let tz_ok = match (
+        utc_mid,
+        jst_9,
+        utc_yearend,
+        jst_local,
+        odt_utc,
+        odt_jst,
+        odt_ny,
+    ) {
+        (Some(um), Some(j9), Some(uye), Some(jl), Some(ou), Some(oj), Some(ony)) => {
+            let mut set = HashSet::new();
+            set.add(ou);
+            let same_hash = !set.add(oj) && set.count() == 1;
+            let jst_yearend = uye.to_jst();
+            um.to_jst() == j9
+                && j9.to_utc() == um
+                && j9.to_iso8601() == "2026-12-01T09:00:00+09:00"
+                && jst_yearend.year() == 2027
+                && jst_yearend.month() == 1
+                && jst_yearend.day() == 1
+                && jst_yearend.hour() == 5
+                && jl.hour() == 19
+                && jl.minute() == 40
+                && ou == oj
+                && oj == ony
+                && !ou.exact_eq(&oj)
+                && ou.exact_eq(&ou)
+                && same_hash
+                && OffsetDateTime::parse_iso8601("2026-12-01T00:00:00+15:00").is_none()
+                && (-840..=840).contains(&offset_mins)
+                && offset_span == TimeSpan::from_minutes(offset_mins as i64)
+                && local_now.offset_minutes() == offset_mins
+        }
+        _ => false,
+    };
+
+    let _prelude_dow: dotrs::prelude::DayOfWeek = DayOfWeek::Monday;
+    let _prelude_date: dotrs::prelude::DateOnly = DateOnly::MIN;
+    let _prelude_time: dotrs::prelude::TimeOnly = TimeOnly::MIDNIGHT;
+    let _prelude_jst: dotrs::prelude::JstDateTime = JstDateTime::default();
+    let _prelude_odt: dotrs::prelude::OffsetDateTime = OffsetDateTime::default();
+
+    check(
+        tz_ok,
+        "System::JstDateTime / OffsetDateTime / local_utc_offset (時差変換 / 異オフセット比較)",
     );
 }

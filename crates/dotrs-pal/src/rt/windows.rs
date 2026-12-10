@@ -26,6 +26,29 @@ struct CONDITION_VARIABLE {
     ptr: *mut c_void,
 }
 
+#[repr(C)]
+struct SYSTEMTIME {
+    _wYear: u16,
+    _wMonth: u16,
+    _wDayOfWeek: u16,
+    _wDay: u16,
+    _wHour: u16,
+    _wMinute: u16,
+    _wSecond: u16,
+    _wMilliseconds: u16,
+}
+
+#[repr(C)]
+struct TIME_ZONE_INFORMATION {
+    Bias: i32,
+    _StandardName: [u16; 32],
+    _StandardDate: SYSTEMTIME,
+    StandardBias: i32,
+    _DaylightName: [u16; 32],
+    _DaylightDate: SYSTEMTIME,
+    DaylightBias: i32,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetStdHandle(nStdHandle: u32) -> Handle;
@@ -43,10 +66,11 @@ unsafe extern "system" {
     fn HeapAlloc(hHeap: Handle, dwFlags: u32, dwBytes: usize) -> *mut c_void;
     fn HeapFree(hHeap: Handle, dwFlags: u32, lpMem: *mut c_void) -> i32;
 
-    // 高精度タイマー・UTC現在時刻用 API
+    // 高精度タイマー・UTC現在時刻・タイムゾーン用 API
     fn QueryPerformanceCounter(lpPerformanceCount: *mut i64) -> i32;
     fn QueryPerformanceFrequency(lpFrequency: *mut i64) -> i32;
     fn GetSystemTimePreciseAsFileTime(lpSystemTimeAsFileTime: *mut FILETIME);
+    fn GetTimeZoneInformation(lpTimeZoneInformation: *mut TIME_ZONE_INFORMATION) -> u32;
 
     // スレッド管理用 API
     fn CreateThread(
@@ -139,6 +163,54 @@ pub fn utc_now_nanos() -> i128 {
     }
     let ticks = ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
     ((ticks as i128) - UNIX_EPOCH_TICKS_100NS) * 100
+}
+
+/// OS から現在のローカルタイムゾーンの UTC オフセット（分）を取得します（`-840..=840`）。
+pub fn local_utc_offset_minutes() -> i32 {
+    const TIME_ZONE_ID_STANDARD: u32 = 1;
+    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+    const TIME_ZONE_ID_INVALID: u32 = 0xFFFF_FFFF;
+
+    let mut tzi = TIME_ZONE_INFORMATION {
+        Bias: 0,
+        _StandardName: [0; 32],
+        _StandardDate: SYSTEMTIME {
+            _wYear: 0,
+            _wMonth: 0,
+            _wDayOfWeek: 0,
+            _wDay: 0,
+            _wHour: 0,
+            _wMinute: 0,
+            _wSecond: 0,
+            _wMilliseconds: 0,
+        },
+        StandardBias: 0,
+        _DaylightName: [0; 32],
+        _DaylightDate: SYSTEMTIME {
+            _wYear: 0,
+            _wMonth: 0,
+            _wDayOfWeek: 0,
+            _wDay: 0,
+            _wHour: 0,
+            _wMinute: 0,
+            _wSecond: 0,
+            _wMilliseconds: 0,
+        },
+        DaylightBias: 0,
+    };
+    let rc = unsafe { GetTimeZoneInformation(&mut tzi) };
+    if rc == TIME_ZONE_ID_INVALID {
+        return 0;
+    }
+    let active_bias = match rc {
+        TIME_ZONE_ID_STANDARD => tzi.StandardBias,
+        TIME_ZONE_ID_DAYLIGHT => tzi.DaylightBias,
+        _ => 0,
+    };
+    tzi.Bias
+        .saturating_add(active_bias)
+        .saturating_neg()
+        .clamp(-840, 840)
 }
 
 /// OS の暗号論的乱数生成器 (BCryptGenRandom) でバイトスライスを埋めます。

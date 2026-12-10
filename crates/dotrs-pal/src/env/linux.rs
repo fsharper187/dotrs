@@ -453,6 +453,11 @@ pub fn command_line() -> String {
 // Linux の getenv / setenv / unsetenv / environ 走査は非スレッド安全のため直列化する。
 static ENV_LOCK: StaticMutex<()> = StaticMutex::new(());
 
+pub(crate) fn with_env_lock<R>(f: impl FnOnce() -> R) -> R {
+    let _env_guard = ENV_LOCK.lock();
+    f()
+}
+
 pub fn get_var(name: &str) -> Option<String> {
     let c_name = to_c_env_name(name).ok()?;
     let _env_guard = ENV_LOCK.lock();

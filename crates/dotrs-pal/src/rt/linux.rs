@@ -3,7 +3,7 @@ use alloc::boxed::Box;
 use core::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
-    ffi::{c_long, c_void},
+    ffi::{c_int, c_long, c_void},
     ops::{Deref, DerefMut},
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -43,6 +43,22 @@ const ZERO_TS: Timespec = Timespec {
     tv_nsec: 0,
 };
 
+#[repr(C)]
+struct Tm {
+    _tm_sec: c_int,
+    _tm_min: c_int,
+    _tm_hour: c_int,
+    _tm_mday: c_int,
+    _tm_mon: c_int,
+    _tm_year: c_int,
+    _tm_wday: c_int,
+    _tm_yday: c_int,
+    _tm_isdst: c_int,
+    tm_gmtoff: c_long,
+    _tm_zone: *const u8,
+    _pad: [usize; 2],
+}
+
 #[link(name = "c")]
 #[link(name = "pthread")]
 unsafe extern "C" {
@@ -50,6 +66,7 @@ unsafe extern "C" {
     fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
     fn _exit(status: i32) -> !;
     fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
+    fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
     fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
     fn getrandom(buf: *mut c_void, buflen: usize, flags: u32) -> isize;
     fn malloc(size: usize) -> *mut c_void;
@@ -200,6 +217,32 @@ pub fn now_micros() -> u64 {
 /// Unix エポック (1970-01-01T00:00:00Z) からの現在 UTC 経過ナノ秒を取得します。
 pub fn utc_now_nanos() -> i128 {
     read_clock_nanos(CLOCK_REALTIME).unwrap_or(0)
+}
+
+/// OS から現在のローカルタイムゾーンの UTC オフセット（分）を取得します（`-840..=840`）。
+pub fn local_utc_offset_minutes() -> i32 {
+    let secs = utc_now_nanos()
+        .div_euclid(1_000_000_000)
+        .clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    let mut tm = Tm {
+        _tm_sec: 0,
+        _tm_min: 0,
+        _tm_hour: 0,
+        _tm_mday: 0,
+        _tm_mon: 0,
+        _tm_year: 0,
+        _tm_wday: 0,
+        _tm_yday: 0,
+        _tm_isdst: 0,
+        tm_gmtoff: 0,
+        _tm_zone: core::ptr::null(),
+        _pad: [0; 2],
+    };
+    let ptr = crate::env::with_env_lock(|| unsafe { localtime_r(&secs, &mut tm) });
+    if ptr.is_null() {
+        return 0;
+    }
+    (tm.tm_gmtoff / 60).clamp(-840, 840) as i32
 }
 
 /// OS の暗号論的乱数生成器 (`getrandom`) でバイトスライスを埋めます。
