@@ -4,6 +4,7 @@
 #![windows_subsystem = "console"]
 
 extern crate alloc;
+mod collections_ext_test;
 mod core_tests;
 mod decimal_test;
 
@@ -420,6 +421,7 @@ fn suite_main() -> u32 {
     core_tests::run_step3a();
     decimal_test::run();
     test_collections();
+    collections_ext_test::run();
     io_test::run();
     env_test::run();
     net_test::run();

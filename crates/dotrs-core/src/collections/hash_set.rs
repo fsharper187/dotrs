@@ -1,9 +1,11 @@
+use alloc::string::String;
 use core::borrow::Borrow;
 use core::fmt;
 use core::hash::Hash;
 use core::iter::FromIterator;
 
 use super::dictionary::{Dictionary, IntoIter, Keys};
+use super::entry::AsciiIgnoreCase;
 
 /// 重複のない要素集合を高速に管理するハッシュセット（.NET の `HashSet<T>` 相当）
 #[derive(Clone)]
@@ -59,6 +61,16 @@ impl<T> HashSet<T> {
     /// 全要素を削除します。
     pub fn clear(&mut self) {
         self.map.clear();
+    }
+
+    /// 追加の `additional` 要素を再ハッシュなしで格納できるよう容量を事前確保します。
+    pub fn reserve(&mut self, additional: usize) {
+        self.map.reserve(additional);
+    }
+
+    /// 現在の要素数に合わせて内部バッファを最小容量へ縮小します。
+    pub fn shrink_to_fit(&mut self) {
+        self.map.shrink_to_fit();
     }
 
     /// 条件 `f` が `true` を返す要素だけを残します。
@@ -151,6 +163,55 @@ where
     /// 差集合：`other` に含まれる要素を自身から取り除きます（.NET の `ExceptWith` 相当）。
     pub fn except_with(&mut self, other: &Self) {
         self.retain(|item| !other.contains(item));
+    }
+
+    /// `other` と共通する要素が 1 つもないかを判定します。
+    pub fn is_disjoint(&self, other: &Self) -> bool {
+        !self.overlaps(other)
+    }
+
+    /// このセットが `other` の真部分集合かどうかを判定します（.NET の `IsProperSubsetOf` 相当）。
+    pub fn is_proper_subset(&self, other: &Self) -> bool {
+        self.len() < other.len() && self.is_subset(other)
+    }
+
+    /// このセットが `other` の真上位集合かどうかを判定します（.NET の `IsProperSupersetOf` 相当）。
+    pub fn is_proper_superset(&self, other: &Self) -> bool {
+        other.is_proper_subset(self)
+    }
+
+    /// 対称差集合：自身と `other` のどちらか一方のみに含まれる要素を残します（.NET の `SymmetricExceptWith` 相当）。
+    pub fn symmetric_difference_with<I>(&mut self, other: I)
+    where
+        I: IntoIterator<Item = T>,
+    {
+        if self.is_empty() {
+            self.extend(other);
+            return;
+        }
+        let unique_other: Self = other.into_iter().collect();
+        for item in unique_other {
+            if !self.remove(&item) {
+                self.insert(item);
+            }
+        }
+    }
+}
+
+impl HashSet<AsciiIgnoreCase<String>> {
+    /// `&str` を用いて ASCII 大文字・小文字を区別せず追加します（既存時は `String` を再確保しません）。
+    pub fn insert_str(&mut self, value: &str) -> bool {
+        self.map.try_add_str(value, ())
+    }
+
+    /// `&str` を用いて ASCII 大文字・小文字を区別せず、ヒープ確保なしで含有判定を行います。
+    pub fn contains_str(&self, value: &str) -> bool {
+        self.map.contains_key_str(value)
+    }
+
+    /// `&str` を用いて ASCII 大文字・小文字を区別せず、ヒープ確保なしで削除を行います。
+    pub fn remove_str(&mut self, value: &str) -> bool {
+        self.map.remove_str(value).is_some()
     }
 }
 

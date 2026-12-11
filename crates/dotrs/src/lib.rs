@@ -17,8 +17,7 @@ pub mod System {
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Uri, UriError};
 
-    pub use dotrs_core::System::Text;
-    pub use dotrs_core::System::{Collections, Diagnostics, IO};
+    pub use dotrs_core::System::{Buffers, Collections, Diagnostics, IO, Text};
     #[cfg(feature = "net")]
     pub use dotrs_net::System::Net;
 
@@ -85,13 +84,16 @@ pub mod prelude {
     pub use alloc::vec::Vec;
     pub use alloc::{format, vec};
 
-    pub use crate::System::Collections::{Dictionary, HashSet, List, Queue, SortedDictionary};
+    pub use crate::System::Buffers::ByteSet;
+    pub use crate::System::Collections::{
+        AsciiIgnoreCase, Dictionary, HashSet, List, Queue, SortedDictionary,
+    };
     pub use crate::System::Diagnostics::Stopwatch;
     #[cfg(feature = "process")]
     pub use crate::System::Diagnostics::{Process, ProcessEncoding, ProcessStartInfo, Stdio};
     pub use crate::System::IO::{
         AsPath, AsyncRead, AsyncWrite, Cursor, IoError, IoErrorKind, IoResult, Path, PathBuf, Read,
-        Seek, SeekFrom, Write,
+        Seek, SeekFrom, SliceCursor, Write,
     };
     #[cfg(feature = "fs")]
     pub use crate::System::IO::{Directory, File};

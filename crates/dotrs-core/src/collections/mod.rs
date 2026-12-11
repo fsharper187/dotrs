@@ -2,10 +2,12 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 mod dictionary;
+mod entry;
 mod hash;
 mod hash_set;
 
 pub use dictionary::{Dictionary, IntoIter, Iter, IterMut, Keys, Values};
+pub use entry::{AsciiIgnoreCase, Entry, OccupiedEntry, VacantEntry};
 pub use hash_set::{HashSet, SetIntoIter, SetIter};
 
 /// .NET の `List<T>`（F# の `ResizeArray<T>`）に相当する動的配列

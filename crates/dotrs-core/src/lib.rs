@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod buffers;
 mod collections;
 mod console;
 mod convert;
@@ -39,6 +40,10 @@ pub mod System {
         local_utc_offset, local_utc_offset_minutes,
     };
     pub use crate::version::{SemVer, Version, VersionParseError};
+
+    pub mod Buffers {
+        pub use crate::buffers::ByteSet;
+    }
 
     pub mod Collections {
         pub use crate::collections::*;

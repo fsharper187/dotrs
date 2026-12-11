@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::fmt;
@@ -8,155 +9,28 @@ use core::iter::FromIterator;
 use super::hash::{CTRL_DELETED, CTRL_EMPTY, RandomState, h2, max_load};
 
 #[derive(Clone)]
-struct Slot<K, V> {
-    hash: u64,
-    key: K,
-    value: V,
+pub(super) struct Slot<K, V> {
+    pub(super) hash: u64,
+    pub(super) key: K,
+    pub(super) value: V,
 }
 
-/// オープンアドレス法（制御バイト＋三角数プロービング）による高速連想配列
 #[derive(Clone)]
-pub struct Dictionary<K, V> {
-    ctrl: Vec<u8>,
-    slots: Vec<Option<Slot<K, V>>>,
-    overflow: Option<Box<Slot<K, V>>>,
-    len: usize,
-    growth_left: usize,
-    hash_builder: RandomState,
+pub(super) struct RawTable<K, V> {
+    pub(super) ctrl: Vec<u8>,
+    pub(super) slots: Vec<Option<Slot<K, V>>>,
+    pub(super) overflow: Option<Box<Slot<K, V>>>,
+    pub(super) len: usize,
+    pub(super) growth_left: usize,
+    pub(super) hash_builder: RandomState,
 }
 
-impl<K, V> Default for Dictionary<K, V> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<K, V> Dictionary<K, V> {
-    /// 空の `Dictionary` を生成します（最初の要素追加までヒープ確保を行いません）。
-    pub fn new() -> Self {
-        Self {
-            ctrl: Vec::new(),
-            slots: Vec::new(),
-            overflow: None,
-            len: 0,
-            growth_left: 0,
-            hash_builder: RandomState::new(),
-        }
-    }
-
-    /// 指定した要素数を再確保なしで格納できる容量で `Dictionary` を生成します。
-    pub fn with_capacity(capacity: usize) -> Self {
-        if capacity == 0 {
-            return Self::new();
-        }
-        let needed = capacity.saturating_mul(8).div_ceil(7);
-        let cap = needed.next_power_of_two().max(8);
-
-        let mut ctrl = Vec::with_capacity(cap);
-        ctrl.resize(cap, CTRL_EMPTY);
-        let mut slots = Vec::with_capacity(cap);
-        slots.resize_with(cap, || None);
-
-        Self {
-            ctrl,
-            slots,
-            overflow: None,
-            len: 0,
-            growth_left: max_load(cap),
-            hash_builder: RandomState::new(),
-        }
-    }
-
-    /// 格納されている要素数を返します（.NET の `Count` プロパティ相当）。
-    #[inline]
-    pub fn count(&self) -> usize {
-        self.len
-    }
-
-    /// 格納されている要素数を返します（Rust 標準慣習名）。
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// 要素が空かどうかを返します。
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// 現在の内部スロット容量から再確保なしで保持可能な最大要素数を返します。
-    #[inline]
-    pub fn capacity(&self) -> usize {
-        if self.ctrl.is_empty() {
-            0
-        } else {
-            max_load(self.ctrl.len())
-        }
-    }
-
-    /// 確保済みメモリを維持したまま全要素を削除します。
-    pub fn clear(&mut self) {
-        self.overflow = None;
-        if self.ctrl.is_empty() {
-            self.len = 0;
-            self.growth_left = 0;
-            return;
-        }
-        for slot in &mut self.slots {
-            *slot = None;
-        }
-        self.ctrl.fill(CTRL_EMPTY);
-        self.len = 0;
-        self.growth_left = max_load(self.ctrl.len());
-    }
-
-    /// 条件 `f` が `true` を返す要素だけを残し、それ以外を削除します。
-    pub fn retain<F>(&mut self, mut f: F)
-    where
-        F: FnMut(&K, &mut V) -> bool,
-    {
-        for (slot_opt, ctrl) in self.slots.iter_mut().zip(self.ctrl.iter_mut()) {
-            let keep = match slot_opt {
-                Some(slot) => f(&slot.key, &mut slot.value),
-                None => true,
-            };
-            if !keep {
-                *slot_opt = None;
-                *ctrl = CTRL_DELETED;
-                self.len = self.len.saturating_sub(1);
-            }
-        }
-    }
-
-    /// キーと値のペアを巡回するイテレータを返します。
-    pub fn iter(&self) -> Iter<'_, K, V> {
-        Iter {
-            inner: self.slots.iter(),
-            remaining: self.len,
-        }
-    }
-
-    /// 値を可変参照で巡回するイテレータを返します。
-    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
-        IterMut {
-            inner: self.slots.iter_mut(),
-            remaining: self.len,
-        }
-    }
-
-    /// すべてのキーを巡回するイテレータを返します（.NET の `Keys` 相当）。
-    pub fn keys(&self) -> Keys<'_, K, V> {
-        Keys { inner: self.iter() }
-    }
-
-    /// すべての値を巡回するイテレータを返します（.NET の `Values` 相当）。
-    pub fn values(&self) -> Values<'_, K, V> {
-        Values { inner: self.iter() }
-    }
-
-    fn rehash(&mut self, new_cap: usize) {
-        let new_cap = new_cap.next_power_of_two().max(8);
+impl<K, V> RawTable<K, V> {
+    pub(super) fn rehash(&mut self, new_cap: usize) {
+        let new_cap = new_cap
+            .checked_next_power_of_two()
+            .unwrap_or(self.ctrl.len().max(8))
+            .max(8);
         let mut new_ctrl = Vec::with_capacity(new_cap);
         new_ctrl.resize(new_cap, CTRL_EMPTY);
 
@@ -190,7 +64,7 @@ impl<K, V> Dictionary<K, V> {
         self.growth_left = max_load(new_cap).saturating_sub(self.len);
     }
 
-    fn ensure_capacity_for_insert(&mut self) {
+    pub(super) fn ensure_capacity_for_insert(&mut self) {
         if self.ctrl.is_empty() {
             self.rehash(8);
         } else if self.growth_left == 0 {
@@ -206,16 +80,226 @@ impl<K, V> Dictionary<K, V> {
     }
 }
 
-impl<K, V> Dictionary<K, V>
-where
-    K: Eq + Hash,
-{
-    fn find_slot_index<Q>(&self, hash: u64, key: &Q) -> Option<usize>
+/// オープンアドレス法（制御バイト＋三角数プロービング）による高速連想配列
+#[derive(Clone)]
+pub struct Dictionary<K, V> {
+    pub(super) table: RawTable<K, V>,
+    pub(super) staged_idx: Option<usize>,
+    pub(super) staged_map: BTreeMap<u8, Slot<K, V>>,
+}
+
+impl<K, V> Default for Dictionary<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K, V> Dictionary<K, V> {
+    /// 空の `Dictionary` を生成します（最初の要素追加までヒープ確保を行いません）。
+    pub fn new() -> Self {
+        Self {
+            table: RawTable {
+                ctrl: Vec::new(),
+                slots: Vec::new(),
+                overflow: None,
+                len: 0,
+                growth_left: 0,
+                hash_builder: RandomState::new(),
+            },
+            staged_idx: None,
+            staged_map: BTreeMap::new(),
+        }
+    }
+
+    /// 指定した要素数を再確保なしで格納できる容量で `Dictionary` を生成します。
+    pub fn with_capacity(capacity: usize) -> Self {
+        if capacity == 0 {
+            return Self::new();
+        }
+        let needed = capacity.saturating_mul(8).div_ceil(7);
+        let cap = needed
+            .checked_next_power_of_two()
+            .unwrap_or(1usize << (usize::BITS - 1))
+            .max(8);
+
+        let mut ctrl = Vec::with_capacity(cap);
+        ctrl.resize(cap, CTRL_EMPTY);
+        let mut slots = Vec::with_capacity(cap);
+        slots.resize_with(cap, || None);
+
+        Self {
+            table: RawTable {
+                ctrl,
+                slots,
+                overflow: None,
+                len: 0,
+                growth_left: max_load(cap),
+                hash_builder: RandomState::new(),
+            },
+            staged_idx: None,
+            staged_map: BTreeMap::new(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn flush_staged(&mut self) {
+        if let Some(idx) = self.staged_idx.take()
+            && let Some(slot) = self.staged_map.remove(&0)
+            && let Some(slot_ref) = self.table.slots.get_mut(idx)
+        {
+            *slot_ref = Some(slot);
+        }
+    }
+
+    #[inline]
+    pub(super) fn slot_at(&self, idx: usize) -> Option<&Slot<K, V>> {
+        match self.table.slots.get(idx) {
+            Some(Some(slot)) => Some(slot),
+            Some(None) if self.staged_idx == Some(idx) => self.staged_map.get(&0),
+            _ => None,
+        }
+    }
+
+    /// 格納されている要素数を返します（.NET の `Count` プロパティ相当）。
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.table.len
+    }
+
+    /// 格納されている要素数を返します（Rust 標準慣習名）。
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.table.len
+    }
+
+    /// 要素が空かどうかを返します。
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.table.len == 0
+    }
+
+    /// 現在の内部スロット容量から再確保なしで保持可能な最大要素数を返します。
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        if self.table.ctrl.is_empty() {
+            0
+        } else {
+            max_load(self.table.ctrl.len())
+        }
+    }
+
+    /// 追加の `additional` 要素を再ハッシュなしで挿入できるよう容量を事前確保します。
+    pub fn reserve(&mut self, additional: usize) {
+        self.flush_staged();
+        if additional == 0 {
+            return;
+        }
+        let target = self.table.len.saturating_add(additional);
+        let needed = target.saturating_mul(8).div_ceil(7);
+        let Some(raw_cap) = needed.checked_next_power_of_two() else {
+            return;
+        };
+        let next_cap = raw_cap.max(8);
+        if next_cap > self.table.ctrl.len() || additional > self.table.growth_left {
+            self.table.rehash(next_cap.max(self.table.ctrl.len()));
+        }
+    }
+
+    /// 現在の要素数に合わせて内部バッファを最小容量へ縮小します。
+    pub fn shrink_to_fit(&mut self) {
+        self.flush_staged();
+        if self.table.len == 0 {
+            self.table.ctrl = Vec::new();
+            self.table.slots = Vec::new();
+            self.table.overflow = None;
+            self.table.growth_left = 0;
+            return;
+        }
+        let needed = self.table.len.saturating_mul(8).div_ceil(7);
+        let Some(raw_cap) = needed.checked_next_power_of_two() else {
+            return;
+        };
+        let min_cap = raw_cap.max(8);
+        if min_cap < self.table.ctrl.len() {
+            self.table.rehash(min_cap);
+        }
+    }
+
+    /// 確保済みメモリを維持したまま全要素を削除します。
+    pub fn clear(&mut self) {
+        self.staged_idx = None;
+        self.staged_map.clear();
+        self.table.overflow = None;
+        if self.table.ctrl.is_empty() {
+            self.table.len = 0;
+            self.table.growth_left = 0;
+            return;
+        }
+        for slot in &mut self.table.slots {
+            *slot = None;
+        }
+        self.table.ctrl.fill(CTRL_EMPTY);
+        self.table.len = 0;
+        self.table.growth_left = max_load(self.table.ctrl.len());
+    }
+
+    /// 条件 `f` が `true` を返す要素だけを残し、それ以外を削除します。
+    pub fn retain<F>(&mut self, mut f: F)
     where
-        K: Borrow<Q>,
-        Q: Eq + ?Sized,
+        F: FnMut(&K, &mut V) -> bool,
     {
-        let cap = self.ctrl.len();
+        self.flush_staged();
+        for (slot_opt, ctrl) in self.table.slots.iter_mut().zip(self.table.ctrl.iter_mut()) {
+            let keep = match slot_opt {
+                Some(slot) => f(&slot.key, &mut slot.value),
+                None => true,
+            };
+            if !keep {
+                *slot_opt = None;
+                *ctrl = CTRL_DELETED;
+                self.table.len = self.table.len.saturating_sub(1);
+            }
+        }
+    }
+
+    /// キーと値のペアを巡回するイテレータを返します。
+    pub fn iter(&self) -> Iter<'_, K, V> {
+        let staged = if self.staged_idx.is_some() {
+            self.staged_map.get(&0)
+        } else {
+            None
+        };
+        Iter {
+            inner: self.table.slots.iter(),
+            staged,
+            remaining: self.table.len,
+        }
+    }
+
+    /// 値を可変参照で巡回するイテレータを返します。
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+        self.flush_staged();
+        IterMut {
+            inner: self.table.slots.iter_mut(),
+            remaining: self.table.len,
+        }
+    }
+
+    /// すべてのキーを巡回するイテレータを返します（.NET の `Keys` 相当）。
+    pub fn keys(&self) -> Keys<'_, K, V> {
+        Keys { inner: self.iter() }
+    }
+
+    /// すべての値を巡回するイテレータを返します（.NET の `Values` 相当）。
+    pub fn values(&self) -> Values<'_, K, V> {
+        Values { inner: self.iter() }
+    }
+
+    pub(super) fn find_slot_by_raw<F>(&self, hash: u64, mut eq: F) -> Option<usize>
+    where
+        F: FnMut(&K) -> bool,
+    {
+        let cap = self.table.ctrl.len();
         if cap == 0 {
             return None;
         }
@@ -224,13 +308,13 @@ where
         let mut idx = (hash as usize) & mask;
 
         for step in 1..=cap {
-            let Some(&c) = self.ctrl.get(idx) else {
+            let Some(&c) = self.table.ctrl.get(idx) else {
                 return None;
             };
             if c == tag {
-                if let Some(Some(slot)) = self.slots.get(idx)
+                if let Some(slot) = self.slot_at(idx)
                     && slot.hash == hash
-                    && slot.key.borrow() == key
+                    && eq(&slot.key)
                 {
                     return Some(idx);
                 }
@@ -241,13 +325,27 @@ where
         }
         None
     }
+}
+
+impl<K, V> Dictionary<K, V>
+where
+    K: Eq + Hash,
+{
+    pub(super) fn find_slot_index<Q>(&self, hash: u64, key: &Q) -> Option<usize>
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        self.find_slot_by_raw(hash, |k| k.borrow() == key)
+    }
 
     /// キーと値を挿入または上書きします。既にキーが存在していた場合は古い値を返します。
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        self.ensure_capacity_for_insert();
-        let hash = self.hash_builder.hash_one(&key);
+        self.flush_staged();
+        self.table.ensure_capacity_for_insert();
+        let hash = self.table.hash_builder.hash_one(&key);
         let tag = h2(hash);
-        let cap = self.ctrl.len();
+        let cap = self.table.ctrl.len();
         if cap == 0 {
             return None;
         }
@@ -257,11 +355,11 @@ where
         let mut first_deleted: Option<usize> = None;
 
         for step in 1..=cap {
-            let Some(&c) = self.ctrl.get(idx) else {
+            let Some(&c) = self.table.ctrl.get(idx) else {
                 break;
             };
             if c == tag {
-                if let Some(Some(slot)) = self.slots.get_mut(idx)
+                if let Some(Some(slot)) = self.table.slots.get_mut(idx)
                     && slot.hash == hash
                     && slot.key == key
                 {
@@ -276,16 +374,17 @@ where
                 let target = match first_deleted {
                     Some(del_idx) => del_idx,
                     None => {
-                        self.growth_left = self.growth_left.saturating_sub(1);
+                        self.table.growth_left = self.table.growth_left.saturating_sub(1);
                         idx
                     }
                 };
-                if let (Some(ctrl_ref), Some(slot_ref)) =
-                    (self.ctrl.get_mut(target), self.slots.get_mut(target))
-                {
+                if let (Some(ctrl_ref), Some(slot_ref)) = (
+                    self.table.ctrl.get_mut(target),
+                    self.table.slots.get_mut(target),
+                ) {
                     *ctrl_ref = tag;
                     *slot_ref = Some(Slot { hash, key, value });
-                    self.len = self.len.saturating_add(1);
+                    self.table.len = self.table.len.saturating_add(1);
                 }
                 return None;
             }
@@ -293,22 +392,25 @@ where
         }
 
         if let Some(del_idx) = first_deleted
-            && let (Some(ctrl_ref), Some(slot_ref)) =
-                (self.ctrl.get_mut(del_idx), self.slots.get_mut(del_idx))
+            && let (Some(ctrl_ref), Some(slot_ref)) = (
+                self.table.ctrl.get_mut(del_idx),
+                self.table.slots.get_mut(del_idx),
+            )
         {
             *ctrl_ref = tag;
             *slot_ref = Some(Slot { hash, key, value });
-            self.len = self.len.saturating_add(1);
+            self.table.len = self.table.len.saturating_add(1);
         }
         None
     }
 
     /// キーが未登録の場合のみ追加して `true` を返し、既に存在する場合は上書きせず `false` を返します（.NET の `TryAdd` 相当）。
     pub fn try_add(&mut self, key: K, value: V) -> bool {
-        self.ensure_capacity_for_insert();
-        let hash = self.hash_builder.hash_one(&key);
+        self.flush_staged();
+        self.table.ensure_capacity_for_insert();
+        let hash = self.table.hash_builder.hash_one(&key);
         let tag = h2(hash);
-        let cap = self.ctrl.len();
+        let cap = self.table.ctrl.len();
         if cap == 0 {
             return false;
         }
@@ -318,11 +420,11 @@ where
         let mut first_deleted: Option<usize> = None;
 
         for step in 1..=cap {
-            let Some(&c) = self.ctrl.get(idx) else {
+            let Some(&c) = self.table.ctrl.get(idx) else {
                 break;
             };
             if c == tag {
-                if let Some(Some(slot)) = self.slots.get(idx)
+                if let Some(Some(slot)) = self.table.slots.get(idx)
                     && slot.hash == hash
                     && slot.key == key
                 {
@@ -336,16 +438,17 @@ where
                 let target = match first_deleted {
                     Some(del_idx) => del_idx,
                     None => {
-                        self.growth_left = self.growth_left.saturating_sub(1);
+                        self.table.growth_left = self.table.growth_left.saturating_sub(1);
                         idx
                     }
                 };
-                if let (Some(ctrl_ref), Some(slot_ref)) =
-                    (self.ctrl.get_mut(target), self.slots.get_mut(target))
-                {
+                if let (Some(ctrl_ref), Some(slot_ref)) = (
+                    self.table.ctrl.get_mut(target),
+                    self.table.slots.get_mut(target),
+                ) {
                     *ctrl_ref = tag;
                     *slot_ref = Some(Slot { hash, key, value });
-                    self.len = self.len.saturating_add(1);
+                    self.table.len = self.table.len.saturating_add(1);
                     return true;
                 }
                 return false;
@@ -360,18 +463,19 @@ where
     where
         F: FnOnce() -> V,
     {
-        let hash = self.hash_builder.hash_one(&key);
+        self.flush_staged();
+        let hash = self.table.hash_builder.hash_one(&key);
         let tag = h2(hash);
         let mut target_idx: Option<usize> = None;
 
         for attempt in 0..2 {
-            self.ensure_capacity_for_insert();
+            self.table.ensure_capacity_for_insert();
             if let Some(existing_idx) = self.find_slot_index(hash, &key) {
                 target_idx = Some(existing_idx);
                 break;
             }
 
-            let cap = self.ctrl.len();
+            let cap = self.table.ctrl.len();
             if cap == 0 {
                 continue;
             }
@@ -380,17 +484,17 @@ where
             let mut free_idx: Option<usize> = None;
 
             for step in 1..=cap {
-                let Some(&c) = self.ctrl.get(idx) else {
+                let Some(&c) = self.table.ctrl.get(idx) else {
                     break;
                 };
                 if c == CTRL_DELETED || c == CTRL_EMPTY {
                     if c == CTRL_EMPTY {
-                        self.growth_left = self.growth_left.saturating_sub(1);
+                        self.table.growth_left = self.table.growth_left.saturating_sub(1);
                     }
-                    if let Some(ctrl_ref) = self.ctrl.get_mut(idx) {
+                    if let Some(ctrl_ref) = self.table.ctrl.get_mut(idx) {
                         *ctrl_ref = tag;
                     }
-                    self.len = self.len.saturating_add(1);
+                    self.table.len = self.table.len.saturating_add(1);
                     free_idx = Some(idx);
                     break;
                 }
@@ -403,12 +507,12 @@ where
             }
 
             if attempt == 0 {
-                self.rehash(cap.saturating_mul(2));
+                self.table.rehash(cap.saturating_mul(2));
             }
         }
 
         if let Some(idx) = target_idx
-            && let Some(slot_opt) = self.slots.get_mut(idx)
+            && let Some(slot_opt) = self.table.slots.get_mut(idx)
         {
             return match slot_opt {
                 Some(existing) => &mut existing.value,
@@ -425,6 +529,7 @@ where
         }
 
         &mut self
+            .table
             .overflow
             .insert(Box::new(Slot {
                 hash,
@@ -440,12 +545,9 @@ where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        let hash = self.hash_builder.hash_one(key);
+        let hash = self.table.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        self.slots
-            .get(idx)
-            .and_then(Option::as_ref)
-            .map(|s| &s.value)
+        self.slot_at(idx).map(|s| &s.value)
     }
 
     /// 指定したキーに対応する値の参照を `IoResult` で取得します（不在時は `IoErrorKind::NotFound`）。
@@ -477,9 +579,11 @@ where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        let hash = self.hash_builder.hash_one(key);
+        self.flush_staged();
+        let hash = self.table.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        self.slots
+        self.table
+            .slots
             .get_mut(idx)
             .and_then(Option::as_mut)
             .map(|s| &mut s.value)
@@ -500,13 +604,15 @@ where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        let hash = self.hash_builder.hash_one(key);
+        self.flush_staged();
+        let hash = self.table.hash_builder.hash_one(key);
         let idx = self.find_slot_index(hash, key)?;
-        if let Some(ctrl_ref) = self.ctrl.get_mut(idx) {
+        if let Some(ctrl_ref) = self.table.ctrl.get_mut(idx) {
             *ctrl_ref = CTRL_DELETED;
         }
-        self.len = self.len.saturating_sub(1);
-        self.slots
+        self.table.len = self.table.len.saturating_sub(1);
+        self.table
+            .slots
             .get_mut(idx)
             .and_then(Option::take)
             .map(|s| s.value)
@@ -519,7 +625,7 @@ where
     V: PartialEq,
 {
     fn eq(&self, other: &Self) -> bool {
-        if self.len != other.len {
+        if self.table.len != other.table.len {
             return false;
         }
         self.iter()
@@ -572,6 +678,7 @@ where
 
 pub struct Iter<'a, K, V> {
     inner: core::slice::Iter<'a, Option<Slot<K, V>>>,
+    staged: Option<&'a Slot<K, V>>,
     remaining: usize,
 }
 
@@ -584,6 +691,10 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
                 self.remaining = self.remaining.saturating_sub(1);
                 return Some((&slot.key, &slot.value));
             }
+        }
+        if let Some(slot) = self.staged.take() {
+            self.remaining = self.remaining.saturating_sub(1);
+            return Some((&slot.key, &slot.value));
         }
         None
     }
@@ -703,10 +814,11 @@ impl<K, V> IntoIterator for Dictionary<K, V> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
 
-    fn into_iter(self) -> Self::IntoIter {
+    fn into_iter(mut self) -> Self::IntoIter {
+        self.flush_staged();
         IntoIter {
-            inner: self.slots.into_iter(),
-            remaining: self.len,
+            inner: self.table.slots.into_iter(),
+            remaining: self.table.len,
         }
     }
 }
