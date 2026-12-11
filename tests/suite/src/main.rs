@@ -7,13 +7,7 @@ extern crate alloc;
 mod collections_ext_test;
 mod core_tests;
 mod decimal_test;
-
-use alloc::format;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
-use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
-use dotrs_core::System::Console;
-use dotrs_pal::{Condvar, Mutex, ThreadHandle};
+mod encoding_test;
 mod env_test;
 mod facade_test;
 mod http_client_test;
@@ -24,6 +18,13 @@ mod net_test;
 mod process_test;
 mod text_formats_test;
 mod tls_test;
+
+use alloc::format;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
+use dotrs_core::System::Console;
+use dotrs_pal::{Condvar, Mutex, ThreadHandle};
 
 fn assert_true(condition: bool, name: &str) {
     if !condition {
@@ -431,6 +432,7 @@ fn suite_main() -> u32 {
     http_client_test::run();
     json_test::run();
     text_formats_test::run();
+    encoding_test::run();
     facade_test::run();
     process_test::run();
     0

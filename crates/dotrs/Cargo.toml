@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["standalone-runtime", "fs", "process", "json", "net", "tls"]
+default = ["standalone-runtime", "fs", "process", "json", "encoding", "net", "tls"]
 standalone-runtime = ["dotrs-pal/standalone-runtime"]
 fs = ["dotrs-core/fs"]
 process = ["fs", "dotrs-core/process"]
 json = ["dotrs-core/json", "dotrs-net?/json"]
+encoding = ["dotrs-core/encoding"]
 net = ["dep:dotrs-net"]
 tls = ["net", "dotrs-net/tls"]
 
