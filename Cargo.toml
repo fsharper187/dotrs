@@ -8,6 +8,7 @@ members = [
     "crates/dotrs",
     "tests/runner",
     "tests/suite",
+    "tools/gen-tables",
     "tools/setup-wsl",
 ]
 default-members = [

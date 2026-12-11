@@ -27,6 +27,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotrs-gen-tables"
+version = "0.1.0"
+dependencies = [
+ "dotrs",
+]
+
+[[package]]
 name = "dotrs-net"
 version = "0.1.0"
 dependencies = [

@@ -1,4 +1,5 @@
 [alias]
+gen-tables = "run -p dotrs-gen-tables --"
 test-all = "run --manifest-path tests/runner/Cargo.toml --"
 setup-wsl = "run -p dotrs-setup-wsl --"
 

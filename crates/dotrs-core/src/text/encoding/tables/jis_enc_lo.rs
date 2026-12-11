@@ -1,5 +1,5 @@
 // 本ファイルは公開標準データ (Unicode CP932.TXT / WHATWG index-jis0208.txt) から機械生成されています。
-// 手動編集を行わず、生成スクリプトから再生成してください。
+// 手動編集を行わず、cargo gen-tables jis で再生成してください。
 
 /// Unicode BMP 256 ページの L1 インデックス (0 = 空ページ, 1..=K_LO = 前半, K_LO+1.. = 後半)
 #[rustfmt::skip]

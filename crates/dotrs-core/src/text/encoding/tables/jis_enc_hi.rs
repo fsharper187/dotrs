@@ -1,5 +1,5 @@
 // 本ファイルは公開標準データ (Unicode CP932.TXT / WHATWG index-jis0208.txt) から機械生成されています。
-// 手動編集を行わず、生成スクリプトから再生成してください。
+// 手動編集を行わず、cargo gen-tables jis で再生成してください。
 
 /// Unicode BMP 後半有効ページ (49 ページ) → JIS/CP932 エンコード 2 段表
 #[rustfmt::skip]
