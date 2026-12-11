@@ -86,7 +86,8 @@ pub mod prelude {
 
     pub use crate::System::Buffers::ByteSet;
     pub use crate::System::Collections::{
-        AsciiIgnoreCase, Dictionary, HashSet, List, Queue, SortedDictionary,
+        AsciiIgnoreCase, Dictionary, HashSet, List, OrderedDictionary, PriorityQueue, Queue,
+        SortedDictionary,
     };
     pub use crate::System::Diagnostics::Stopwatch;
     #[cfg(feature = "process")]
