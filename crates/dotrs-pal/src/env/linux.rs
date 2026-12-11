@@ -22,7 +22,16 @@ const EROFS: i32 = 30;
 const ERANGE: i32 = 34;
 
 const SC_NPROCESSORS_ONLN: i32 = 84;
+const CLOCK_MONOTONIC: i32 = 1;
+const CLOCK_BOOTTIME: i32 = 7;
 const MAX_IO_CHUNK: usize = 0x7FFF_F000;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
 
 const FUTEX_WAIT_PRIVATE: i32 = 128;
 const FUTEX_WAKE_PRIVATE: i32 = 129;
@@ -52,6 +61,8 @@ mod ffi {
         pub fn chdir(path: *const u8) -> i32;
         pub fn readlink(pathname: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
         pub fn getpid() -> i32;
+        pub fn geteuid() -> u32;
+        pub fn clock_gettime(clk_id: i32, tp: *mut super::Timespec) -> i32;
         pub fn sysconf(name: i32) -> c_long;
         pub fn gethostname(name: *mut u8, len: usize) -> i32;
         pub fn syscall(num: c_long, ...) -> c_long;
@@ -588,4 +599,39 @@ pub fn machine_name() -> Result<String, u32> {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let bytes = buf.get(..end).unwrap_or(&[]);
     Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+pub const fn os_name() -> &'static str {
+    "linux"
+}
+
+pub const fn is_windows() -> bool {
+    false
+}
+
+pub const fn is_linux() -> bool {
+    true
+}
+
+pub fn is_privileged_process() -> bool {
+    unsafe { ffi::geteuid() == 0 }
+}
+
+pub fn uptime_nanos() -> u64 {
+    let mut ts = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let rc = unsafe { ffi::clock_gettime(CLOCK_BOOTTIME, &mut ts) };
+    let ok = if rc == 0 {
+        true
+    } else {
+        unsafe { ffi::clock_gettime(CLOCK_MONOTONIC, &mut ts) == 0 }
+    };
+    if !ok {
+        return 0;
+    }
+    let secs = if ts.tv_sec > 0 { ts.tv_sec as u64 } else { 0 };
+    let nanos = if ts.tv_nsec > 0 { ts.tv_nsec as u64 } else { 0 };
+    secs.saturating_mul(1_000_000_000).saturating_add(nanos)
 }

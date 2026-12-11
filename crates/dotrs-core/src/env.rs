@@ -86,10 +86,278 @@ impl Environment {
         dotrs_pal::env::machine_name().map_err(IoError::from_os_error)
     }
 
+    /// 現在の OS 名を返します（`"windows"` または `"linux"`）。
+    pub const fn os_name() -> &'static str {
+        dotrs_pal::env::os_name()
+    }
+
+    /// 現在の CPU アーキテクチャ名を返します。
+    pub const fn arch_name() -> &'static str {
+        dotrs_pal::env::arch_name()
+    }
+
+    /// 現在の実行環境が Windows であれば `true` を返します。
+    pub const fn is_windows() -> bool {
+        dotrs_pal::env::is_windows()
+    }
+
+    /// 現在の実行環境が Linux であれば `true` を返します。
+    pub const fn is_linux() -> bool {
+        dotrs_pal::env::is_linux()
+    }
+
+    /// 現在のプロセスが特権権限（Windows 昇格トークン / Linux `euid == 0`）で動作しているかを返します。
+    pub fn is_privileged_process() -> bool {
+        dotrs_pal::env::is_privileged_process()
+    }
+
+    /// OS 起動からの経過ミリ秒（.NET `Environment.TickCount64` 相当）を返します。
+    pub fn tick_count64() -> u64 {
+        dotrs_pal::env::uptime_nanos() / 1_000_000
+    }
+
+    /// OS 起動からの経過時間を `TimeSpan` として返します。
+    pub fn uptime() -> crate::time::TimeSpan {
+        crate::time::TimeSpan::from_nanos(dotrs_pal::env::uptime_nanos() as i128)
+    }
+
+    /// ユーザーホームディレクトリ（Win: `USERPROFILE` または `HOMEDRIVE`+`HOMEPATH`, Linux: `HOME`）を返します。
+    pub fn home_dir() -> Option<PathBuf> {
+        if Self::is_windows() {
+            if let Some(profile) = non_empty_var("USERPROFILE") {
+                return Some(PathBuf::from(profile));
+            }
+            let drive = non_empty_var("HOMEDRIVE")?;
+            let path = non_empty_var("HOMEPATH")?;
+            let mut combined = String::with_capacity(drive.len().saturating_add(path.len()));
+            combined.push_str(&drive);
+            combined.push_str(&path);
+            Some(PathBuf::from(combined))
+        } else {
+            non_empty_var("HOME").map(PathBuf::from)
+        }
+    }
+
+    /// 設定ファイル保存ベースディレクトリ（Win: `APPDATA` フォールバック `home_dir`, Linux: `XDG_CONFIG_HOME` フォールバック `$HOME/.config`）を返します。
+    pub fn config_dir() -> Option<PathBuf> {
+        if Self::is_windows() {
+            non_empty_var("APPDATA")
+                .map(PathBuf::from)
+                .or_else(Self::home_dir)
+        } else {
+            non_empty_var("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| Self::home_dir().map(|h| h.join(".config")))
+        }
+    }
+
+    /// アプリデータ保存ベースディレクトリ（Win: `LOCALAPPDATA` フォールバック `APPDATA`, Linux: `XDG_DATA_HOME` フォールバック `$HOME/.local/share`）を返します。
+    pub fn data_dir() -> Option<PathBuf> {
+        if Self::is_windows() {
+            non_empty_var("LOCALAPPDATA")
+                .or_else(|| non_empty_var("APPDATA"))
+                .map(PathBuf::from)
+        } else {
+            non_empty_var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| Self::home_dir().map(|h| h.join(".local").join("share")))
+        }
+    }
+
+    /// キャッシュ保存ベースディレクトリ（Win: `LOCALAPPDATA` フォールバック `temp_dir`, Linux: `XDG_CACHE_HOME` フォールバック `$HOME/.cache`）を返します。
+    pub fn cache_dir() -> Option<PathBuf> {
+        if Self::is_windows() {
+            non_empty_var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .or_else(windows_temp_dir_fallback)
+        } else {
+            non_empty_var("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| Self::home_dir().map(|h| h.join(".cache")))
+        }
+    }
+
+    /// テンプレート文字列内の環境変数を展開します。
+    /// Windows 形式 `%VAR%` およびシェル形式 `$VAR` / `${VAR}` / `${VAR:-default}` に対応します。
+    /// 未定義変数は（`:-default` 無しの場合）元の表記のまま保持します。
+    pub fn expand_vars(template: &str) -> String {
+        let bytes = template.as_bytes();
+        let mut out = String::with_capacity(template.len());
+        let mut i = 0usize;
+
+        while let Some(&b) = bytes.get(i) {
+            if b == b'%' {
+                if let Some((name, next_i)) = try_parse_percent_var(template, bytes, i) {
+                    if let Some(val) = Self::get_var(name) {
+                        out.push_str(&val);
+                    } else if let Some(raw) = template.get(i..next_i) {
+                        out.push_str(raw);
+                    }
+                    i = next_i;
+                    continue;
+                }
+                out.push('%');
+                i = i.saturating_add(1);
+                continue;
+            }
+
+            if b == b'$' {
+                if bytes.get(i.saturating_add(1)) == Some(&b'{') {
+                    if let Some((name, default_val, next_i)) =
+                        try_parse_braced_var(template, bytes, i)
+                    {
+                        match Self::get_var(name) {
+                            Some(val) if !val.is_empty() || default_val.is_none() => {
+                                out.push_str(&val);
+                            }
+                            _ => {
+                                if let Some(def) = default_val {
+                                    out.push_str(def);
+                                } else if let Some(raw) = template.get(i..next_i) {
+                                    out.push_str(raw);
+                                }
+                            }
+                        }
+                        i = next_i;
+                        continue;
+                    }
+                } else if let Some((name, next_i)) = try_parse_bare_dollar_var(template, bytes, i) {
+                    if let Some(val) = Self::get_var(name) {
+                        out.push_str(&val);
+                    } else if let Some(raw) = template.get(i..next_i) {
+                        out.push_str(raw);
+                    }
+                    i = next_i;
+                    continue;
+                }
+                out.push('$');
+                i = i.saturating_add(1);
+                continue;
+            }
+
+            if let Some(rest) = template.get(i..)
+                && let Some(ch) = rest.chars().next()
+            {
+                out.push(ch);
+                i = i.saturating_add(ch.len_utf8());
+            } else {
+                break;
+            }
+        }
+
+        out
+    }
+
     /// 指定した終了コードでプロセスを即座に終了します（.NET の Environment.Exit に相当）。
     pub fn exit(code: i32) -> ! {
         dotrs_pal::exit_process(code as u32)
     }
+}
+
+fn non_empty_var(name: &str) -> Option<String> {
+    Environment::get_var(name).filter(|v| !v.is_empty())
+}
+
+fn windows_temp_dir_fallback() -> Option<PathBuf> {
+    #[cfg(feature = "fs")]
+    if let Ok(p) = crate::System::IO::Path::temp_dir() {
+        return Some(p);
+    }
+    non_empty_var("TMP")
+        .or_else(|| non_empty_var("TEMP"))
+        .map(PathBuf::from)
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_ident_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn try_parse_percent_var<'a>(
+    template: &'a str,
+    bytes: &[u8],
+    start: usize,
+) -> Option<(&'a str, usize)> {
+    let name_start = start.saturating_add(1);
+    let &first = bytes.get(name_start)?;
+    if !is_ident_start(first) {
+        return None;
+    }
+    let mut pos = name_start.saturating_add(1);
+    while let Some(&b) = bytes.get(pos) {
+        if b == b'%' {
+            let name = template.get(name_start..pos)?;
+            return Some((name, pos.saturating_add(1)));
+        }
+        if is_ident_cont(b) || b == b'(' || b == b')' {
+            pos = pos.saturating_add(1);
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+fn try_parse_braced_var<'a>(
+    template: &'a str,
+    bytes: &[u8],
+    start: usize,
+) -> Option<(&'a str, Option<&'a str>, usize)> {
+    let name_start = start.saturating_add(2);
+    let &first = bytes.get(name_start)?;
+    if !is_ident_start(first) {
+        return None;
+    }
+    let mut pos = name_start.saturating_add(1);
+    while let Some(&b) = bytes.get(pos) {
+        if is_ident_cont(b) {
+            pos = pos.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    let name = template.get(name_start..pos)?;
+    match bytes.get(pos) {
+        Some(&b'}') => Some((name, None, pos.saturating_add(1))),
+        Some(&b':') if bytes.get(pos.saturating_add(1)) == Some(&b'-') => {
+            let def_start = pos.saturating_add(2);
+            let mut end = def_start;
+            while let Some(&b) = bytes.get(end) {
+                if b == b'}' {
+                    let def = template.get(def_start..end)?;
+                    return Some((name, Some(def), end.saturating_add(1)));
+                }
+                end = end.saturating_add(1);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn try_parse_bare_dollar_var<'a>(
+    template: &'a str,
+    bytes: &[u8],
+    start: usize,
+) -> Option<(&'a str, usize)> {
+    let name_start = start.saturating_add(1);
+    let &first = bytes.get(name_start)?;
+    if !is_ident_start(first) {
+        return None;
+    }
+    let mut pos = name_start.saturating_add(1);
+    while let Some(&b) = bytes.get(pos) {
+        if is_ident_cont(b) {
+            pos = pos.saturating_add(1);
+        } else {
+            break;
+        }
+    }
+    let name = template.get(name_start..pos)?;
+    Some((name, pos))
 }
 
 fn decode_utf8(bytes: Vec<u8>) -> IoResult<String> {

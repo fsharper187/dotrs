@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 /// 擬似乱数および暗号論的乱数ユーティリティ（.NET の System.Random 相当）
 #[derive(Clone, Debug)]
 pub struct Random {
@@ -132,6 +134,113 @@ impl Random {
     /// OS の暗号論的乱数生成器を直接呼び出してバイトスライスを埋めます（RandomNumberGenerator.Fill 相当）。
     pub fn fill_secure_bytes(dest: &mut [u8]) -> bool {
         dotrs_pal::fill_random_bytes(dest)
+    }
+
+    /// スライス要素をインプレースで無作為にシャッフルします（Fisher-Yates 法）。
+    pub fn shuffle<T>(&mut self, slice: &mut [T]) {
+        for i in (1..slice.len()).rev() {
+            let j = (self.next_i64(0, (i + 1) as i64) as usize).min(i);
+            slice.swap(i, j);
+        }
+    }
+
+    /// スライスから 1 要素を等確率で選択します（空なら `None`）。
+    pub fn choose<'a, T>(&mut self, slice: &'a [T]) -> Option<&'a T> {
+        if slice.is_empty() {
+            return None;
+        }
+        let idx = self.next_i64(0, slice.len() as i64) as usize;
+        slice.get(idx)
+    }
+
+    /// スライスから 1 要素の可変参照を等確率で選択します（空なら `None`）。
+    pub fn choose_mut<'a, T>(&mut self, slice: &'a mut [T]) -> Option<&'a mut T> {
+        if slice.is_empty() {
+            return None;
+        }
+        let idx = self.next_i64(0, slice.len() as i64) as usize;
+        slice.get_mut(idx)
+    }
+
+    /// 指定文字数の 16 進文字列を生成します（`Random.GetHexString` 相当）。
+    pub fn get_hex_string(&mut self, char_len: usize, lowercase: bool) -> String {
+        let mut out = String::with_capacity(char_len);
+        let mut buf = [0u8; 64];
+        while out.len() < char_len {
+            let remaining_chars = char_len - out.len();
+            let take_bytes = remaining_chars.div_ceil(2).min(buf.len());
+            if let Some(dst) = buf.get_mut(..take_bytes) {
+                self.fill_bytes(dst);
+                append_hex_chars(&mut out, dst, char_len, lowercase);
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    /// OS 暗号論的乱数を用いて指定文字数の 16 進文字列を生成します。
+    pub fn create_secure_hex_string(
+        char_len: usize,
+        lowercase: bool,
+    ) -> crate::io::IoResult<String> {
+        let mut out = String::with_capacity(char_len);
+        let mut buf = [0u8; 64];
+        while out.len() < char_len {
+            let remaining_chars = char_len - out.len();
+            let take_bytes = remaining_chars.div_ceil(2).min(buf.len());
+            let Some(dst) = buf.get_mut(..take_bytes) else {
+                break;
+            };
+            if !dotrs_pal::fill_random_bytes(dst) {
+                return Err(crate::io::IoError::new(
+                    crate::io::IoErrorKind::Other,
+                    "OS の暗号論的乱数生成に失敗しました",
+                ));
+            }
+            append_hex_chars(&mut out, dst, char_len, lowercase);
+        }
+        Ok(out)
+    }
+
+    /// 指定文字群から `length` 文字の文字列を生成します（`choices` が空かつ `length > 0` の場合は `None`）。
+    pub fn get_string(&mut self, choices: &[char], length: usize) -> Option<String> {
+        if length == 0 {
+            return Some(String::new());
+        }
+        if choices.is_empty() {
+            return None;
+        }
+        let mut out = String::with_capacity(length);
+        let len_i64 = choices.len() as i64;
+        for _ in 0..length {
+            let idx = self.next_i64(0, len_i64) as usize;
+            let ch = *choices.get(idx)?;
+            out.push(ch);
+        }
+        Some(out)
+    }
+}
+
+fn append_hex_chars(out: &mut String, bytes: &[u8], max_len: usize, lowercase: bool) {
+    let table: &[u8; 16] = if lowercase {
+        b"0123456789abcdef"
+    } else {
+        b"0123456789ABCDEF"
+    };
+    for &b in bytes {
+        if out.len() >= max_len {
+            break;
+        }
+        if let Some(&hi) = table.get((b >> 4) as usize) {
+            out.push(hi as char);
+        }
+        if out.len() >= max_len {
+            break;
+        }
+        if let Some(&lo) = table.get((b & 0x0F) as usize) {
+            out.push(lo as char);
+        }
     }
 }
 

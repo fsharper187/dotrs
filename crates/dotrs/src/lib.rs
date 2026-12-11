@@ -9,10 +9,10 @@ pub use dotrs_core::{impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{
-        Console, DateOnly, DayOfWeek, Decimal, DecimalParseError, Environment, Guid, JstDateTime,
-        Math, MathF, MidpointRounding, OffsetDateTime, Random, SemVer, Stderr, Stdin, Stdout,
-        TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
-        local_utc_offset_minutes,
+        Console, Convert, ConvertError, DateOnly, DayOfWeek, Decimal, DecimalParseError,
+        Environment, Guid, JstDateTime, Math, MathF, MidpointRounding, OffsetDateTime, Random,
+        SemVer, Stderr, Stdin, Stdout, TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError,
+        local_utc_offset, local_utc_offset_minutes,
     };
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Uri, UriError};
@@ -101,8 +101,8 @@ pub mod prelude {
         CancellationToken, CancellationTokenSource, Task, block_on,
     };
     pub use crate::System::{
-        Console, DateOnly, DayOfWeek, Decimal, Environment, Guid, JstDateTime, MidpointRounding,
-        OffsetDateTime, Random, SemVer, TimeOnly, TimeSpan, UtcDateTime, Version,
+        Console, Convert, DateOnly, DayOfWeek, Decimal, Environment, Guid, JstDateTime,
+        MidpointRounding, OffsetDateTime, Random, SemVer, TimeOnly, TimeSpan, UtcDateTime, Version,
     };
 
     #[cfg(feature = "net")]

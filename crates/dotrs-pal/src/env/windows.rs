@@ -38,6 +38,11 @@ struct SYSTEM_INFO {
     wProcessorRevision: u16,
 }
 
+#[repr(C)]
+struct TOKEN_ELEVATION {
+    TokenIsElevated: u32,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetLastError() -> u32;
@@ -86,12 +91,28 @@ unsafe extern "system" {
     fn SetCurrentDirectoryW(lpPathName: *const u16) -> i32;
     fn GetModuleFileNameW(hModule: Handle, lpFilename: *mut u16, nSize: u32) -> u32;
     fn GetCurrentProcessId() -> u32;
+    fn GetCurrentProcess() -> Handle;
+    fn CloseHandle(hObject: Handle) -> i32;
+    fn GetTickCount64() -> u64;
     fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
     fn GetComputerNameW(lpBuffer: *mut u16, nSize: *mut u32) -> i32;
 
     // 標準入力バッファ保護用 SRWLOCK
     fn AcquireSRWLockExclusive(SRWLock: *mut SRWLOCK);
     fn ReleaseSRWLockExclusive(SRWLock: *mut SRWLOCK);
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn OpenProcessToken(ProcessHandle: Handle, DesiredAccess: u32, TokenHandle: *mut Handle)
+    -> i32;
+    fn GetTokenInformation(
+        TokenHandle: Handle,
+        TokenInformationClass: u32,
+        TokenInformation: *mut c_void,
+        TokenInformationLength: u32,
+        ReturnLength: *mut u32,
+    ) -> i32;
 }
 
 fn to_wide_null(s: &str) -> Result<Vec<u16>, u32> {
@@ -616,4 +637,57 @@ pub fn machine_name() -> Result<String, u32> {
             .map(String::from_utf16_lossy)
             .ok_or(ERROR_INVALID_PARAMETER)
     }
+}
+
+struct TokenHandle(Handle);
+
+impl Drop for TokenHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CloseHandle(self.0);
+            }
+            self.0 = core::ptr::null_mut();
+        }
+    }
+}
+
+pub const fn os_name() -> &'static str {
+    "windows"
+}
+
+pub const fn is_windows() -> bool {
+    true
+}
+
+pub const fn is_linux() -> bool {
+    false
+}
+
+pub fn is_privileged_process() -> bool {
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION_CLASS: u32 = 20;
+
+    let mut raw_token: Handle = core::ptr::null_mut();
+    let ok_open = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) };
+    if ok_open == 0 || raw_token.is_null() {
+        return false;
+    }
+    let token = TokenHandle(raw_token);
+    let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut ret_len: u32 = 0;
+    let ok_info = unsafe {
+        GetTokenInformation(
+            token.0,
+            TOKEN_ELEVATION_CLASS,
+            (&raw mut elev).cast(),
+            core::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+    };
+    ok_info != 0 && elev.TokenIsElevated != 0
+}
+
+pub fn uptime_nanos() -> u64 {
+    unsafe { GetTickCount64() }.saturating_mul(1_000_000)
 }

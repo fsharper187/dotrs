@@ -1,12 +1,15 @@
-use alloc::string::ToString;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
 use dotrs_core::System::Collections::HashSet;
 use dotrs_core::System::Console;
 use dotrs_core::System::Diagnostics::Stopwatch;
 use dotrs_core::System::Threading::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::{
-    DateOnly, DayOfWeek, Guid, JstDateTime, Math, MathF, MidpointRounding, OffsetDateTime, Random,
-    SemVer, TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
-    local_utc_offset_minutes,
+    Convert, ConvertError, DateOnly, DayOfWeek, Guid, JstDateTime, Math, MathF, MidpointRounding,
+    OffsetDateTime, Random, SemVer, TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError,
+    local_utc_offset, local_utc_offset_minutes,
 };
 
 fn check(condition: bool, name: &str) {
@@ -539,5 +542,185 @@ fn run_step8_04() {
     check(
         tz_ok,
         "System::JstDateTime / OffsetDateTime / local_utc_offset (時差変換 / 異オフセット比較)",
+    );
+
+    run_step8_05();
+}
+
+fn run_step8_05() {
+    // 1. Guid::create_v7 単調増加・フォーマット・括弧パース検証
+    let mut v7_list = Vec::with_capacity(50);
+    let mut v7_gen_ok = true;
+    for _ in 0..50 {
+        match Guid::create_v7() {
+            Ok(g) => v7_list.push(g),
+            Err(_) => {
+                v7_gen_ok = false;
+                break;
+            }
+        }
+    }
+    let v7_mono_ok = v7_list.len() == 50
+        && v7_list
+            .iter()
+            .all(|g| g.version() == 7 && g.timestamp_millis_v7().is_some())
+        && v7_list.windows(2).all(|w| match w {
+            [a, b] => a < b && a.to_string() < b.to_string(),
+            _ => false,
+        });
+
+    let ts_utc = UtcDateTime::from_ymd_hms(2026, 12, 11, 0, 0, 0);
+    let v7_ts_ok = match (
+        ts_utc,
+        ts_utc.and_then(|u| Guid::create_v7_with_timestamp(u).ok()),
+    ) {
+        (Some(u), Some(g)) => {
+            g.version() == 7 && g.timestamp_millis_v7() == Some(u.unix_millis() as u64)
+        }
+        _ => false,
+    };
+
+    let v4_ok = match Guid::create() {
+        Ok(g) => g.version() == 4 && g.timestamp_millis_v7().is_none(),
+        Err(_) => false,
+    };
+
+    let guid_fmt_ok = match v7_list.first().copied() {
+        Some(g) => {
+            let n_str = g.to_string_n();
+            let b_str = g.to_string_b();
+            let p_str = format!("({g})");
+            let d_str = g.to_string();
+            let mismatch_1 = d_str.replace('-', "-");
+            let bad_b = format!("{{{d_str})");
+            let bad_p = format!("({d_str}}}");
+            let bad_sq = format!("[{d_str}]");
+            n_str.len() == 32
+                && b_str.len() == 38
+                && b_str.starts_with('{')
+                && b_str.ends_with('}')
+                && Guid::try_parse(&n_str) == Some(g)
+                && Guid::try_parse(&b_str) == Some(g)
+                && Guid::try_parse(&p_str) == Some(g)
+                && d_str.parse::<Guid>() == Ok(g)
+                && mismatch_1.parse::<Guid>() == Ok(g)
+                && Guid::try_parse(&bad_b).is_none()
+                && Guid::try_parse(&bad_p).is_none()
+                && Guid::try_parse(&bad_sq).is_none()
+        }
+        None => false,
+    };
+
+    check(
+        v7_gen_ok && v7_mono_ok && v7_ts_ok && v4_ok && guid_fmt_ok,
+        "System::Guid::create_v7 (単調増加 / N・B・P 書式 / 括弧パース)",
+    );
+
+    // 2. Random 拡張メソッド検証
+    let mut rng = Random::from_seed(805);
+    let mut arr = [1i32, 2, 3, 4, 5, 6, 7, 8];
+    rng.shuffle(&mut arr);
+    let order_changed = arr != [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut sorted = arr;
+    sorted.sort();
+    let set_preserved = sorted == [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut empty_slice: [i32; 0] = [];
+    let mut single_slice = [99i32];
+    rng.shuffle(&mut empty_slice);
+    rng.shuffle(&mut single_slice);
+
+    let choose_empty_ok =
+        rng.choose(&empty_slice).is_none() && rng.choose_mut(&mut empty_slice).is_none();
+    let mut nums = [10i32, 20, 30];
+    let choose_some_ok = rng.choose(&nums).is_some();
+    if let Some(slot) = rng.choose_mut(&mut nums) {
+        *slot = 99;
+    }
+    let choose_mut_ok = nums.contains(&99);
+
+    let hex_lower = rng.get_hex_string(16, true);
+    let hex_odd = rng.get_hex_string(15, false);
+    let hex_empty = rng.get_hex_string(0, true);
+    let sec_hex_ok = match Random::create_secure_hex_string(32, false) {
+        Ok(s) => {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        }
+        Err(_) => false,
+    };
+    let rand_str_ok = match rng.get_string(&['A', 'B'], 10) {
+        Some(s) => s.len() == 10 && s.chars().all(|c| c == 'A' || c == 'B'),
+        None => false,
+    };
+    let rand_str_edge =
+        rng.get_string(&[], 5).is_none() && rng.get_string(&[], 0) == Some(String::new());
+
+    check(
+        order_changed
+            && set_preserved
+            && single_slice == [99]
+            && choose_empty_ok
+            && choose_some_ok
+            && choose_mut_ok
+            && hex_lower.len() == 16
+            && hex_lower
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && hex_odd.len() == 15
+            && hex_odd
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+            && hex_empty.is_empty()
+            && sec_hex_ok
+            && rand_str_ok
+            && rand_str_edge,
+        "System::Random 拡充 (shuffle / choose / hex / get_string)",
+    );
+
+    // 3. System::Convert (Base64 / Base64Url / Hex) 検証
+    let _: fn(&[u8]) -> String = dotrs::prelude::Convert::to_base64_string;
+    let _err_check: Option<dotrs::System::ConvertError> = None;
+
+    let b64_round_ok = [
+        b"".as_slice(),
+        b"f".as_slice(),
+        b"fo".as_slice(),
+        b"foo".as_slice(),
+        b"foob".as_slice(),
+        b"fooba".as_slice(),
+        b"foobar".as_slice(),
+    ]
+    .iter()
+    .all(|&raw| Convert::from_base64(&Convert::to_base64_string(raw)) == Ok(raw.to_vec()));
+
+    let b64_cases_ok = Convert::to_base64_string(b"foobar") == "Zm9vYmFy"
+        && Convert::from_base64("SGVs\r\n bG8=\t ") == Ok(b"Hello".to_vec())
+        && Convert::from_base64("AA==") == Ok(vec![0])
+        && Convert::from_base64("AB==") == Err(ConvertError::InvalidPadding)
+        && Convert::from_base64("AAB=") == Err(ConvertError::InvalidPadding)
+        && Convert::from_base64("====") == Err(ConvertError::InvalidPadding)
+        && Convert::from_base64("Zm9vCg=") == Err(ConvertError::InvalidLength)
+        && Convert::from_base64("SGVs!G8=") == Err(ConvertError::InvalidCharacter);
+
+    let url_raw = [0xFB_u8, 0xFF];
+    let url_enc = Convert::to_base64_url_string(&url_raw);
+    let url_ok = url_enc == "-_8"
+        && Convert::from_base64_url(&url_enc) == Ok(url_raw.to_vec())
+        && Convert::from_base64_url("-_8=") == Ok(url_raw.to_vec())
+        && Convert::from_base64_url("A") == Err(ConvertError::InvalidLength)
+        && Convert::from_base64_url("+/8=") == Err(ConvertError::InvalidCharacter);
+
+    let hex_raw = [0x0A_u8, 0xFE, 0x19];
+    let hex_ok = Convert::to_hex_string(&hex_raw) == "0AFE19"
+        && Convert::to_hex_string_lower(&hex_raw) == "0afe19"
+        && Convert::from_hex("0aFe19") == Ok(hex_raw.to_vec())
+        && Convert::from_hex("") == Ok(Vec::new())
+        && Convert::from_hex("0AF") == Err(ConvertError::InvalidLength)
+        && Convert::from_hex("0AZ1") == Err(ConvertError::InvalidCharacter);
+
+    check(
+        b64_round_ok && b64_cases_ok && url_ok && hex_ok,
+        "System::Convert (Base64 / Base64Url / Hex 変換・エラー検証)",
     );
 }

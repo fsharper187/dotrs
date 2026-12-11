@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod collections;
 mod console;
+mod convert;
 mod decimal;
 mod diagnostics;
 mod env;
@@ -27,6 +28,7 @@ pub mod __json_private {
 
 pub mod System {
     pub use crate::console::Console;
+    pub use crate::convert::{Convert, ConvertError};
     pub use crate::decimal::{Decimal, DecimalParseError};
     pub use crate::env::{Environment, Stderr, Stdin, Stdout};
     pub use crate::guid::Guid;

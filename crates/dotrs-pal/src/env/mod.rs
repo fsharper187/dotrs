@@ -88,6 +88,21 @@ pub fn parse_command_line_utf16(cmd: &[u16]) -> alloc::vec::Vec<alloc::string::S
     out
 }
 
+/// 現在の CPU アーキテクチャ名を返します。
+pub const fn arch_name() -> &'static str {
+    if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else if cfg!(target_arch = "arm") {
+        "arm"
+    } else {
+        "unknown"
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -100,15 +115,15 @@ pub(crate) use linux::with_env_lock;
 #[cfg(target_os = "windows")]
 pub use windows::{
     NEW_LINE, args, command_line, current_dir, current_exe, flush_stderr, flush_stdout, get_var,
-    machine_name, process_id, processor_count, read_stdin, read_stdin_line, remove_var,
-    set_current_dir, set_var, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes,
-    write_stdout_str,
+    is_linux, is_privileged_process, is_windows, machine_name, os_name, process_id,
+    processor_count, read_stdin, read_stdin_line, remove_var, set_current_dir, set_var,
+    uptime_nanos, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes, write_stdout_str,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
     NEW_LINE, args, command_line, current_dir, current_exe, flush_stderr, flush_stdout, get_var,
-    machine_name, process_id, processor_count, read_stdin, read_stdin_line, remove_var,
-    set_current_dir, set_var, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes,
-    write_stdout_str,
+    is_linux, is_privileged_process, is_windows, machine_name, os_name, process_id,
+    processor_count, read_stdin, read_stdin_line, remove_var, set_current_dir, set_var,
+    uptime_nanos, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes, write_stdout_str,
 };

@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::String;
 use dotrs_core::System::IO::{Directory, File, IoErrorKind, MAIN_SEPARATOR, Path, Read, Write};
-use dotrs_core::System::{Console, Environment};
+use dotrs_core::System::{Console, Environment, TimeSpan};
 
 fn check(condition: bool, name: &str) {
     if !condition {
@@ -136,4 +136,34 @@ pub fn run() {
             "System::Console::read_line / read_line_async / Stdin (標準入力読み取り)",
         );
     }
+
+    // 5. Environment 拡充（OS・アーキテクチャ・特権・uptime・標準ディレクトリ・expand_vars）検証
+    let _priv_flag = Environment::is_privileged_process();
+    let env_info_ok = matches!(Environment::os_name(), "windows" | "linux")
+        && (Environment::is_windows() ^ Environment::is_linux())
+        && !Environment::arch_name().is_empty()
+        && Environment::tick_count64() > 0
+        && Environment::uptime() > TimeSpan::ZERO;
+
+    let dirs_ok = Environment::home_dir().is_some()
+        && Environment::config_dir().is_some()
+        && Environment::data_dir().is_some()
+        && Environment::cache_dir().is_some();
+
+    let _ = Environment::set_var("DOTRS_STEP805_VAR", "val805");
+    let _ = Environment::remove_var("DOTRS_STEP805_MISSING");
+    let expand_ok = Environment::expand_vars("%DOTRS_STEP805_VAR%") == "val805"
+        && Environment::expand_vars("${DOTRS_STEP805_VAR}") == "val805"
+        && Environment::expand_vars("$DOTRS_STEP805_VAR/sub") == "val805/sub"
+        && Environment::expand_vars("${DOTRS_STEP805_MISSING:-fallback}") == "fallback"
+        && Environment::expand_vars("${DOTRS_STEP805_MISSING}") == "${DOTRS_STEP805_MISSING}"
+        && Environment::expand_vars("%DOTRS_STEP805_MISSING%") == "%DOTRS_STEP805_MISSING%"
+        && Environment::expand_vars("$100 and 50% off %DOTRS_STEP805_VAR%")
+            == "$100 and 50% off val805";
+    let _ = Environment::remove_var("DOTRS_STEP805_VAR");
+
+    check(
+        env_info_ok && dirs_ok && expand_ok,
+        "System::Environment 拡充 (OS/Arch/Uptime/標準ディレクトリ/expand_vars)",
+    );
 }
