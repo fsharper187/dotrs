@@ -3,9 +3,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Text as FacadeText;
 use dotrs_core::System::Console;
+use dotrs_core::System::Environment;
 use dotrs_core::System::IO::{IoError, IoErrorKind};
 use dotrs_core::System::Text::{
-    DecodeMap, EncodeMap, Encoding, EncodingErrorKind, EncodingOptions,
+    DecodeMap, EncodeMap, Encoding, EncodingErrorKind, EncodingOptions, GlyphStyle,
+    normalize_japanese_symbols,
 };
 
 fn check(condition: bool, name: &str) {
@@ -89,23 +91,17 @@ fn test_metadata_and_unconnected() {
         && Encoding::Cp939.is_ebcdic()
         && !Encoding::ShiftJis.is_ebcdic();
 
-    let unconnected_ok = [
-        Encoding::ShiftJis,
-        Encoding::EucJp,
-        Encoding::Iso2022Jp,
-        Encoding::Cp930,
-        Encoding::Cp939,
-    ]
-    .iter()
-    .all(|&enc| {
-        matches!(
-            enc.decode(b"A"),
-            Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
-        ) && matches!(
-            enc.encode("A"),
-            Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
-        )
-    });
+    let unconnected_ok = [Encoding::Cp930, Encoding::Cp939]
+        .iter()
+        .all(|&enc| {
+            matches!(
+                enc.decode(b"A"),
+                Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
+            ) && matches!(
+                enc.encode("A"),
+                Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
+            )
+        });
 
     check(
         all_have_name_and_cp && names_ok && cp_ok && bom_ok && flags_ok && unconnected_ok,
@@ -341,10 +337,322 @@ fn test_map_and_hook() {
     );
 }
 
+fn test_shift_jis_all_bytes_roundtrip() {
+    let mut single_ok = true;
+    for b in 0u8..=255u8 {
+        let lossy = Encoding::ShiftJis.decode_lossy(&[b]);
+        if lossy.is_empty() {
+            single_ok = false;
+        }
+        if b <= 0x7F || (0xA1..=0xDF).contains(&b) {
+            let dec = Encoding::ShiftJis.decode_strict(&[b]);
+            let Ok(s) = dec else {
+                single_ok = false;
+                continue;
+            };
+            let enc = Encoding::ShiftJis.encode_strict(&s);
+            if enc.as_deref() != Ok(&[b][..]) {
+                single_ok = false;
+            }
+        } else if Encoding::ShiftJis.decode_strict(&[b]).is_ok() {
+            single_ok = false;
+        }
+    }
+
+    let mut all_pairs_ok = true;
+    let mut valid_2byte_count = 0usize;
+    for code in 0u32..=0xFFFFu32 {
+        let b1 = (code >> 8) as u8;
+        let b2 = (code & 0xFF) as u8;
+        let pair = [b1, b2];
+        let _ = Encoding::ShiftJis.decode_lossy(&pair);
+        if let Ok(s) = Encoding::ShiftJis.decode_strict(&pair) {
+            let Ok(re) = Encoding::ShiftJis.encode_strict(&s) else {
+                all_pairs_ok = false;
+                break;
+            };
+            if Encoding::ShiftJis.decode_strict(&re).as_ref() != Ok(&s) {
+                all_pairs_ok = false;
+                break;
+            }
+            if (0x81..=0x9F).contains(&b1) || (0xE0..=0xFC).contains(&b1) {
+                valid_2byte_count += 1;
+            }
+        }
+    }
+
+    // 外字 PUA (U+E000..=U+E757: 1,880文字) の完全往復
+    let mut pua_ok = true;
+    for cp in 0xE000u32..=0xE757u32 {
+        let ch = char::from_u32(cp).unwrap();
+        let mut s = String::new();
+        s.push(ch);
+        let Ok(enc) = Encoding::ShiftJis.encode_strict(&s) else {
+            pua_ok = false;
+            break;
+        };
+        if enc.len() != 2 || Encoding::ShiftJis.decode_strict(&enc).as_ref() != Ok(&s) {
+            pua_ok = false;
+            break;
+        }
+    }
+
+    check(
+        single_ok && all_pairs_ok && pua_ok && valid_2byte_count == 9604,
+        "ShiftJis (CP932) 全1B/全65,536候補2B走査・PUA1,880文字完全往復",
+    );
+}
+
+fn test_euc_jp_and_iso2022_jp_all_jis0208() {
+    let mut defined_count = 0usize;
+    let mut undefined_count = 0usize;
+    let mut kuten_ok = true;
+
+    for ku in 1u8..=94u8 {
+        for ten in 1u8..=94u8 {
+            let euc_pair = [0xA0 + ku, 0xA0 + ten];
+            let iso_seq = [0x1B, b'$', b'B', 0x20 + ku, 0x20 + ten, 0x1B, b'(', b'B'];
+            match (
+                Encoding::EucJp.decode_strict(&euc_pair),
+                Encoding::Iso2022Jp.decode_strict(&iso_seq),
+            ) {
+                (Ok(es), Ok(is)) if es == is => {
+                    defined_count += 1;
+                    let Ok(euc_re) = Encoding::EucJp.encode_strict(&es) else {
+                        kuten_ok = false;
+                        break;
+                    };
+                    let Ok(iso_re) = Encoding::Iso2022Jp.encode_strict(&is) else {
+                        kuten_ok = false;
+                        break;
+                    };
+                    if euc_re.as_slice() != euc_pair || iso_re.as_slice() != iso_seq {
+                        kuten_ok = false;
+                        break;
+                    }
+                }
+                (Err(ee), Err(ie))
+                    if ee.kind() == EncodingErrorKind::UndefinedCode
+                        && ie.kind() == EncodingErrorKind::UndefinedCode =>
+                {
+                    undefined_count += 1;
+                }
+                _ => {
+                    kuten_ok = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    // EUC-JP 半角カナ全63文字 & 補助漢字 (0x8F) & CP932拡張拒否
+    let mut half_kana = String::new();
+    for cp in 0xFF61u32..=0xFF9Fu32 {
+        half_kana.push(char::from_u32(cp).unwrap());
+    }
+    let euc_kana = Encoding::EucJp.encode_strict(&half_kana).unwrap();
+    let euc_kana_rt = Encoding::EucJp.decode_strict(&euc_kana).unwrap();
+    let euc_jis0212_copy = Encoding::EucJp.decode_strict(&[0x8F, 0xA2, 0xED]).unwrap();
+    let euc_jis0212_num = Encoding::EucJp.decode_strict(&[0x8F, 0xA2, 0xF1]).unwrap();
+    let euc_jis0212_undef = Encoding::EucJp.decode_strict(&[0x8F, 0xA1, 0xA1]).unwrap_err();
+    let euc_rejects_cp932 = matches!(
+        Encoding::EucJp.encode_strict("①"),
+        Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar('①')
+    ) && matches!(
+        Encoding::EucJp.encode_strict("髙"),
+        Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar('髙')
+    ) && matches!(
+        Encoding::EucJp.encode_strict("\u{E000}"),
+        Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar('\u{E000}')
+    );
+
+    // ISO-2022-JP: ESC $ @ / ESC ( J / ESC ( I / 末尾 ESC ( B 復帰 / 0x1B 拒否
+    let iso_mix = "ABC日本語ｱｲｳ¥‾Z";
+    let iso_enc = Encoding::Iso2022Jp.encode_strict(iso_mix).unwrap();
+    let iso_dec = Encoding::Iso2022Jp.decode_strict(&iso_enc).unwrap();
+    let iso_old_jis = Encoding::Iso2022Jp
+        .decode_strict(b"\x1B$@\x24\x22\x1B(B")
+        .unwrap();
+    let iso_ends_ascii = Encoding::Iso2022Jp
+        .encode_strict("あ")
+        .unwrap()
+        .ends_with(b"\x1B(B");
+    let iso_rejects_esc = matches!(
+        Encoding::Iso2022Jp.encode_strict("A\x1BB"),
+        Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar('\x1B') && e.offset() == 1
+    );
+
+    check(
+        kuten_ok
+            && defined_count == 6879
+            && undefined_count == 8836 - 6879
+            && euc_kana_rt == half_kana
+            && euc_jis0212_copy == "©"
+            && euc_jis0212_num == "№"
+            && euc_jis0212_undef.kind() == EncodingErrorKind::UndefinedCode
+            && euc_rejects_cp932
+            && iso_dec == iso_mix
+            && iso_old_jis == "あ"
+            && iso_ends_ascii
+            && iso_rejects_esc,
+        "EucJp / Iso2022Jp JIS X 0208全6,879文字往復・JIS X 0212・ESC(J/I/B)検証",
+    );
+}
+
+fn test_japanese_os_cross_check() {
+    let basic = "日本語ABC123ｱｲｳｴｵ漢字テスト、。「」";
+    let sjis_basic = Encoding::ShiftJis.encode_strict(basic).unwrap();
+    let os_sjis_basic = dotrs_pal::process::decode_code_page(932, &sjis_basic, true);
+
+    let ext = "①Ⅰ㈱№㎜髙﨑～－∥￠￡￢―";
+    let sjis_ext = Encoding::ShiftJis.encode_strict(ext).unwrap();
+    let os_sjis_ext = dotrs_pal::process::decode_code_page(932, &sjis_ext, true);
+
+    let canonical_bytes_ok = Encoding::ShiftJis.encode_strict("①").unwrap() == [0x87, 0x40]
+        && Encoding::ShiftJis.encode_strict("Ⅰ").unwrap() == [0x87, 0x54]
+        && Encoding::ShiftJis.encode_strict("㈱").unwrap() == [0x87, 0x8A]
+        && Encoding::ShiftJis.encode_strict("髙").unwrap() == [0xFB, 0xFC];
+
+    let sjis_basic_ok = os_sjis_basic.as_deref() == Ok(basic);
+    let sjis_ext_ok = if Environment::is_windows() {
+        os_sjis_ext.as_deref() == Ok(ext)
+    } else {
+        match os_sjis_ext {
+            Ok(ref decoded) => decoded == ext,
+            Err(_) => true, // Alpine musl 等、拡張 CP932 非対応 iconv ではスキップ許容
+        }
+    };
+
+    let jis_sample = "日本語ABC123漢字テスト、。「」";
+    let euc_bytes = Encoding::EucJp.encode_strict(jis_sample).unwrap();
+    let iso_bytes = Encoding::Iso2022Jp.encode_strict(jis_sample).unwrap();
+    let euc_os_ok = match dotrs_pal::process::decode_code_page(51932, &euc_bytes, true) {
+        Ok(ref s) => s == jis_sample,
+        Err(_) => !Environment::is_linux(),
+    };
+    let iso_os_ok = match dotrs_pal::process::decode_code_page(50220, &iso_bytes, true) {
+        Ok(ref s) => s == jis_sample,
+        Err(_) => true,
+    };
+
+    check(
+        canonical_bytes_ok && sjis_basic_ok && sjis_ext_ok && euc_os_ok && iso_os_ok,
+        "日本語3種 OSネイティブ変換 (MultiByteToWideChar / iconv) 実機突合",
+    );
+}
+
+fn test_japanese_symbol_variants_and_hooks() {
+    let jis_syms = "〜−‖¢£¬—";
+    let cp932_syms = "～－∥￠￡￢―";
+
+    let compat_enc_ok = [Encoding::ShiftJis, Encoding::EucJp, Encoding::Iso2022Jp]
+        .iter()
+        .all(|&enc| enc.encode_strict(jis_syms) == enc.encode_strict(cp932_syms));
+
+    let strict_opt = EncodingOptions::new().with_accept_compat_variants_on_encode(false);
+    let strict_reject_ok = jis_syms.chars().all(|ch| {
+        let mut s = String::new();
+        s.push(ch);
+        matches!(
+            Encoding::ShiftJis.encode_with_options(&s, strict_opt),
+            Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar(ch)
+        )
+    }) && cp932_syms.chars().all(|ch| {
+        let mut s = String::new();
+        s.push(ch);
+        matches!(
+            Encoding::EucJp.encode_with_options(&s, strict_opt),
+            Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar(ch)
+        ) && matches!(
+            Encoding::Iso2022Jp.encode_with_options(&s, strict_opt),
+            Err(ref e) if e.kind() == EncodingErrorKind::UnmappableChar(ch)
+        )
+    }) && Encoding::ShiftJis
+        .encode_with_options(cp932_syms, strict_opt)
+        .is_ok()
+        && Encoding::EucJp
+            .encode_with_options(jis_syms, strict_opt)
+            .is_ok()
+        && Encoding::Iso2022Jp
+            .encode_with_options(jis_syms, strict_opt)
+            .is_ok();
+
+    let sjis_bytes = Encoding::ShiftJis.encode_strict(cp932_syms).unwrap();
+    let euc_bytes = Encoding::EucJp.encode_strict(jis_syms).unwrap();
+    let iso_bytes = Encoding::Iso2022Jp.encode_strict(jis_syms).unwrap();
+
+    let opt_win = EncodingOptions::new().with_decode_glyph_style(GlyphStyle::PreferWindows31J);
+    let opt_jis = EncodingOptions::new().with_decode_glyph_style(GlyphStyle::PreferJisStandard);
+    let style_ok = Encoding::ShiftJis.decode_strict(&sjis_bytes).as_deref() == Ok(cp932_syms)
+        && Encoding::EucJp.decode_strict(&euc_bytes).as_deref() == Ok(jis_syms)
+        && Encoding::Iso2022Jp.decode_strict(&iso_bytes).as_deref() == Ok(jis_syms)
+        && Encoding::EucJp.decode_with_options(&euc_bytes, opt_win).as_deref() == Ok(cp932_syms)
+        && Encoding::Iso2022Jp.decode_with_options(&iso_bytes, opt_win).as_deref() == Ok(cp932_syms)
+        && Encoding::ShiftJis.decode_with_options(&sjis_bytes, opt_jis).as_deref() == Ok(jis_syms)
+        && normalize_japanese_symbols(jis_syms, GlyphStyle::PreferWindows31J) == cp932_syms
+        && FacadeText::normalize_japanese_symbols(cp932_syms, GlyphStyle::PreferJisStandard)
+            == jis_syms;
+
+    // EncodeMap / DecodeMap / EncodeSink (Iso2022Jp シフト自動復帰) / エラーオフセット検証
+    static JP_ENC_MAP: &[(char, &str)] = &[('髙', "高")];
+    let enc_map = EncodeMap::from_sorted_slice(JP_ENC_MAP);
+    let mapped_euc = Encoding::EucJp.encode_with_map("髙橋", &enc_map).unwrap();
+    let mapped_iso = Encoding::Iso2022Jp.encode_with_map("髙橋", &enc_map).unwrap();
+    let mapped_ok = Encoding::EucJp.decode(&mapped_euc).as_deref() == Ok("高橋")
+        && Encoding::Iso2022Jp.decode(&mapped_iso).as_deref() == Ok("高橋");
+
+    static PUA_DEC_MAP: &[(&[u8], &str)] = &[(b"\xF0\x40", "[GAIJI]")];
+    let dec_map = DecodeMap::from_sorted_slice(PUA_DEC_MAP);
+    let pua_bytes = Encoding::ShiftJis.encode_strict("A\u{E000}B").unwrap();
+    let pua_mapped = Encoding::ShiftJis.decode_with_map(&pua_bytes, &dec_map).unwrap();
+
+    let hook_iso = Encoding::Iso2022Jp
+        .encode_with_hook("あ\u{E000}い", |_info, sink| {
+            sink.write_raw_sbcs(b"[X]")?;
+            sink.write_raw_dbcs_pair(0x24, 0x26) // う
+        })
+        .unwrap();
+    let hook_iso_dec = Encoding::Iso2022Jp.decode_strict(&hook_iso).unwrap();
+
+    let sjis_err = Encoding::ShiftJis.decode_strict(&[b'A', 0x81, b'1']).unwrap_err();
+    let sjis_eof = Encoding::ShiftJis.decode_strict(&[b'A', 0x81]).unwrap_err();
+    let sjis_rec = Encoding::ShiftJis.decode_lossy(&[b'A', 0x81, b'1']);
+    let euc_err = Encoding::EucJp.decode_strict(&[b'A', 0x8F, 0xA1]).unwrap_err();
+    let iso_err = Encoding::Iso2022Jp.decode_strict(b"A\x1B(Z").unwrap_err();
+
+    let err_ok = sjis_err.kind() == EncodingErrorKind::InvalidByteSequence
+        && sjis_err.offset() == 1
+        && sjis_err.length() == 1
+        && sjis_eof.kind() == EncodingErrorKind::UnexpectedEof
+        && sjis_eof.offset() == 1
+        && sjis_rec == "A\u{FFFD}1"
+        && euc_err.kind() == EncodingErrorKind::UnexpectedEof
+        && euc_err.offset() == 1
+        && iso_err.kind() == EncodingErrorKind::InvalidByteSequence
+        && iso_err.offset() == 1
+        && iso_err.length() == 3;
+
+    check(
+        compat_enc_ok
+            && strict_reject_ok
+            && style_ok
+            && mapped_ok
+            && pua_mapped == "A[GAIJI]B"
+            && hook_iso_dec == "あ[X]うい"
+            && hook_iso.ends_with(b"\x1B(B")
+            && err_ok,
+        "日本語 7組記号揺れ吸収・GlyphStyle・外字マップ/フック・正確なエラー位置",
+    );
+}
+
 pub fn run() {
     test_metadata_and_unconnected();
     test_roundtrip_unicode_and_sbcs();
     test_strict_errors();
     test_lossy_and_replace();
     test_map_and_hook();
+    test_shift_jis_all_bytes_roundtrip();
+    test_euc_jp_and_iso2022_jp_all_jis0208();
+    test_japanese_os_cross_check();
+    test_japanese_symbol_variants_and_hooks();
 }

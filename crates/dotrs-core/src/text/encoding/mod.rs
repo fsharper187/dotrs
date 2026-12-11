@@ -4,6 +4,10 @@ use core::fmt;
 
 use crate::io::{IoError, IoErrorKind};
 
+pub use japanese::normalize_japanese_symbols;
+
+mod japanese;
+mod tables;
 mod utf;
 
 /// Pure Safe Rust による文字エンコーディング種別（全 13 種）
@@ -303,15 +307,16 @@ impl Encoding {
             Self::Utf32Be => utf::decode_utf32(self, bytes, false, options, fallback),
             Self::Ascii => utf::decode_ascii(self, bytes, fallback),
             Self::Latin1 => Ok(utf::decode_latin1(bytes)),
-            Self::ShiftJis | Self::EucJp | Self::Iso2022Jp | Self::Cp930 | Self::Cp939 => {
-                Err(EncodingError::new(
-                    EncodingErrorKind::InvalidConfiguration,
-                    self,
-                    0,
-                    0,
-                    "指定されたエンコーディングは現在利用できません",
-                ))
-            }
+            Self::ShiftJis => japanese::decode_shift_jis(bytes, options, fallback),
+            Self::EucJp => japanese::decode_euc_jp(bytes, options, fallback),
+            Self::Iso2022Jp => japanese::decode_iso2022_jp(bytes, options, fallback),
+            Self::Cp930 | Self::Cp939 => Err(EncodingError::new(
+                EncodingErrorKind::InvalidConfiguration,
+                self,
+                0,
+                0,
+                "指定されたエンコーディングは現在利用できません",
+            )),
         }
     }
 
@@ -331,15 +336,16 @@ impl Encoding {
             Self::Utf32Be => Ok(utf::encode_utf32(text, false)),
             Self::Ascii => utf::encode_ascii(self, text, options, fallback),
             Self::Latin1 => utf::encode_latin1(self, text, options, fallback),
-            Self::ShiftJis | Self::EucJp | Self::Iso2022Jp | Self::Cp930 | Self::Cp939 => {
-                Err(EncodingError::new(
-                    EncodingErrorKind::InvalidConfiguration,
-                    self,
-                    0,
-                    0,
-                    "指定されたエンコーディングは現在利用できません",
-                ))
-            }
+            Self::ShiftJis => japanese::encode_shift_jis(text, options, fallback),
+            Self::EucJp => japanese::encode_euc_jp(text, options, fallback),
+            Self::Iso2022Jp => japanese::encode_iso2022_jp(text, options, fallback),
+            Self::Cp930 | Self::Cp939 => Err(EncodingError::new(
+                EncodingErrorKind::InvalidConfiguration,
+                self,
+                0,
+                0,
+                "指定されたエンコーディングは現在利用できません",
+            )),
         }
     }
 }
@@ -631,23 +637,41 @@ pub struct EncodeSink<'a> {
     options: EncodingOptions,
     source_offset: usize,
     out: &'a mut Vec<u8>,
+    iso_state: Option<&'a mut japanese::IsoState>,
 }
 
-impl EncodeSink<'_> {
+impl<'a> EncodeSink<'a> {
+    fn with_iso_state(
+        encoding: Encoding,
+        options: EncodingOptions,
+        source_offset: usize,
+        out: &'a mut Vec<u8>,
+        iso_state: Option<&'a mut japanese::IsoState>,
+    ) -> Self {
+        Self { encoding, options, source_offset, out, iso_state }
+    }
+
     /// 代替文字列をターゲットエンコーディングで厳密エンコードして書き込みます。
     pub fn write_replacement_str(&mut self, s: &str) -> Result<(), EncodingError> {
-        utf::encode_strict_into(self.encoding, s, self.options, self.source_offset, self.out)
+        japanese::sink_write_replacement(
+            self.encoding,
+            s,
+            self.options,
+            self.source_offset,
+            self.iso_state.as_deref_mut(),
+            self.out,
+        )
     }
 
     /// 生の 1 バイト系バイト列をそのまま出力バッファへ書き込みます。
     pub fn write_raw_sbcs(&mut self, bytes: &[u8]) -> Result<(), EncodingError> {
-        self.out.extend_from_slice(bytes);
+        japanese::sink_write_raw_sbcs(self.iso_state.as_deref_mut(), bytes, self.out);
         Ok(())
     }
 
     /// 生の 2 バイト文字ペア（DBCS 外字等）を出力バッファへ書き込みます。
     pub fn write_raw_dbcs_pair(&mut self, b1: u8, b2: u8) -> Result<(), EncodingError> {
-        self.out.extend_from_slice(&[b1, b2]);
+        japanese::sink_write_raw_dbcs_pair(self.iso_state.as_deref_mut(), b1, b2, self.out);
         Ok(())
     }
 }
@@ -748,12 +772,7 @@ pub(super) fn apply_encode_fallback(
             }
         }
         EncodeFallback::Hook(hook) => {
-            let mut sink = EncodeSink {
-                encoding,
-                options,
-                source_offset: offset,
-                out,
-            };
+            let mut sink = EncodeSink::with_iso_state(encoding, options, offset, out, None);
             hook(UnmappedChar { offset, ch }, &mut sink)
         }
     }

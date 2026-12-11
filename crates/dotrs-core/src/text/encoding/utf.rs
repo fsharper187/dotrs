@@ -435,11 +435,10 @@ pub(super) fn encode_strict_into(
             }
             Ok(())
         }
-        Encoding::ShiftJis
-        | Encoding::EucJp
-        | Encoding::Iso2022Jp
-        | Encoding::Cp930
-        | Encoding::Cp939 => Err(EncodingError::new(
+        Encoding::ShiftJis | Encoding::EucJp | Encoding::Iso2022Jp => {
+            super::japanese::encode_strict_into(encoding, s, _options, source_offset, None, out)
+        }
+        Encoding::Cp930 | Encoding::Cp939 => Err(EncodingError::new(
             EncodingErrorKind::InvalidConfiguration,
             encoding,
             source_offset,

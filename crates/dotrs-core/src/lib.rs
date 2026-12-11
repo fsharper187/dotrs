@@ -66,7 +66,7 @@ pub mod System {
         #[cfg(feature = "encoding")]
         pub use crate::text::encoding::{
             DecodeMap, EncodeMap, EncodeSink, Encoding, EncodingError, EncodingErrorKind,
-            EncodingOptions, GlyphStyle, UnmappedBytes, UnmappedChar,
+            EncodingOptions, GlyphStyle, UnmappedBytes, UnmappedChar, normalize_japanese_symbols,
         };
         pub use crate::text::key_value::{
             KeyValueDocument, KeyValueError, KeyValueFormat, KeyValueText,
