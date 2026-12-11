@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::error::{JsonError, JsonErrorKind, JsonResult};
+use super::error::{JsonError, JsonErrorKind, JsonOptions, JsonResult};
 use super::ser_de::JsonSerialize;
 use super::value::JsonNumber;
 
@@ -15,6 +15,7 @@ struct WriterScope {
 pub struct JsonWriter {
     buf: String,
     pretty: bool,
+    ignore_null_fields: bool,
     stack: Vec<WriterScope>,
 }
 
@@ -23,6 +24,16 @@ impl JsonWriter {
         Self {
             buf: String::with_capacity(128),
             pretty,
+            ignore_null_fields: false,
+            stack: Vec::new(),
+        }
+    }
+
+    pub fn with_options(options: &JsonOptions) -> Self {
+        Self {
+            buf: String::with_capacity(128),
+            pretty: options.write_indented,
+            ignore_null_fields: options.ignore_null_fields,
             stack: Vec::new(),
         }
     }
@@ -155,6 +166,9 @@ impl JsonWriter {
         key: &str,
         value: &T,
     ) -> JsonResult<()> {
+        if self.ignore_null_fields && value.is_json_null() {
+            return Ok(());
+        }
         if let Some(scope) = self.stack.last_mut() {
             if scope.has_elements {
                 self.buf.push(',');

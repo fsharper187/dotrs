@@ -27,6 +27,7 @@ pub enum JsonErrorKind {
     TypeMismatch { expected: &'static str },
     MissingField(&'static str),
     InvalidValue(&'static str),
+    InvalidPointer,
     Io(IoError),
 }
 
@@ -85,6 +86,16 @@ impl JsonError {
     pub const fn column(&self) -> usize {
         self.column
     }
+
+    pub(super) const fn with_line_number(mut self, line: usize) -> Self {
+        if line > 0 {
+            self.line = line;
+            if self.column == 0 {
+                self.column = 1;
+            }
+        }
+        self
+    }
 }
 
 impl fmt::Display for JsonError {
@@ -123,6 +134,7 @@ impl fmt::Display for JsonError {
                 write!(f, "必須プロパティ '{field}' が存在しません")
             }
             JsonErrorKind::InvalidValue(msg) => write!(f, "JSON 値の変換エラー: {msg}"),
+            JsonErrorKind::InvalidPointer => f.write_str("JSON Pointer の構文が不正です"),
             JsonErrorKind::Io(err) => write!(f, "JSON I/O エラー: {err}"),
         }?;
 
@@ -148,6 +160,8 @@ pub struct JsonOptions {
     pub allow_trailing_commas: bool,
     pub allow_comments: bool,
     pub max_depth: usize,
+    pub property_name_case_insensitive: bool,
+    pub ignore_null_fields: bool,
 }
 
 impl Default for JsonOptions {
@@ -163,6 +177,8 @@ impl JsonOptions {
             allow_trailing_commas: false,
             allow_comments: false,
             max_depth: DEFAULT_MAX_DEPTH,
+            property_name_case_insensitive: false,
+            ignore_null_fields: false,
         }
     }
 
@@ -187,6 +203,16 @@ impl JsonOptions {
 
     pub const fn with_max_depth(mut self, max_depth: usize) -> Self {
         self.max_depth = max_depth;
+        self
+    }
+
+    pub const fn with_property_name_case_insensitive(mut self, allow: bool) -> Self {
+        self.property_name_case_insensitive = allow;
+        self
+    }
+
+    pub const fn with_ignore_null_fields(mut self, ignore: bool) -> Self {
+        self.ignore_null_fields = ignore;
         self
     }
 }

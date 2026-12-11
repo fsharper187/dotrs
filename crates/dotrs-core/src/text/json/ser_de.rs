@@ -18,6 +18,11 @@ use super::writer::JsonWriter;
 pub trait JsonSerialize {
     fn serialize_json(&self, writer: &mut JsonWriter) -> JsonResult<()>;
 
+    /// `ignore_null_fields` 設定時にオブジェクトのフィールドを省略すべき `null` 値かを返します。
+    fn is_json_null(&self) -> bool {
+        false
+    }
+
     fn to_json_value(&self) -> JsonResult<JsonValue> {
         let s = JsonSerializer::serialize(self)?;
         JsonValue::parse(&s)
@@ -28,9 +33,38 @@ pub trait JsonSerialize {
 pub trait JsonDeserialize: Sized {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self>;
 
+    /// オプションを指定して JSON から型を復元します。
+    fn from_json_value_with_options(value: &JsonValue, _options: &JsonOptions) -> JsonResult<Self> {
+        Self::from_json_value(value)
+    }
+
     /// オブジェクトのプロパティが省略されていた場合の既定値（`Option<T>` では `Some(None)`）
     fn missing_field_value() -> Option<Self> {
         None
+    }
+}
+
+fn lookup_object_field<'a>(
+    obj: &'a JsonObject,
+    field: &str,
+    options: &JsonOptions,
+) -> Option<&'a JsonValue> {
+    if options.property_name_case_insensitive {
+        obj.get(field).or_else(|| obj.get_ignore_case(field))
+    } else {
+        obj.get(field)
+    }
+}
+
+/// オプションを考慮してオブジェクトから指定フィールドを抽出・変換するヘルパー
+pub fn extract_object_field_with_options<T: JsonDeserialize>(
+    obj: &JsonObject,
+    field: &'static str,
+    options: &JsonOptions,
+) -> JsonResult<T> {
+    match lookup_object_field(obj, field, options) {
+        Some(val) => T::from_json_value_with_options(val, options),
+        None => T::missing_field_value().ok_or_else(|| JsonError::missing_field(field)),
     }
 }
 
@@ -39,9 +73,19 @@ pub fn extract_object_field<T: JsonDeserialize>(
     obj: &JsonObject,
     field: &'static str,
 ) -> JsonResult<T> {
-    match obj.get(field) {
-        Some(val) => T::from_json_value(val),
-        None => T::missing_field_value().ok_or_else(|| JsonError::missing_field(field)),
+    extract_object_field_with_options(obj, field, &JsonOptions::new())
+}
+
+/// オプションを考慮し、キー不在時は `default_fn` を用いるオブジェクトフィールド抽出ヘルパー
+pub fn extract_object_field_or_else<T: JsonDeserialize, F: FnOnce() -> T>(
+    obj: &JsonObject,
+    field: &'static str,
+    options: &JsonOptions,
+    default_fn: F,
+) -> JsonResult<T> {
+    match lookup_object_field(obj, field, options) {
+        Some(val) => T::from_json_value_with_options(val, options),
+        None => Ok(default_fn()),
     }
 }
 
@@ -61,13 +105,20 @@ impl JsonSerializer {
         value: &T,
         options: &JsonOptions,
     ) -> JsonResult<String> {
-        let mut writer = JsonWriter::new(options.write_indented);
+        let mut writer = JsonWriter::with_options(options);
         value.serialize_json(&mut writer)?;
         Ok(writer.into_string())
     }
 
     pub fn serialize_to_vec<T: JsonSerialize + ?Sized>(value: &T) -> JsonResult<Vec<u8>> {
-        let mut writer = JsonWriter::new(false);
+        Self::serialize_to_vec_with_options(value, &JsonOptions::new())
+    }
+
+    pub(super) fn serialize_to_vec_with_options<T: JsonSerialize + ?Sized>(
+        value: &T,
+        options: &JsonOptions,
+    ) -> JsonResult<Vec<u8>> {
+        let mut writer = JsonWriter::with_options(options);
         value.serialize_json(&mut writer)?;
         Ok(writer.into_bytes())
     }
@@ -91,7 +142,7 @@ impl JsonSerializer {
         options: &JsonOptions,
     ) -> JsonResult<T> {
         let value = JsonValue::parse_with_options(json, options)?;
-        T::from_json_value(&value)
+        T::from_json_value_with_options(&value, options)
     }
 
     pub fn deserialize_bytes<T: JsonDeserialize>(utf8_json: &[u8]) -> JsonResult<T> {
@@ -112,17 +163,29 @@ impl<T: JsonSerialize + ?Sized> JsonSerialize for &T {
     fn serialize_json(&self, writer: &mut JsonWriter) -> JsonResult<()> {
         (**self).serialize_json(writer)
     }
+
+    fn is_json_null(&self) -> bool {
+        (**self).is_json_null()
+    }
 }
 
 impl<T: JsonSerialize + ?Sized> JsonSerialize for Box<T> {
     fn serialize_json(&self, writer: &mut JsonWriter) -> JsonResult<()> {
         (**self).serialize_json(writer)
     }
+
+    fn is_json_null(&self) -> bool {
+        (**self).is_json_null()
+    }
 }
 
 impl<T: JsonDeserialize> JsonDeserialize for Box<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
-        Ok(Box::new(T::from_json_value(value)?))
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
+        Ok(Box::new(T::from_json_value_with_options(value, options)?))
     }
 }
 
@@ -130,11 +193,19 @@ impl<T: JsonSerialize + ?Sized> JsonSerialize for Arc<T> {
     fn serialize_json(&self, writer: &mut JsonWriter) -> JsonResult<()> {
         (**self).serialize_json(writer)
     }
+
+    fn is_json_null(&self) -> bool {
+        (**self).is_json_null()
+    }
 }
 
 impl<T: JsonDeserialize> JsonDeserialize for Arc<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
-        Ok(Arc::new(T::from_json_value(value)?))
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
+        Ok(Arc::new(T::from_json_value_with_options(value, options)?))
     }
 }
 
@@ -155,6 +226,10 @@ impl JsonSerialize for JsonValue {
             Self::Object(obj) => obj.serialize_json(writer)?,
         }
         Ok(())
+    }
+
+    fn is_json_null(&self) -> bool {
+        self.is_null()
     }
 
     fn to_json_value(&self) -> JsonResult<JsonValue> {
@@ -396,14 +471,25 @@ impl<T: JsonSerialize> JsonSerialize for Option<T> {
             }
         }
     }
+
+    fn is_json_null(&self) -> bool {
+        match self {
+            Some(v) => v.is_json_null(),
+            None => true,
+        }
+    }
 }
 
 impl<T: JsonDeserialize> JsonDeserialize for Option<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         if value.is_null() {
             Ok(None)
         } else {
-            T::from_json_value(value).map(Some)
+            T::from_json_value_with_options(value, options).map(Some)
         }
     }
 
@@ -437,12 +523,16 @@ impl<T: JsonSerialize> JsonSerialize for Vec<T> {
 
 impl<T: JsonDeserialize> JsonDeserialize for Vec<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let arr = value
             .as_array()
             .ok_or_else(|| JsonError::type_mismatch("array"))?;
         let mut out = Vec::with_capacity(arr.len());
         for item in arr {
-            out.push(T::from_json_value(item)?);
+            out.push(T::from_json_value_with_options(item, options)?);
         }
         Ok(out)
     }
@@ -461,12 +551,16 @@ impl<T: JsonSerialize> JsonSerialize for VecDeque<T> {
 
 impl<T: JsonDeserialize> JsonDeserialize for VecDeque<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let arr = value
             .as_array()
             .ok_or_else(|| JsonError::type_mismatch("array"))?;
         let mut out = VecDeque::with_capacity(arr.len());
         for item in arr {
-            out.push_back(T::from_json_value(item)?);
+            out.push_back(T::from_json_value_with_options(item, options)?);
         }
         Ok(out)
     }
@@ -485,12 +579,16 @@ impl<T: JsonSerialize> JsonSerialize for HashSet<T> {
 
 impl<T: JsonDeserialize + Eq + core::hash::Hash> JsonDeserialize for HashSet<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let arr = value
             .as_array()
             .ok_or_else(|| JsonError::type_mismatch("array"))?;
         let mut out = HashSet::with_capacity(arr.len());
         for item in arr {
-            out.insert(T::from_json_value(item)?);
+            out.insert(T::from_json_value_with_options(item, options)?);
         }
         Ok(out)
     }
@@ -509,12 +607,16 @@ impl<T: JsonSerialize> JsonSerialize for BTreeSet<T> {
 
 impl<T: JsonDeserialize + Ord> JsonDeserialize for BTreeSet<T> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let arr = value
             .as_array()
             .ok_or_else(|| JsonError::type_mismatch("array"))?;
         let mut out = BTreeSet::new();
         for item in arr {
-            out.insert(T::from_json_value(item)?);
+            out.insert(T::from_json_value_with_options(item, options)?);
         }
         Ok(out)
     }
@@ -533,12 +635,16 @@ impl<V: JsonSerialize> JsonSerialize for Dictionary<String, V> {
 
 impl<V: JsonDeserialize> JsonDeserialize for Dictionary<String, V> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let obj = value
             .as_object()
             .ok_or_else(|| JsonError::type_mismatch("object"))?;
         let mut dict = Dictionary::with_capacity(obj.len());
         for (k, v) in obj.iter() {
-            dict.insert(k.clone(), V::from_json_value(v)?);
+            dict.insert(k.clone(), V::from_json_value_with_options(v, options)?);
         }
         Ok(dict)
     }
@@ -557,12 +663,16 @@ impl<V: JsonSerialize> JsonSerialize for BTreeMap<String, V> {
 
 impl<V: JsonDeserialize> JsonDeserialize for BTreeMap<String, V> {
     fn from_json_value(value: &JsonValue) -> JsonResult<Self> {
+        Self::from_json_value_with_options(value, &JsonOptions::new())
+    }
+
+    fn from_json_value_with_options(value: &JsonValue, options: &JsonOptions) -> JsonResult<Self> {
         let obj = value
             .as_object()
             .ok_or_else(|| JsonError::type_mismatch("object"))?;
         let mut map = BTreeMap::new();
         for (k, v) in obj.iter() {
-            map.insert(k.clone(), V::from_json_value(v)?);
+            map.insert(k.clone(), V::from_json_value_with_options(v, options)?);
         }
         Ok(map)
     }

@@ -370,4 +370,369 @@ pub fn run() {
             && status_404 == Some(HttpStatusCode::NOT_FOUND),
         "System::Net::Http::HttpClient 非同期 HTTPS JSON 送受信 (put_json_async / 404検出)",
     );
+
+    run_step8_extensions();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JobStatus {
+    Pending,
+    Running,
+    Completed,
+}
+
+dotrs::impl_json_enum!(JobStatus {
+    Pending => "pending",
+    Running => "running",
+    Completed,
+});
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ServerConfig {
+    host: String,
+    port: u16,
+    tls_enabled: bool,
+    status: JobStatus,
+    remark: Option<String>,
+}
+
+dotrs::impl_json_struct!(ServerConfig {
+    host: String = String::from("127.0.0.1"),
+    port => "listenPort": u16 = 8080,
+    tls_enabled: bool,
+    status: JobStatus = JobStatus::Pending,
+    remark: Option<String>,
+});
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NdjsonItem {
+    id: u32,
+    status: JobStatus,
+}
+
+dotrs::impl_json_struct!(NdjsonItem {
+    id: u32,
+    status: JobStatus,
+});
+
+fn run_step8_extensions() {
+    use dotrs::System::Collections::OrderedDictionary;
+    use dotrs::System::IO::PathBuf;
+    use dotrs::System::Text::Json::{JsonLinesReader, JsonObject};
+    use dotrs::System::{
+        DateOnly, JstDateTime, OffsetDateTime, SemVer, TimeOnly, TimeSpan, Version,
+    };
+
+    // 7. JsonOptions (case-insensitive / ignore_null_fields) + impl_json_struct! 既定値 + impl_json_enum!
+    let status_from: JsonValue = JobStatus::Running.into();
+    let status_completed = JsonSerializer::serialize(&JobStatus::Completed);
+    let status_strict_err = JsonSerializer::deserialize::<JobStatus>(r#""PENDING""#);
+    let ci_opts = JsonOptions::new().with_property_name_case_insensitive(true);
+    let status_ci = JsonSerializer::deserialize_with_options::<JobStatus>(r#""PENDING""#, &ci_opts);
+    let status_unknown =
+        JsonSerializer::deserialize_with_options::<JobStatus>(r#""failed""#, &ci_opts);
+
+    let default_cfg = JsonSerializer::deserialize::<ServerConfig>(r#"{"tls_enabled":true}"#);
+    let ci_vec_cfg = JsonSerializer::deserialize_with_options::<Vec<ServerConfig>>(
+        r#"[{"HOST":"localhost","LISTENPORT":9443,"TLS_ENABLED":false,"STATUS":"RUNNING"}]"#,
+        &ci_opts,
+    );
+
+    let ignore_null_opts = JsonOptions::new().with_ignore_null_fields(true);
+    let mut null_ordered: OrderedDictionary<String, Option<i32>> = OrderedDictionary::new();
+    null_ordered.insert(String::from("a"), Some(1));
+    null_ordered.insert(String::from("b"), None);
+    let mut null_obj = JsonObject::new();
+    null_obj.insert("keep", 10);
+    null_obj.insert("drop", JsonValue::Null);
+    let cfg_with_none = ServerConfig {
+        host: String::from("10.0.0.1"),
+        port: 443,
+        tls_enabled: true,
+        status: JobStatus::Completed,
+        remark: None,
+    };
+    let encoded_cfg_no_null =
+        JsonSerializer::serialize_with_options(&cfg_with_none, &ignore_null_opts);
+    let encoded_ordered_no_null =
+        JsonSerializer::serialize_with_options(&null_ordered, &ignore_null_opts);
+    let encoded_obj_no_null = JsonSerializer::serialize_with_options(&null_obj, &ignore_null_opts);
+
+    let opts_ok = status_from == JsonValue::from("running")
+        && status_completed.as_deref() == Ok(r#""Completed""#)
+        && matches!(
+            status_strict_err,
+            Err(ref e) if matches!(e.kind(), JsonErrorKind::InvalidValue(_))
+        )
+        && status_ci == Ok(JobStatus::Pending)
+        && matches!(
+            status_unknown,
+            Err(ref e) if matches!(e.kind(), JsonErrorKind::InvalidValue(_))
+        )
+        && default_cfg
+            == Ok(ServerConfig {
+                host: String::from("127.0.0.1"),
+                port: 8080,
+                tls_enabled: true,
+                status: JobStatus::Pending,
+                remark: None,
+            })
+        && ci_vec_cfg
+            == Ok(vec![ServerConfig {
+                host: String::from("localhost"),
+                port: 9443,
+                tls_enabled: false,
+                status: JobStatus::Running,
+                remark: None,
+            }])
+        && encoded_cfg_no_null.as_deref()
+            == Ok(
+                r#"{"host":"10.0.0.1","listenPort":443,"tls_enabled":true,"status":"Completed"}"#,
+            )
+        && encoded_ordered_no_null.as_deref() == Ok(r#"{"a":1}"#)
+        && encoded_obj_no_null.as_deref() == Ok(r#"{"keep":10}"#);
+    check(
+        opts_ok,
+        "System::Text::Json (impl_json_enum!・impl_json_struct!既定値・大文字小文字無視・Null省略)",
+    );
+
+    // 8. Step 8 新規型・OrderedDictionary・タプルのシリアライズ/デシリアライズ往復検証
+    let ver = Version::with_revision(1, 2, 3, 4);
+    let semver_ok = SemVer::try_parse("2.1.0-rc.1+build.77");
+    let ts_pos = TimeSpan::from_millis(3_723_456);
+    let ts_neg = TimeSpan::from_millis(-1_500);
+    let date_only = DateOnly::from_ymd(2026, 12, 11);
+    let time_only = TimeOnly::from_hms_milli(19, 23, 48, 250);
+    let jst_dt = JstDateTime::from_ymd_hms(2026, 12, 11, 19, 23, 48);
+    let offset_dt = OffsetDateTime::from_ymd_hms_offset(2026, 12, 11, 10, 23, 48, -300);
+    let path_buf = PathBuf::from("/var/log/dotrs.log");
+
+    let mut ordered: OrderedDictionary<String, i32> = OrderedDictionary::new();
+    ordered.insert(String::from("third"), 3);
+    ordered.insert(String::from("first"), 1);
+    ordered.insert(String::from("second"), 2);
+
+    let tuple2 = (String::from("pair"), 42i32);
+    let tuple3 = (String::from("item"), 7i32, true);
+    let tuple_bad_len = JsonSerializer::deserialize::<(String, i32, bool)>(r#"["only",1]"#);
+
+    let types_ok = if let (Some(sv), Some(d_only), Some(t_only), Some(j_dt), Some(o_dt)) =
+        (semver_ok, date_only, time_only, jst_dt, offset_dt)
+    {
+        let ver_rt = JsonSerializer::serialize(&ver)
+            .and_then(|s| JsonSerializer::deserialize::<Version>(&s));
+        let sv_rt =
+            JsonSerializer::serialize(&sv).and_then(|s| JsonSerializer::deserialize::<SemVer>(&s));
+        let ts_pos_rt = JsonSerializer::serialize(&ts_pos)
+            .and_then(|s| JsonSerializer::deserialize::<TimeSpan>(&s));
+        let ts_neg_rt = JsonSerializer::serialize(&ts_neg)
+            .and_then(|s| JsonSerializer::deserialize::<TimeSpan>(&s));
+        let d_rt = JsonSerializer::serialize(&d_only)
+            .and_then(|s| JsonSerializer::deserialize::<DateOnly>(&s));
+        let t_rt = JsonSerializer::serialize(&t_only)
+            .and_then(|s| JsonSerializer::deserialize::<TimeOnly>(&s));
+        let j_rt = JsonSerializer::serialize(&j_dt)
+            .and_then(|s| JsonSerializer::deserialize::<JstDateTime>(&s));
+        let j_local_rt = JsonSerializer::deserialize::<JstDateTime>(r#""2026-12-11 19:23:48""#);
+        let o_rt = JsonSerializer::serialize(&o_dt)
+            .and_then(|s| JsonSerializer::deserialize::<OffsetDateTime>(&s));
+        let p_rt = JsonSerializer::serialize(&path_buf)
+            .and_then(|s| JsonSerializer::deserialize::<PathBuf>(&s));
+        let ordered_json = JsonSerializer::serialize(&ordered);
+        let ordered_rt = ordered_json
+            .as_ref()
+            .ok()
+            .and_then(|s| JsonSerializer::deserialize::<OrderedDictionary<String, i32>>(s).ok());
+        let ordered_keys: Option<Vec<&str>> = ordered_rt
+            .as_ref()
+            .map(|od| od.keys().map(String::as_str).collect());
+
+        let tuple4 = (10i32, false, ver, d_only);
+        let t2_rt = JsonSerializer::serialize(&tuple2)
+            .and_then(|s| JsonSerializer::deserialize::<(String, i32)>(&s));
+        let t3_rt = JsonSerializer::serialize(&tuple3)
+            .and_then(|s| JsonSerializer::deserialize::<(String, i32, bool)>(&s));
+        let t4_rt = JsonSerializer::serialize(&tuple4)
+            .and_then(|s| JsonSerializer::deserialize::<(i32, bool, Version, DateOnly)>(&s));
+
+        ver_rt == Ok(ver)
+            && matches!(sv_rt, Ok(ref parsed) if parsed.exact_eq(&sv))
+            && ts_pos_rt == Ok(ts_pos)
+            && ts_neg_rt == Ok(ts_neg)
+            && d_rt == Ok(d_only)
+            && t_rt == Ok(t_only)
+            && j_rt == Ok(j_dt)
+            && j_local_rt == Ok(j_dt)
+            && matches!(o_rt, Ok(ref parsed) if parsed.exact_eq(&o_dt))
+            && p_rt == Ok(path_buf)
+            && ordered_json.as_deref() == Ok(r#"{"third":3,"first":1,"second":2}"#)
+            && ordered_rt == Some(ordered)
+            && ordered_keys == Some(vec!["third", "first", "second"])
+            && t2_rt == Ok(tuple2)
+            && t3_rt == Ok(tuple3)
+            && t4_rt == Ok(tuple4)
+            && matches!(
+                tuple_bad_len,
+                Err(ref e) if matches!(e.kind(), JsonErrorKind::InvalidValue(_))
+            )
+    } else {
+        false
+    };
+    check(
+        types_ok,
+        "System::Text::Json (Version・SemVer・日時型群・PathBuf・OrderedDictionary・タプル往復)",
+    );
+
+    // 9. RFC 6901 JSON Pointer ＆ RFC 7396 JSON Merge Patch 検証
+    let mut ptr_doc = json!({
+        "a": [
+            { "b": 123 },
+            { "b": 456 }
+        ],
+        "~/": "slash-tilde",
+        "~1": "tilde-one",
+        "": "empty-key"
+    });
+    if let Some(target) = ptr_doc.pointer_mut("/a/1/b") {
+        *target = JsonValue::from(999);
+    }
+    let pointer_ok = ptr_doc.pointer("") == Some(&ptr_doc)
+        && ptr_doc.pointer("/a/0/b").and_then(JsonValue::as_i64) == Some(123)
+        && ptr_doc.pointer("/a/1/b").and_then(JsonValue::as_i64) == Some(999)
+        && ptr_doc.pointer("/~0~1").and_then(JsonValue::as_str) == Some("slash-tilde")
+        && ptr_doc.pointer("/~01").and_then(JsonValue::as_str) == Some("tilde-one")
+        && ptr_doc.pointer("/").and_then(JsonValue::as_str) == Some("empty-key")
+        && ptr_doc.pointer("a/0/b").is_none()
+        && ptr_doc.pointer("/~2").is_none()
+        && ptr_doc.pointer("/a/01/b").is_none()
+        && ptr_doc.pointer("/a/99").is_none();
+
+    let mut rfc_doc = json!({
+        "title": "Goodbye!",
+        "author": {
+            "givenName": "John",
+            "familyName": "Doe"
+        },
+        "tags": ["example", "sample"],
+        "content": "This will be unchanged"
+    });
+    let rfc_patch = json!({
+        "title": "Hello!",
+        "phoneNumber": "+01-123-456-7890",
+        "author": {
+            "familyName": null
+        },
+        "tags": ["example"]
+    });
+    rfc_doc.merge_patch(&rfc_patch);
+    let mut non_obj_target = json!([1, 2]);
+    non_obj_target.merge_patch(&json!({ "a": "b", "c": null }));
+
+    let merge_ok = rfc_doc.pointer("/title").and_then(JsonValue::as_str) == Some("Hello!")
+        && rfc_doc.pointer("/phoneNumber").and_then(JsonValue::as_str) == Some("+01-123-456-7890")
+        && rfc_doc
+            .pointer("/author/givenName")
+            .and_then(JsonValue::as_str)
+            == Some("John")
+        && rfc_doc.pointer("/author/familyName").is_none()
+        && rfc_doc
+            .pointer("/tags")
+            .and_then(JsonValue::as_array)
+            .is_some_and(|a| {
+                a.len() == 1 && a.first().and_then(JsonValue::as_str) == Some("example")
+            })
+        && rfc_doc.pointer("/content").and_then(JsonValue::as_str)
+            == Some("This will be unchanged")
+        && non_obj_target.pointer("/a").and_then(JsonValue::as_str) == Some("b")
+        && non_obj_target.pointer("/c").is_none();
+    check(
+        pointer_ok && merge_ok,
+        "System::Text::Json (RFC 6901 pointer/pointer_mut・RFC 7396 merge_patch)",
+    );
+
+    // 10. JsonLinesReader（BOM・空行・行番号エラー）・write_line・非同期 I/O 検証
+    let mut line_out = Vec::new();
+    let item1 = NdjsonItem {
+        id: 1,
+        status: JobStatus::Pending,
+    };
+    let item2 = NdjsonItem {
+        id: 2,
+        status: JobStatus::Running,
+    };
+    let write_line_res1 =
+        JsonSerializer::write_line_with_options(&mut line_out, &item1, &JsonOptions::pretty());
+    let write_line_res2 = JsonSerializer::write_line(&mut line_out, &item2);
+    let line_out_str = String::from_utf8(line_out.clone()).ok();
+
+    let ndjson_payload =
+        "\u{FEFF}\r\n  \n{\"id\":1,\"status\":\"pending\"}\r\n\n{\"id\":2,\"status\":\"running\"}";
+    let mut lines_reader = JsonLinesReader::new(Cursor::new(ndjson_payload.as_bytes()));
+    let r1 = lines_reader.next_item::<NdjsonItem>();
+    let line_num_1 = lines_reader.line_number();
+    let r2 = lines_reader.next_item::<NdjsonItem>();
+    let line_num_2 = lines_reader.line_number();
+    let r3 = lines_reader.next_item::<NdjsonItem>();
+
+    let bad_ndjson = "{\"id\":1}\n   \n{broken}\n";
+    let mut bad_lines = JsonLinesReader::new(Cursor::new(bad_ndjson.as_bytes()));
+    let bad_first = bad_lines.next_value();
+    let bad_err = bad_lines.next_value();
+
+    let async_res = block_on(async {
+        let mut async_buf = Vec::new();
+        JsonSerializer::serialize_to_writer_with_options_async(
+            &mut async_buf,
+            &cfg_with_none,
+            &ignore_null_opts,
+        )
+        .await?;
+        let mut cur_r = Cursor::new(async_buf);
+        let decoded_cfg: ServerConfig =
+            JsonSerializer::deserialize_from_reader_with_options_async(&mut cur_r, &ci_opts)
+                .await?;
+
+        let mut async_plain_buf = Vec::new();
+        JsonSerializer::serialize_to_writer_async(&mut async_plain_buf, &item1).await?;
+        let mut plain_cur = Cursor::new(async_plain_buf);
+        let decoded_item: NdjsonItem =
+            JsonSerializer::deserialize_from_reader_async(&mut plain_cur).await?;
+
+        let mut async_lines_out = Vec::new();
+        JsonSerializer::write_line_async(&mut async_lines_out, &item1).await?;
+        JsonSerializer::write_line_async(&mut async_lines_out, &item2).await?;
+
+        let mut async_reader = JsonLinesReader::new(Cursor::new(async_lines_out));
+        let v1 = async_reader.next_value_async().await?;
+        let i2 = async_reader.next_item_async::<NdjsonItem>().await?;
+        let end = async_reader.next_item_async::<NdjsonItem>().await?;
+
+        Ok::<_, dotrs::System::Text::Json::JsonError>((
+            decoded_cfg == cfg_with_none,
+            decoded_item == item1,
+            v1.as_ref()
+                .and_then(|v| v.pointer("/id"))
+                .and_then(JsonValue::as_u64)
+                == Some(1),
+            i2 == Some(item2.clone()),
+            end.is_none(),
+        ))
+    });
+
+    let lines_and_async_ok = write_line_res1.is_ok()
+        && write_line_res2.is_ok()
+        && line_out_str.as_deref()
+            == Some("{\"id\":1,\"status\":\"pending\"}\n{\"id\":2,\"status\":\"running\"}\n")
+        && r1 == Ok(Some(item1))
+        && line_num_1 == 3
+        && r2 == Ok(Some(item2))
+        && line_num_2 == 5
+        && r3 == Ok(None)
+        && bad_first.is_ok()
+        && matches!(bad_err, Err(ref e) if e.line() == 3)
+        && async_res == Ok((true, true, true, true, true));
+    check(
+        lines_and_async_ok,
+        "System::Text::Json (JsonLinesReader BOM/空行/行番号・write_line・非同期ストリーム I/O)",
+    );
 }

@@ -5,7 +5,7 @@
 extern crate alloc;
 
 #[cfg(feature = "json")]
-pub use dotrs_core::{impl_json_struct, json};
+pub use dotrs_core::{impl_json_enum, impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{

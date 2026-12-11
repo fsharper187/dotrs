@@ -76,7 +76,7 @@ pub mod System {
         #[cfg(feature = "json")]
         pub mod Json {
             pub use crate::text::json::*;
-            pub use crate::{impl_json_struct, json};
+            pub use crate::{impl_json_enum, impl_json_struct, json};
         }
     }
 
