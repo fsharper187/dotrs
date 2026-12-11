@@ -22,6 +22,7 @@ mod io_test;
 mod json_test;
 mod net_test;
 mod process_test;
+mod text_formats_test;
 mod tls_test;
 
 fn assert_true(condition: bool, name: &str) {
@@ -429,6 +430,7 @@ fn suite_main() -> u32 {
     http_test::run();
     http_client_test::run();
     json_test::run();
+    text_formats_test::run();
     facade_test::run();
     process_test::run();
     0

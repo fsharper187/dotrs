@@ -63,6 +63,16 @@ pub mod System {
     }
 
     pub mod Text {
+        pub use crate::text::key_value::{
+            KeyValueDocument, KeyValueError, KeyValueFormat, KeyValueText,
+        };
+
+        pub mod Csv {
+            pub use crate::text::csv::{
+                CsvError, CsvErrorKind, CsvOptions, CsvReader, CsvRecord, CsvWriter,
+            };
+        }
+
         #[cfg(feature = "json")]
         pub mod Json {
             pub use crate::text::json::*;
