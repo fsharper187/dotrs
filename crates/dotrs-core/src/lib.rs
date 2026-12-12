@@ -18,6 +18,7 @@ mod math;
 mod process;
 mod random;
 mod text;
+mod threading;
 mod time;
 mod version;
 
@@ -105,6 +106,11 @@ pub mod System {
     }
 
     pub mod Threading {
+        pub use crate::threading::{LazyLock, sleep};
         pub use dotrs_async::*;
+        pub use dotrs_pal::{
+            Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard,
+            ThreadHandle, WaitTimeoutResult, current_thread_id, sleep_ms, spawn_thread,
+        };
     }
 }

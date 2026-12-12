@@ -85,9 +85,11 @@ unsafe extern "system" {
     fn CloseHandle(hObject: Handle) -> i32;
     fn Sleep(dwMilliseconds: u32);
     fn GetLastError() -> u32;
+    fn GetCurrentThreadId() -> u32;
 
     // ロック・待機通知（条件変数）用 API
     fn AcquireSRWLockExclusive(SRWLock: *mut SRWLOCK);
+    fn TryAcquireSRWLockExclusive(SRWLock: *mut SRWLOCK) -> u8;
     fn ReleaseSRWLockExclusive(SRWLock: *mut SRWLOCK);
     fn SleepConditionVariableSRW(
         ConditionVariable: *mut CONDITION_VARIABLE,
@@ -238,6 +240,11 @@ pub fn sleep_ms(millis: u32) {
     }
 }
 
+/// 現在の OS スレッドの識別子（Thread ID）を取得します。
+pub fn current_thread_id() -> u64 {
+    unsafe { GetCurrentThreadId() as u64 }
+}
+
 /// OS スレッドのハンドル（スコープを抜けると自動的に CloseHandle されます）
 pub struct ThreadHandle {
     handle: Handle,
@@ -331,6 +338,16 @@ impl<T> Mutex<T> {
             AcquireSRWLockExclusive(self.lock.get());
         }
         MutexGuard { mutex: self }
+    }
+
+    /// ロックが現在取得可能な場合のみ即座に取得し、競合時は待機せず `None` を返します。
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        let acquired = unsafe { TryAcquireSRWLockExclusive(self.lock.get()) };
+        if acquired != 0 {
+            Some(MutexGuard { mutex: self })
+        } else {
+            None
+        }
     }
 }
 

@@ -9,24 +9,14 @@ pub use dotrs_core::{impl_json_enum, impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{
-        Console, Convert, ConvertError, DateOnly, DayOfWeek, Decimal, DecimalParseError,
-        Environment, Guid, JstDateTime, Math, MathF, MidpointRounding, OffsetDateTime, Random,
-        SemVer, Stderr, Stdin, Stdout, TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError,
-        local_utc_offset, local_utc_offset_minutes,
+        Buffers, Collections, Console, Convert, ConvertError, DateOnly, DayOfWeek, Decimal,
+        DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, Math, MathF,
+        MidpointRounding, OffsetDateTime, Random, SemVer, Stderr, Stdin, Stdout, Text, Threading,
+        TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
+        local_utc_offset_minutes,
     };
     #[cfg(feature = "net")]
-    pub use dotrs_net::System::{Uri, UriError};
-
-    pub use dotrs_core::System::{Buffers, Collections, Diagnostics, IO, Text};
-    #[cfg(feature = "net")]
-    pub use dotrs_net::System::Net;
-
-    pub mod Threading {
-        pub use dotrs_core::System::Threading::*;
-        pub use dotrs_pal::{
-            Condvar, Mutex, MutexGuard, ThreadHandle, WaitTimeoutResult, sleep_ms, spawn_thread,
-        };
-    }
+    pub use dotrs_net::System::{Net, Uri, UriError};
 }
 
 pub mod runtime {

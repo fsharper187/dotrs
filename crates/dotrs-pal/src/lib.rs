@@ -61,6 +61,7 @@ macro_rules! pal_define_entry {
 mod rt;
 
 pub use rt::*;
+pub use sync::*;
 
 pub mod env;
 #[cfg(feature = "fs")]
@@ -69,5 +70,6 @@ pub mod fs;
 pub mod net;
 #[cfg(feature = "process")]
 pub mod process;
+pub mod sync;
 #[cfg(feature = "tls")]
 pub mod tls;

@@ -25,6 +25,11 @@ const SYS_FUTEX: c_long = 202;
 #[cfg(target_arch = "aarch64")]
 const SYS_FUTEX: c_long = 98;
 
+#[cfg(target_arch = "x86_64")]
+const SYS_GETTID: c_long = 186;
+#[cfg(target_arch = "aarch64")]
+const SYS_GETTID: c_long = 178;
+
 const DEFAULT_THREAD_STACK_SIZE: usize = 2 * 1024 * 1024;
 
 #[repr(C, align(16))]
@@ -283,6 +288,12 @@ pub fn sleep_ms(millis: u32) {
     }
 }
 
+/// 現在の OS スレッドの識別子（TID）を取得します。
+pub fn current_thread_id() -> u64 {
+    let tid = unsafe { syscall(SYS_GETTID) };
+    if tid > 0 { tid as u64 } else { 0 }
+}
+
 /// OS スレッドのハンドル（`join` されずに破棄された場合は自動的にデタッチされます）
 pub struct ThreadHandle {
     thread: Pthread,
@@ -412,6 +423,19 @@ impl<T> Mutex<T> {
     pub fn lock(&self) -> MutexGuard<'_, T> {
         raw_lock(&self.state);
         MutexGuard { mutex: self }
+    }
+
+    /// ロックが現在取得可能な場合のみ即座に取得し、競合時は待機せず `None` を返します。
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        if self
+            .state
+            .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            Some(MutexGuard { mutex: self })
+        } else {
+            None
+        }
     }
 }
 
