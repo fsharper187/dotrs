@@ -4,10 +4,16 @@
 
 extern crate alloc;
 
+mod combinators;
+mod pool;
 mod timer;
 
+pub use combinators::{
+    Either2, TimeoutError, TimeoutTask, WhenAllVec, WhenAny2, WhenAnyVec, YieldNow,
+};
+
 use alloc::boxed::Box;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::task::Wake;
 use alloc::vec::Vec;
 use core::error::Error;
@@ -88,18 +94,40 @@ impl Error for OperationCanceledError {}
 pub(crate) struct CancellationState {
     pub(crate) cancelled: bool,
     wakers: Vec<Waker>,
+    children: Vec<Weak<Mutex<CancellationState>>>,
+}
+
+fn drain_cancel_node(
+    state: &Mutex<CancellationState>,
+    pending: &mut Vec<Arc<Mutex<CancellationState>>>,
+) -> Vec<Waker> {
+    let (wakers, children) = {
+        let mut guard = state.lock();
+        if guard.cancelled {
+            return Vec::new();
+        }
+        guard.cancelled = true;
+        (
+            core::mem::take(&mut guard.wakers),
+            core::mem::take(&mut guard.children),
+        )
+    };
+    for weak in children {
+        if let Some(child) = weak.upgrade() {
+            pending.push(child);
+        }
+    }
+    wakers
 }
 
 pub(crate) fn cancel_state(state: &Mutex<CancellationState>) {
-    let wakers = {
-        let mut guard = state.lock();
-        if guard.cancelled {
-            return;
-        }
-        guard.cancelled = true;
-        core::mem::take(&mut guard.wakers)
-    };
-    for waker in wakers {
+    let mut pending = Vec::new();
+    let mut all_wakers = drain_cancel_node(state, &mut pending);
+    while let Some(child) = pending.pop() {
+        let mut child_wakers = drain_cancel_node(&child, &mut pending);
+        all_wakers.append(&mut child_wakers);
+    }
+    for waker in all_wakers {
         waker.wake();
     }
 }
@@ -118,12 +146,58 @@ impl Default for CancellationTokenSource {
 
 impl CancellationTokenSource {
     pub fn new() -> Self {
+        Self::with_cancelled(false)
+    }
+
+    fn with_cancelled(cancelled: bool) -> Self {
         Self {
             state: Arc::new(Mutex::new(CancellationState {
-                cancelled: false,
+                cancelled,
                 wakers: Vec::new(),
+                children: Vec::new(),
             })),
         }
+    }
+
+    /// 複数の親トークンのいずれかがキャンセルされたときに連動してキャンセルされる新しいソースを作成します。
+    pub fn create_linked(tokens: &[CancellationToken]) -> Self {
+        if tokens
+            .iter()
+            .any(CancellationToken::is_cancellation_requested)
+        {
+            return Self::with_cancelled(true);
+        }
+
+        let child = Self::new();
+        let mut parent_cancelled = false;
+
+        for token in tokens {
+            let Some(parent_state) = &token.inner else {
+                continue;
+            };
+            {
+                let mut guard = parent_state.lock();
+                if guard.cancelled {
+                    parent_cancelled = true;
+                } else {
+                    if guard.children.len() > 16 {
+                        guard.children.retain(|w| w.strong_count() > 0);
+                    }
+                    guard.children.push(Arc::downgrade(&child.state));
+                }
+            }
+            if parent_cancelled || token.is_cancellation_requested() {
+                child.cancel();
+                break;
+            }
+        }
+
+        child
+    }
+
+    /// 2 つの親トークンのいずれかがキャンセルされたときに連動してキャンセルされる新しいソースを作成します。
+    pub fn create_linked2(first: &CancellationToken, second: &CancellationToken) -> Self {
+        Self::create_linked(&[first.clone(), second.clone()])
     }
 
     /// 監視側に渡す `CancellationToken` を取得します。
@@ -328,6 +402,35 @@ pub struct DelayTask {
     state: Arc<Mutex<DelayState>>,
 }
 
+impl DelayTask {
+    pub(crate) fn from_duration(duration: core::time::Duration) -> Self {
+        if duration.is_zero() {
+            return Self {
+                deadline_micros: dotrs_pal::now_micros(),
+                state: Arc::new(Mutex::new(DelayState {
+                    completed: true,
+                    aborted: false,
+                    started: false,
+                    waker: None,
+                })),
+            };
+        }
+        let micros = u64::try_from(duration.as_micros())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let deadline_micros = dotrs_pal::now_micros().saturating_add(micros);
+        Self {
+            deadline_micros,
+            state: Arc::new(Mutex::new(DelayState {
+                completed: false,
+                aborted: false,
+                started: false,
+                waker: None,
+            })),
+        }
+    }
+}
+
 impl Drop for DelayTask {
     fn drop(&mut self) {
         let mut guard = self.state.lock();
@@ -427,12 +530,30 @@ impl<F1: Future, F2: Future> Future for WhenAll2<F1, F2> {
     }
 }
 
+fn make_run_job<F, T>(f: F, worker_state: Arc<Mutex<RunState<T>>>) -> pool::Job
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    Box::new(move || {
+        let value = f();
+        let waker = {
+            let mut guard = worker_state.lock();
+            guard.result = Some(value);
+            guard.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    })
+}
+
 /// .NET の `System.Threading.Tasks.Task` に相当する非同期操作のエントリポイント
 pub struct Task;
 
 impl Task {
-    /// 重い計算やブロッキング処理を別 OS スレッドへ逃がし、完了を `.await` できるタスクを起動します。
-    /// スレッド起動に失敗した場合は `None` を返します。
+    /// 重い計算やブロッキング処理を共有ワーカースレッドプールへ逃がし、完了を `.await` できるタスクを起動します。
+    /// ワーカー起動に失敗し実行不能な場合は `None` を返します。
     pub fn try_run<F, T>(f: F) -> Option<RunTask<T>>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -442,26 +563,16 @@ impl Task {
             result: None,
             waker: None,
         }));
-        let worker_state = Arc::clone(&state);
-
-        dotrs_pal::spawn_thread(move || {
-            let value = f();
-            let waker = {
-                let mut guard = worker_state.lock();
-                guard.result = Some(value);
-                guard.waker.take()
-            };
-            if let Some(w) = waker {
-                w.wake();
-            }
-        })?;
-
+        let job = make_run_job(f, Arc::clone(&state));
+        if !pool::submit(job) {
+            return None;
+        }
         Some(RunTask { state })
     }
 
-    /// 重い計算やブロッキング処理を別 OS スレッドへ逃がし、完了を `.await` できるタスクを起動します。
+    /// 重い計算やブロッキング処理を共有ワーカースレッドプールへ逃がし、完了を `.await` できるタスクを起動します。
     /// （C# の `Task.Run(...)` に相当）
-    /// スレッド起動に失敗した場合は呼び出し側スレッドで同期実行して結果を格納します。
+    /// ワーカー起動に失敗し実行不能な場合は呼び出し側スレッドで同期実行して結果を格納します。
     pub fn run<F, T>(f: F) -> RunTask<T>
     where
         F: FnOnce() -> T + Send + 'static,
@@ -471,34 +582,27 @@ impl Task {
             result: None,
             waker: None,
         }));
-        let worker_state = Arc::clone(&state);
-        let task_fn = Arc::new(Mutex::new(Some(f)));
-        let worker_fn = Arc::clone(&task_fn);
-
-        let handle = dotrs_pal::spawn_thread(move || {
-            let Some(func) = worker_fn.lock().take() else {
-                return;
-            };
-            let value = func();
-            let waker = {
-                let mut guard = worker_state.lock();
-                guard.result = Some(value);
-                guard.waker.take()
-            };
-            if let Some(w) = waker {
-                w.wake();
-            }
-        });
-
-        if handle.is_none()
-            && let Some(func) = task_fn.lock().take()
-        {
-            let value = func();
-            let mut guard = state.lock();
-            guard.result = Some(value);
+        let job = make_run_job(f, Arc::clone(&state));
+        if let Err(fallback_job) = pool::try_submit(job) {
+            fallback_job();
         }
-
         RunTask { state }
+    }
+
+    /// 現在のタスクの実行権を一時的にエグゼキュータへ譲ります。
+    /// （C# の `Task.Yield()` に相当）
+    pub fn yield_now() -> YieldNow {
+        YieldNow::new()
+    }
+
+    /// 指定期間内に `future` が完了しない場合は `Err(TimeoutError)` を返して打ち切ります。
+    pub fn with_timeout<F: Future>(timeout: core::time::Duration, future: F) -> TimeoutTask<F> {
+        TimeoutTask::new(future, DelayTask::from_duration(timeout))
+    }
+
+    /// 指定ミリ秒以内に `future` が完了しない場合は `Err(TimeoutError)` を返して打ち切ります。
+    pub fn with_timeout_ms<F: Future>(millis: u32, future: F) -> TimeoutTask<F> {
+        TimeoutTask::new(future, Self::delay(millis))
     }
 
     /// 指定ミリ秒だけ非同期で待機します。
@@ -545,5 +649,25 @@ impl Task {
             f2: Some(Box::pin(f2)),
             r2: None,
         }
+    }
+
+    /// 複数の同型 `Future` を並行して進め、元の入力順で全結果を収集します。
+    pub fn when_all_vec<F: Future>(futures: Vec<F>) -> WhenAllVec<F> {
+        WhenAllVec::new(futures)
+    }
+
+    /// 2 つの非同期処理を並行して進め、最初に完了した結果を `Either2` で返します（敗者は即時破棄）。
+    /// （C# の `Task.WhenAny(t1, t2)` に相当）
+    pub fn when_any<F1, F2>(f1: F1, f2: F2) -> WhenAny2<F1, F2>
+    where
+        F1: Future,
+        F2: Future,
+    {
+        WhenAny2::new(f1, f2)
+    }
+
+    /// 複数の同型 `Future` を並行して進め、最初に完了した `(index, output)` を返します（空ベクタ時は `None`、敗者は即時破棄）。
+    pub fn when_any_vec<F: Future>(futures: Vec<F>) -> WhenAnyVec<F> {
+        WhenAnyVec::new(futures)
     }
 }

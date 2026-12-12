@@ -109,3 +109,9 @@ impl From<dotrs_async::OperationCanceledError> for IoError {
         Self::new(IoErrorKind::OperationCanceled, "操作はキャンセルされました")
     }
 }
+
+impl From<dotrs_async::TimeoutError> for IoError {
+    fn from(_: dotrs_async::TimeoutError) -> Self {
+        Self::new(IoErrorKind::TimedOut, "操作がタイムアウトしました")
+    }
+}

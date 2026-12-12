@@ -1,11 +1,20 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::future::Future;
+use core::pin::Pin;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use dotrs::System::TimeSpan;
+use core::task::{Context, Poll};
+use core::time::Duration;
+use dotrs::System::Collections::HashSet;
+use dotrs::System::Environment;
+use dotrs::System::IO::{IoError, IoErrorKind};
 use dotrs::System::Threading::{
-    Condvar, LazyLock, Mutex, OnceLock, RwLock, current_thread_id, sleep, spawn_thread,
+    CancellationToken, CancellationTokenSource, Condvar, Either2, LazyLock, Mutex, OnceLock,
+    RwLock, Task, TimeoutError, TimeoutTask, WhenAllVec, WhenAny2, WhenAnyVec, YieldNow, block_on,
+    current_thread_id, sleep, sleep_ms, spawn_thread,
 };
+use dotrs::System::TimeSpan;
 use dotrs_pal::ExclusiveSlot;
 
 fn check(condition: bool, name: &str) {
@@ -18,10 +27,14 @@ fn check(condition: bool, name: &str) {
     dotrs::System::Console::write_line(name);
 }
 
+fn static_lazy_init() -> i32 {
+    40
+}
+
 static STATIC_MUTEX: Mutex<i32> = Mutex::new(10);
 static STATIC_RWLOCK: RwLock<i32> = RwLock::new(20);
 static STATIC_ONCE: OnceLock<i32> = OnceLock::new();
-static STATIC_LAZY: LazyLock<i32> = LazyLock::new(|| 40);
+static STATIC_LAZY: LazyLock<i32> = LazyLock::new(static_lazy_init as fn() -> i32);
 
 fn test_static_sync_primitives() {
     let once_before = STATIC_ONCE.get().is_none();
@@ -46,7 +59,10 @@ fn test_static_sync_primitives() {
         && STATIC_ONCE.get() == Some(&30)
         && lazy_val == 40
         && LazyLock::get(&STATIC_LAZY) == Some(&40);
-    check(ok, "static 同期プリミティブ初期化・参照・更新 (Mutex/RwLock/OnceLock/LazyLock)");
+    check(
+        ok,
+        "static 同期プリミティブ初期化・参照・更新 (Mutex/RwLock/OnceLock/LazyLock)",
+    );
 }
 
 fn test_rwlock_and_mutex_try_lock() {
@@ -248,7 +264,7 @@ fn fn_ptr_init() -> i32 {
 }
 
 fn test_lazy_lock() {
-    let fn_lazy: LazyLock<i32> = LazyLock::new(fn_ptr_init);
+    let fn_lazy: LazyLock<i32> = LazyLock::new(fn_ptr_init as fn() -> i32);
     let default_lazy: LazyLock<Vec<u8>> = LazyLock::default();
     let fn_before = LazyLock::get(&fn_lazy).is_none();
     let fn_val = *fn_lazy;
@@ -340,10 +356,322 @@ fn test_thread_id_sleep_and_exclusive_slot() {
     );
 }
 
+struct DropWatchPending {
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Future for DropWatchPending {
+    type Output = i32;
+
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Poll::Pending
+    }
+}
+
+impl Drop for DropWatchPending {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct DelayedWithDrop {
+    delay: dotrs::System::Threading::DelayTask,
+    value: i32,
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Future for DelayedWithDrop {
+    type Output = i32;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match Pin::new(&mut self.delay).poll(cx) {
+            Poll::Ready(()) => Poll::Ready(self.value),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Drop for DelayedWithDrop {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn test_worker_pool_reuse() {
+    let max_workers = Environment::processor_count()
+        .saturating_mul(8)
+        .clamp(32, 256);
+
+    let mut tids: HashSet<u64> = HashSet::new();
+    let mut sum: usize = 0;
+
+    for round in 0..10usize {
+        let mut tasks = Vec::with_capacity(20);
+        for i in 0..20usize {
+            let idx = round * 20 + i;
+            tasks.push(Task::run(move || {
+                if round == 0 && i < 4 {
+                    sleep_ms(5);
+                }
+                (idx, current_thread_id())
+            }));
+        }
+        let batch = block_on(Task::when_all_vec(tasks));
+        for (idx, tid) in batch {
+            assert!(tid != 0);
+            tids.add(tid);
+            sum += idx;
+        }
+    }
+
+    let nested_val = block_on(Task::run(|| block_on(Task::run(|| 21 + 21))));
+    let try_val = Task::try_run(|| 7 * 8).map(block_on);
+
+    check(
+        sum == (0..200).sum::<usize>()
+            && !tids.is_empty()
+            && tids.count() <= max_workers
+            && tids.count() < 200
+            && nested_val == 42
+            && try_val == Some(56),
+        "軽量ワーカープール (Task::run 200回投入・スレッド再利用・入れ子・try_run)",
+    );
+}
+
+fn test_linked_cancellation() {
+    // 1. 複数親リンクと単独キャンセル非逆流・事前キャンセル親の即時伝達
+    let p1 = CancellationTokenSource::new();
+    let p2 = CancellationTokenSource::new();
+    let p3 = CancellationTokenSource::new();
+    let linked = CancellationTokenSource::create_linked(&[
+        p1.token(),
+        p2.token(),
+        p3.token(),
+        CancellationToken::none(),
+    ]);
+    let initial_untriggered = !linked.is_cancellation_requested();
+    p2.cancel();
+    let propagated_from_parent = linked.is_cancellation_requested()
+        && !p1.is_cancellation_requested()
+        && !p3.is_cancellation_requested();
+
+    let q1 = CancellationTokenSource::new();
+    let q2 = CancellationTokenSource::new();
+    let child_only = CancellationTokenSource::create_linked2(&q1.token(), &q2.token());
+    child_only.cancel();
+    let child_does_not_cancel_parents = child_only.is_cancellation_requested()
+        && !q1.is_cancellation_requested()
+        && !q2.is_cancellation_requested();
+
+    let pre_linked = CancellationTokenSource::create_linked(&[p1.token(), p2.token()]);
+    let pre_cancelled_ok = pre_linked.is_cancellation_requested();
+
+    // 2. create_linked2 による非同期 cancelled().await 起床連動
+    let a = CancellationTokenSource::new();
+    let b = CancellationTokenSource::new();
+    let linked2 = CancellationTokenSource::create_linked2(&a.token(), &b.token());
+    let linked2_token = linked2.token();
+    let trigger = Task::run(move || {
+        sleep_ms(15);
+        b.cancel();
+        99
+    });
+    let (_, trigger_res) = block_on(Task::when_all(linked2_token.cancelled(), trigger));
+
+    // 3. 子ソース多数生成・ドロップ後の Weak 圧縮と親の正常性維持
+    let long_parent = CancellationTokenSource::new();
+    for _ in 0..24 {
+        let transient = CancellationTokenSource::create_linked(&[long_parent.token()]);
+        assert!(!transient.is_cancellation_requested());
+    }
+    let parent_still_alive = !long_parent.is_cancellation_requested();
+    let survivor = CancellationTokenSource::create_linked(&[long_parent.token()]);
+    long_parent.cancel();
+    let survivor_cancelled = survivor.is_cancellation_requested();
+
+    check(
+        initial_untriggered
+            && propagated_from_parent
+            && child_does_not_cancel_parents
+            && pre_cancelled_ok
+            && trigger_res == 99
+            && linked2.is_cancellation_requested()
+            && parent_still_alive
+            && survivor_cancelled,
+        "CancellationTokenSource::create_linked / create_linked2 (連動・Weak圧縮・子ドロップ耐性)",
+    );
+}
+
+fn test_task_timeout() {
+    let ok_res = block_on(Task::with_timeout(Duration::from_millis(300), async {
+        Task::delay(10).await;
+        123i32
+    }));
+
+    let zero_ready = block_on(Task::with_timeout_ms(0, async { 77i32 }));
+
+    let dropped_count = Arc::new(AtomicUsize::new(0));
+    let timeout_res = block_on(Task::with_timeout_ms(
+        20,
+        DropWatchPending {
+            dropped: Arc::clone(&dropped_count),
+        },
+    ));
+
+    let io_err: IoError = TimeoutError.into();
+    let timed_out_kind_ok = io_err.kind() == IoErrorKind::TimedOut;
+
+    check(
+        ok_res == Ok(123)
+            && zero_ready == Ok(77)
+            && timeout_res == Err(TimeoutError)
+            && dropped_count.load(Ordering::SeqCst) == 1
+            && timed_out_kind_ok,
+        "Task::with_timeout / with_timeout_ms (正常完了・0ms優先・タイムアウト破棄・IoError変換)",
+    );
+}
+
+fn test_task_combinators_and_yield() {
+    // dotrs_core::System::Threading と dotrs::System::Threading 双方の再公開整合確認
+    fn assert_reexports() {
+        let _: fn(core::future::Ready<i32>, core::future::Ready<i32>) -> WhenAny2<_, _> =
+            Task::when_any;
+        let _: fn(Vec<core::future::Ready<i32>>) -> WhenAnyVec<_> = Task::when_any_vec;
+        let _: fn(Vec<core::future::Ready<i32>>) -> WhenAllVec<_> = Task::when_all_vec;
+        let _: fn(Duration, core::future::Ready<i32>) -> TimeoutTask<_> = Task::with_timeout;
+        let _: fn() -> YieldNow = Task::yield_now;
+        let _core_err: dotrs_core::System::Threading::TimeoutError = TimeoutError;
+        let _core_either: dotrs_core::System::Threading::Either2<i32, i32> = Either2::First(1);
+        let _: fn(
+            core::future::Ready<i32>,
+            core::future::Ready<i32>,
+        ) -> dotrs_core::System::Threading::WhenAny2<_, _> =
+            dotrs_core::System::Threading::Task::when_any;
+        let _: fn(Vec<core::future::Ready<i32>>) -> dotrs_core::System::Threading::WhenAnyVec<_> =
+            dotrs_core::System::Threading::Task::when_any_vec;
+        let _: fn(Vec<core::future::Ready<i32>>) -> dotrs_core::System::Threading::WhenAllVec<_> =
+            dotrs_core::System::Threading::Task::when_all_vec;
+        let _: fn(
+            Duration,
+            core::future::Ready<i32>,
+        ) -> dotrs_core::System::Threading::TimeoutTask<_> =
+            dotrs_core::System::Threading::Task::with_timeout;
+        let _: fn() -> dotrs_core::System::Threading::YieldNow =
+            dotrs_core::System::Threading::Task::yield_now;
+    }
+    assert_reexports();
+
+    // 1. Task::when_any (First勝利 / Second勝利 + 敗者即時ドロップ)
+    let loser_dropped_1 = Arc::new(AtomicUsize::new(0));
+    let any_first = block_on(Task::when_any(
+        async {
+            Task::delay(10).await;
+            10i32
+        },
+        DelayedWithDrop {
+            delay: Task::delay(5_000),
+            value: 999,
+            dropped: Arc::clone(&loser_dropped_1),
+        },
+    ));
+    let first_ok = any_first == Either2::First(10) && loser_dropped_1.load(Ordering::SeqCst) == 1;
+
+    let loser_dropped_2 = Arc::new(AtomicUsize::new(0));
+    let any_second = block_on(Task::when_any(
+        DelayedWithDrop {
+            delay: Task::delay(5_000),
+            value: 999,
+            dropped: Arc::clone(&loser_dropped_2),
+        },
+        async {
+            Task::delay(10).await;
+            20i32
+        },
+    ));
+    let second_ok =
+        any_second == Either2::Second(20) && loser_dropped_2.load(Ordering::SeqCst) == 1;
+
+    // 2. Task::when_any_vec (空ベクタ None + 最速インデックス特定 + 敗者全ドロップ)
+    let empty_any = block_on(Task::when_any_vec(Vec::<core::future::Ready<i32>>::new()));
+    let vec_dropped = Arc::new(AtomicUsize::new(0));
+    let vec_winner = block_on(Task::when_any_vec(alloc::vec![
+        DelayedWithDrop {
+            delay: Task::delay(5_000),
+            value: 100,
+            dropped: Arc::clone(&vec_dropped),
+        },
+        DelayedWithDrop {
+            delay: Task::delay(10),
+            value: 200,
+            dropped: Arc::clone(&vec_dropped),
+        },
+        DelayedWithDrop {
+            delay: Task::delay(5_000),
+            value: 300,
+            dropped: Arc::clone(&vec_dropped),
+        },
+    ]));
+    let any_vec_ok = empty_any.is_none()
+        && vec_winner == Some((1, 200))
+        && vec_dropped.load(Ordering::SeqCst) == 3;
+
+    // 3. Task::when_all_vec (空ベクタ + 逆順完了でも元のインデックス順で収集)
+    let empty_all = block_on(Task::when_all_vec(Vec::<core::future::Ready<i32>>::new()));
+    let all_vec = block_on(Task::when_all_vec(alloc::vec![
+        DelayedWithDrop {
+            delay: Task::delay(30),
+            value: 1,
+            dropped: Arc::new(AtomicUsize::new(0)),
+        },
+        DelayedWithDrop {
+            delay: Task::delay(5),
+            value: 2,
+            dropped: Arc::new(AtomicUsize::new(0)),
+        },
+        DelayedWithDrop {
+            delay: Task::delay(15),
+            value: 3,
+            dropped: Arc::new(AtomicUsize::new(0)),
+        },
+    ]));
+
+    // 4. Task::yield_now (2タスクの交互進行)
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let t1 = Arc::clone(&trace);
+    let t2 = Arc::clone(&trace);
+    let _ = block_on(Task::when_all(
+        async move {
+            t1.lock().push(1u32);
+            Task::yield_now().await;
+            t1.lock().push(3u32);
+        },
+        async move {
+            t2.lock().push(2u32);
+            Task::yield_now().await;
+            t2.lock().push(4u32);
+        },
+    ));
+    let yield_trace = trace.lock().clone();
+
+    check(
+        first_ok
+            && second_ok
+            && any_vec_ok
+            && empty_all.is_empty()
+            && all_vec == alloc::vec![1, 2, 3]
+            && yield_trace == alloc::vec![1, 2, 3, 4],
+        "Task::when_any / when_any_vec / when_all_vec / yield_now (勝敗・敗者破棄・順序収集・協調譲歩)",
+    );
+}
+
 pub fn run() {
     test_static_sync_primitives();
     test_rwlock_and_mutex_try_lock();
     test_once_lock();
     test_lazy_lock();
     test_thread_id_sleep_and_exclusive_slot();
+    test_worker_pool_reuse();
+    test_linked_cancellation();
+    test_task_timeout();
+    test_task_combinators_and_yield();
 }

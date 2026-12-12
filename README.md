@@ -27,8 +27,8 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 
 本プロジェクトは、オーナー自身によるアーキテクチャ方針・機能取捨選択・厳格な設計規約および実機テストゲートの統制のもと、すべて以下の AI ツールを用いて構築しています。
 
-* **要件整理・仕様策定・詳細チャンク設計：** Gemini チャット
-* **ソースコード生成・テスト実装・ドキュメント同期：** Antigravity（Orchestrator: Gemini 4 Carbon High）および Gemini チャット
+* **要件整理・仕様策定・詳細チャンク設計：** Gemini チャット (Carbon High)
+* **ソースコード生成・テスト実装・ドキュメント同期：** Antigravity (Orchestrator: Gemini 4 Carbon High) および Gemini チャット (Carbon High)
 
 ## ビルド計測・テスト実行
 
