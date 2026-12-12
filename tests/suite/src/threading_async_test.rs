@@ -4,15 +4,19 @@ use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, Waker};
 use core::time::Duration;
 use dotrs::System::Collections::HashSet;
 use dotrs::System::Environment;
 use dotrs::System::IO::{IoError, IoErrorKind};
 use dotrs::System::Threading::{
-    CancellationToken, CancellationTokenSource, Condvar, Either2, LazyLock, Mutex, OnceLock,
-    RwLock, Task, TimeoutError, TimeoutTask, WhenAllVec, WhenAny2, WhenAnyVec, YieldNow, block_on,
-    current_thread_id, sleep, sleep_ms, spawn_thread,
+    AcquireFuture, AsyncMutex, AsyncMutexGuard, AsyncMutexLockFuture, AsyncSemaphore,
+    CancellableAcquireFuture, CancellableAsyncMutexLockFuture, CancellableNextTickFuture,
+    CancellableOwnedAcquireFuture, CancellationToken, CancellationTokenSource, Condvar, Either2,
+    LazyLock, Mutex, NextTickFuture, OnceLock, OperationCanceledError, OwnedAcquireFuture,
+    OwnedSemaphorePermit, PeriodicTimer, RwLock, SemaphorePermit, Task, TimeoutError, TimeoutTask,
+    WhenAllVec, WhenAny2, WhenAnyVec, YieldNow, block_on, current_thread_id, sleep, sleep_ms,
+    spawn_thread,
 };
 use dotrs::System::TimeSpan;
 use dotrs_pal::ExclusiveSlot;
@@ -664,6 +668,120 @@ fn test_task_combinators_and_yield() {
     );
 }
 
+static STATIC_ASYNC_SEM: AsyncSemaphore = AsyncSemaphore::new(1);
+static STATIC_ASYNC_MTX: AsyncMutex<u32> = AsyncMutex::new(10);
+
+fn test_async_semaphore() {
+    let _: Option<(
+        AcquireFuture<'_>, CancellableAcquireFuture<'_>, OwnedAcquireFuture, CancellableOwnedAcquireFuture,
+        SemaphorePermit<'_>, OwnedSemaphorePermit, AsyncMutexGuard<'_, u32>, AsyncMutexLockFuture<'_, u32>,
+        CancellableAsyncMutexLockFuture<'_, u32>, NextTickFuture<'_>, CancellableNextTickFuture<'_>,
+        dotrs_core::System::Threading::AsyncSemaphore, dotrs_core::System::Threading::AsyncMutex<u32>,
+        dotrs_core::System::Threading::PeriodicTimer,
+    )> = None;
+    assert!(STATIC_ASYNC_SEM.available_permits() == 1 && *STATIC_ASYNC_MTX.try_lock().unwrap() == 10);
+
+    let sem = Arc::new(AsyncSemaphore::new(2));
+    let (active, max_seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let futs: Vec<_> = (0..6).map(|_| {
+        let (s, a, m) = (Arc::clone(&sem), Arc::clone(&active), Arc::clone(&max_seen));
+        async move {
+            let _p = s.acquire_owned_async().await;
+            let _ = m.fetch_max(a.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            Task::delay(12).await;
+            a.fetch_sub(1, Ordering::SeqCst);
+        }
+    }).collect();
+    block_on(Task::when_all_vec(futs));
+
+    let (p1, p2) = (sem.try_acquire(), sem.try_acquire_owned());
+    let try_exhausted = sem.try_acquire().is_none() && sem.try_acquire_owned().is_none();
+    drop(p1);
+    let _ = p2.map(OwnedSemaphorePermit::forget);
+    let (count_after_forget, after_forget) = (Arc::strong_count(&sem), sem.available_permits());
+    sem.add_permits(1);
+    let (hold_a, hold_b) = (sem.try_acquire(), sem.try_acquire());
+    let any_res = block_on(Task::when_any(sem.acquire_async(), async { 1i32 }));
+    let (cts, token) = {
+        let c = CancellationTokenSource::new();
+        let t = c.token();
+        (c, t)
+    };
+    cts.cancel_after_ms(10);
+    let cancel_borrow = matches!(block_on(sem.acquire_with_token_async(&token)), Err(OperationCanceledError));
+    let cancel_owned = matches!(block_on(Arc::clone(&sem).acquire_owned_with_token_async(&token)), Err(OperationCanceledError));
+    {
+        let mut fut = sem.acquire_async();
+        assert!(Pin::new(&mut fut).poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        sem.add_permits(1);
+    }
+    drop((hold_a, hold_b));
+    check(
+        max_seen.load(Ordering::SeqCst) == 2 && try_exhausted && count_after_forget == 1
+            && after_forget == 1 && matches!(any_res, Either2::Second(1))
+            && cancel_borrow && cancel_owned && sem.available_permits() == 3,
+        "AsyncSemaphore (同時実行上限2・try_acquire・forget非リーク・when_any/キャンセル/付与後Drop回復)",
+    );
+}
+
+fn test_async_mutex() {
+    let mtx = Arc::new(AsyncMutex::new(0u32));
+    let (active, max_seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let futs: Vec<_> = (0..4).map(|_| {
+        let (m, a, mx) = (Arc::clone(&mtx), Arc::clone(&active), Arc::clone(&max_seen));
+        async move {
+            let mut guard = m.lock_async().await;
+            let _ = mx.fetch_max(a.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            let before = *guard;
+            Task::delay(10).await;
+            *guard = before + 1;
+            a.fetch_sub(1, Ordering::SeqCst);
+        }
+    }).collect();
+    block_on(Task::when_all_vec(futs));
+
+    let held = mtx.try_lock();
+    let contended = mtx.try_lock().is_none();
+    let cts = CancellationTokenSource::new();
+    let token = cts.token();
+    cts.cancel_after_ms(10);
+    let cancelled = matches!(block_on(mtx.lock_with_token_async(&token)), Err(OperationCanceledError));
+    drop(held);
+    let reacquired = *block_on(mtx.lock_async());
+    let mut owned_mtx = AsyncMutex::new(100u32);
+    *owned_mtx.get_mut() += 23;
+    check(
+        max_seen.load(Ordering::SeqCst) == 1 && contended && cancelled
+            && reacquired == 4 && owned_mtx.into_inner() == 123,
+        "AsyncMutex (.await跨ぎ4タスク直列更新・try_lock・lock_with_token_async・into_inner)",
+    );
+}
+
+fn test_periodic_timer() {
+    let invalid_none = PeriodicTimer::create(Duration::ZERO).is_none()
+        && PeriodicTimer::create(Duration::from_nanos(500)).is_none()
+        && PeriodicTimer::from_millis(0).is_none();
+    let mut timer = PeriodicTimer::from_millis(20).unwrap();
+    let period_ok = timer.period() == Duration::from_millis(20) && !timer.is_closed();
+    let ticks_ok = (0..3).all(|_| block_on(timer.wait_for_next_tick_async()));
+    sleep_ms(50);
+    let catchup = block_on(timer.wait_for_next_tick_async());
+    let after_start = dotrs_pal::now_micros();
+    let after_catchup = block_on(timer.wait_for_next_tick_async());
+    let next_elapsed_us = dotrs_pal::now_micros().saturating_sub(after_start);
+    timer.reset();
+    let cts = CancellationTokenSource::new();
+    cts.cancel_after_ms(8);
+    let cancelled = block_on(timer.wait_for_next_tick_with_token_async(&cts.token()));
+    timer.close();
+    let (closed_flag, after_close) = (timer.is_closed(), block_on(timer.wait_for_next_tick_async()));
+    check(
+        invalid_none && period_ok && ticks_ok && catchup && after_catchup && next_elapsed_us >= 10_000
+            && matches!(cancelled, Err(OperationCanceledError)) && closed_flag && !after_close,
+        "PeriodicTimer (0間隔None・連続ティック・遅延後非バースト・キャンセル・close即false)",
+    );
+}
+
 pub fn run() {
     test_static_sync_primitives();
     test_rwlock_and_mutex_try_lock();
@@ -674,4 +792,7 @@ pub fn run() {
     test_linked_cancellation();
     test_task_timeout();
     test_task_combinators_and_yield();
+    test_async_semaphore();
+    test_async_mutex();
+    test_periodic_timer();
 }

@@ -5,11 +5,19 @@
 extern crate alloc;
 
 mod combinators;
+mod periodic;
 mod pool;
+mod sync;
 mod timer;
 
 pub use combinators::{
     Either2, TimeoutError, TimeoutTask, WhenAllVec, WhenAny2, WhenAnyVec, YieldNow,
+};
+pub use periodic::{CancellableNextTickFuture, NextTickFuture, PeriodicTimer};
+pub use sync::{
+    AcquireFuture, AsyncMutex, AsyncMutexGuard, AsyncMutexLockFuture, AsyncSemaphore,
+    CancellableAcquireFuture, CancellableAsyncMutexLockFuture, CancellableOwnedAcquireFuture,
+    OwnedAcquireFuture, OwnedSemaphorePermit, SemaphorePermit,
 };
 
 use alloc::boxed::Box;
@@ -278,7 +286,7 @@ impl CancellationToken {
         }
     }
 
-    fn register_waker(&self, waker: &Waker) -> bool {
+    pub(crate) fn register_waker(&self, waker: &Waker) -> bool {
         let Some(state) = &self.inner else {
             return false;
         };
@@ -348,7 +356,7 @@ pub(crate) struct DelayState {
     pub(crate) waker: Option<Waker>,
 }
 
-fn poll_delay_state(
+pub(crate) fn poll_delay_state(
     state: &Arc<Mutex<DelayState>>,
     deadline_micros: u64,
     cx: &mut Context<'_>,
