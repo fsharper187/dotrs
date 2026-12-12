@@ -40,15 +40,15 @@ struct TruncateScan {
     closing_seq: &'static [u8],
 }
 
-#[inline]
-const fn enc_err(
-    kind: EncodingErrorKind,
-    encoding: Encoding,
-    offset: usize,
-    length: usize,
-    message: &'static str,
-) -> EncodingError {
-    EncodingError::new(kind, encoding, offset, length, message)
+impl TruncateScan {
+    #[inline]
+    const fn plain(valid_len: usize) -> Self {
+        Self {
+            valid_len,
+            closable_end: None,
+            closing_seq: b"",
+        }
+    }
 }
 
 #[inline]
@@ -58,7 +58,7 @@ const fn inv_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    enc_err(EncodingErrorKind::InvalidByteSequence, encoding, offset, length, msg)
+    EncodingError::new(EncodingErrorKind::InvalidByteSequence, encoding, offset, length, msg)
 }
 
 #[inline]
@@ -68,7 +68,7 @@ const fn eof_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    enc_err(EncodingErrorKind::UnexpectedEof, encoding, offset, length, msg)
+    EncodingError::new(EncodingErrorKind::UnexpectedEof, encoding, offset, length, msg)
 }
 
 #[inline]
@@ -78,7 +78,7 @@ const fn undef_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    enc_err(EncodingErrorKind::UndefinedCode, encoding, offset, length, msg)
+    EncodingError::new(EncodingErrorKind::UndefinedCode, encoding, offset, length, msg)
 }
 
 impl Encoding {
@@ -138,12 +138,7 @@ impl Encoding {
         direction: PadDirection,
         pad: FieldPad,
     ) -> Vec<u8> {
-        let unit = fixed_unit_size(*self);
-        let aligned_len = match unit {
-            2 => byte_len & !1usize,
-            4 => byte_len & !3usize,
-            _ => byte_len,
-        };
+        let aligned_len = byte_len & !fixed_unit_size(*self).saturating_sub(1);
         let encoded = self.encode_lossy(text);
         let body = if encoded.len() > aligned_len {
             self.truncate_encoded_bytes(&encoded, aligned_len)
@@ -173,7 +168,7 @@ fn fixed_unit_size(encoding: Encoding) -> usize {
 fn check_fixed_alignment(encoding: Encoding, byte_len: usize) -> Result<(), EncodingError> {
     let unit = fixed_unit_size(encoding);
     if unit > 1 && !byte_len.is_multiple_of(unit) {
-        return Err(enc_err(
+        return Err(EncodingError::new(
             EncodingErrorKind::InvalidConfiguration,
             encoding,
             0,
@@ -223,11 +218,7 @@ fn scan_truncate(
         Encoding::Utf32Le => scan_utf32(encoding, bytes, max_bytes, true),
         Encoding::Utf32Be => scan_utf32(encoding, bytes, max_bytes, false),
         Encoding::Ascii => scan_ascii(encoding, bytes, max_bytes),
-        Encoding::Latin1 => Ok(TruncateScan {
-            valid_len: max_bytes.min(bytes.len()),
-            closable_end: None,
-            closing_seq: b"",
-        }),
+        Encoding::Latin1 => Ok(TruncateScan::plain(max_bytes.min(bytes.len()))),
         Encoding::ShiftJis => scan_shift_jis(bytes, max_bytes),
         Encoding::EucJp => scan_euc_jp(bytes, max_bytes),
         Encoding::Iso2022Jp => scan_iso2022_jp(bytes, max_bytes),
@@ -247,7 +238,7 @@ fn scan_ascii(
             return Err(inv_err(encoding, idx, 1, "ASCII 範囲外のバイトが含まれています"));
         }
     }
-    Ok(TruncateScan { valid_len: limit, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(limit))
 }
 
 fn scan_utf8(
@@ -281,14 +272,10 @@ fn scan_utf8(
 
     let has_bom = encoding == Encoding::Utf8Bom && valid_prefix.starts_with(b"\xEF\xBB\xBF");
     if has_bom && max_bytes < 3 {
-        return Ok(TruncateScan { valid_len: 0, closable_end: None, closing_seq: b"" });
+        return Ok(TruncateScan::plain(0));
     }
     if max_bytes >= valid_prefix.len() {
-        return Ok(TruncateScan {
-            valid_len: valid_prefix.len(),
-            closable_end: None,
-            closing_seq: b"",
-        });
+        return Ok(TruncateScan::plain(valid_prefix.len()));
     }
 
     let mut pos = max_bytes;
@@ -298,7 +285,7 @@ fn scan_utf8(
     if has_bom && pos < 3 {
         pos = 0;
     }
-    Ok(TruncateScan { valid_len: pos, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(pos))
 }
 
 fn read_u16(bytes: &[u8], pos: usize, little_endian: bool) -> Option<u16> {
@@ -351,7 +338,7 @@ fn scan_utf16(
         return Err(eof_err(encoding, cursor, 1, "UTF-16 バイト列が 1 バイト不足して終了しています"));
     }
 
-    Ok(TruncateScan { valid_len: cursor, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(cursor))
 }
 
 fn scan_utf32(
@@ -389,7 +376,7 @@ fn scan_utf32(
         return Err(eof_err(encoding, cursor, rem, "UTF-32 バイト列が 4 バイト境界で終了していません"));
     }
 
-    Ok(TruncateScan { valid_len: cursor, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(cursor))
 }
 
 fn scan_shift_jis(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingError> {
@@ -421,7 +408,7 @@ fn scan_shift_jis(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encodi
         return Err(inv_err(enc, cursor, 1, "Shift_JIS (CP932) の先行バイトとして不正なバイトです"));
     }
 
-    Ok(TruncateScan { valid_len: cursor, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(cursor))
 }
 
 fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingError> {
@@ -491,7 +478,7 @@ fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingE
         return Err(inv_err(enc, cursor, 1, "EUC-JP の先行バイトとして不正なバイトです"));
     }
 
-    Ok(TruncateScan { valid_len: cursor, closable_end: None, closing_seq: b"" })
+    Ok(TruncateScan::plain(cursor))
 }
 
 fn scan_iso2022_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingError> {
@@ -733,7 +720,7 @@ fn build_pad_bytes(
         FieldPad::FullwidthSpace => match encoding {
             Encoding::Ascii | Encoding::Latin1 => {
                 if strict {
-                    return Err(enc_err(
+                    return Err(EncodingError::new(
                         EncodingErrorKind::UnmappableChar('\u{3000}'),
                         encoding,
                         0,
@@ -787,7 +774,7 @@ fn build_pad_bytes(
         FieldPad::CustomSbcs(b) => {
             if !is_valid_custom_sbcs(encoding, b) {
                 if strict {
-                    return Err(enc_err(
+                    return Err(EncodingError::new(
                         EncodingErrorKind::InvalidConfiguration,
                         encoding,
                         0,

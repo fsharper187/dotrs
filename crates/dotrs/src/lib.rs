@@ -98,21 +98,26 @@ pub mod prelude {
     };
     #[cfg(feature = "fs")]
     pub use crate::System::IO::{Directory, File};
+    #[cfg(feature = "net")]
+    pub use crate::System::Net::Http::{
+        HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
+        HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+    };
+    pub use crate::System::Text::{AmbiguousWidth, WidthTargets};
+    #[cfg(feature = "encoding")]
+    pub use crate::System::Text::{Encoding, EncodingError, EncodingReader, EncodingWriter};
     #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
-    pub use crate::System::Text::{AmbiguousWidth, WidthTargets};
+    #[cfg(feature = "regex")]
+    pub use crate::System::Text::RegularExpressions::{
+        Regex, RegexError, RegexMatch, RegexOptions,
+    };
     pub use crate::System::Threading::{
         CancellationToken, CancellationTokenSource, Task, block_on,
     };
     pub use crate::System::{
         Console, Convert, DateOnly, DayOfWeek, Decimal, Environment, Guid, JstDateTime,
         MidpointRounding, OffsetDateTime, Random, SemVer, TimeOnly, TimeSpan, UtcDateTime, Version,
-    };
-
-    #[cfg(feature = "net")]
-    pub use crate::System::Net::Http::{
-        HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
-        HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
     };
     #[cfg(feature = "net")]
     pub use crate::System::{Uri, UriError};

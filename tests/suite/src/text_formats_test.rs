@@ -11,9 +11,10 @@ use dotrs_core::System::Text::Csv::{
 use dotrs_core::System::Text::{
     AmbiguousWidth, KeyValueDocument, KeyValueFormat, KeyValueText, WidthTargets, char_width,
     char_width_cjk, char_width_with, display_width, display_width_cjk, display_width_with,
-    fullwidth_katakana_to_halfwidth, halfwidth_katakana_to_fullwidth, hiragana_to_katakana,
-    katakana_to_hiragana, to_fullwidth, to_fullwidth_with, to_halfwidth, to_halfwidth_with,
-    truncate_by_width,
+    fullwidth_katakana_to_halfwidth, glob_match, glob_match_ignore_ascii_case,
+    halfwidth_katakana_to_fullwidth, hiragana_to_katakana, katakana_to_hiragana, path_glob_match,
+    path_glob_match_ignore_ascii_case, to_fullwidth, to_fullwidth_with, to_halfwidth,
+    to_halfwidth_with, truncate_by_width,
 };
 
 fn check(condition: bool, name: &str) {
@@ -550,6 +551,87 @@ fn test_width_targets_and_kana_conversions() {
     );
 }
 
+fn test_glob_and_path_glob_match() {
+    let basic_ok = glob_match("*.rs", "main.rs")
+        && !glob_match("*.rs", "main.rs.bak")
+        && glob_match("a***b", "ab")
+        && glob_match("a***b", "axxxb")
+        && glob_match("foo?bar", "fooXbar")
+        && glob_match("あ?う", "あいう")
+        && !glob_match("あ?う", "あいうえ")
+        && glob_match("", "")
+        && !glob_match("", "a");
+
+    let class_ok = glob_match("[a-z][0-9]", "k7")
+        && !glob_match("[a-z][0-9]", "K7")
+        && glob_match("[!0-9]", "a")
+        && !glob_match("[!0-9]", "5")
+        && glob_match("[^0-9]", "あ")
+        && glob_match("[あ-ん]*", "あいうabc")
+        && !glob_match("[あ-ん]*", "アイウ")
+        && glob_match("[]a]", "]")
+        && glob_match("[]a]", "a")
+        && !glob_match("[]a]", "b")
+        && glob_match("[!]a]", "b")
+        && !glob_match("[!]a]", "]")
+        && glob_match("[-a]", "-")
+        && glob_match("[a-]", "-")
+        && !glob_match("[z-a]", "m");
+
+    let escape_and_fallback_ok = glob_match("escaped\\*lit", "escaped*lit")
+        && !glob_match("escaped\\*lit", "escapedXlit")
+        && glob_match("q\\?b\\[c\\]", "q?b[c]")
+        && !glob_match("q\\?b\\[c\\]", "qxb[c]")
+        && glob_match("trail\\", "trail\\")
+        && !glob_match("trail\\", "trail")
+        && glob_match("[\\]a]", "]")
+        && glob_match("[abc", "[abc")
+        && !glob_match("[abc", "a")
+        && glob_match("pre[def*", "pre[defxyz");
+
+    let ignore_case_ok = glob_match_ignore_ascii_case("*.JSON", "config.json")
+        && glob_match_ignore_ascii_case("[A-F][0-9]", "e9")
+        && glob_match_ignore_ascii_case("[a-f][0-9]", "E9")
+        && !glob_match_ignore_ascii_case("abc", "abd");
+
+    // 悪意ある連続 * パターンでも指数爆発せず線形反復で即時 false を返すこと
+    let long_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let pathological_ok = !glob_match("a*a*a*a*b", long_a)
+        && !glob_match("*a*a*a*a*a*b", long_a);
+
+    let path_ok = path_glob_match("src/**/*.rs", "src\\text\\regex\\mod.rs")
+        && !path_glob_match("src/*.rs", "src/text/mod.rs")
+        && path_glob_match("src/**/*.rs", "src/lib.rs")
+        && path_glob_match("**/test_*.txt", "test_1.txt")
+        && path_glob_match("crates/**", "crates")
+        && path_glob_match("**/a/*.rs", "a/dummy.txt/a/main.rs")
+        && !path_glob_match("**/a/*.rs", "a/dummy.txt/b/main.rs")
+        && path_glob_match("src\\*\\mod.rs", "src\\text\\mod.rs")
+        && path_glob_match("./src//text/./glob.rs", "src/text/glob.rs")
+        && path_glob_match(".", "./")
+        && path_glob_match("/", "\\")
+        && path_glob_match("", "")
+        && !path_glob_match("", "/")
+        && path_glob_match_ignore_ascii_case("DOCS/*.MD", "docs/readme.md")
+        && path_glob_match_ignore_ascii_case("App\\Config\\**\\*.INI", "app/config/prod/db.ini");
+
+    let facade_glob_ok = FacadeText::glob_match("*.rs", "glob.rs")
+        && FacadeText::glob_match_ignore_ascii_case("*.RS", "glob.rs")
+        && FacadeText::path_glob_match("src/**/*.rs", "src\\text\\glob.rs")
+        && FacadeText::path_glob_match_ignore_ascii_case("SRC/**/*.RS", "src/text/glob.rs");
+
+    check(
+        basic_ok
+            && class_ok
+            && escape_and_fallback_ok
+            && ignore_case_ok
+            && pathological_ok
+            && path_ok
+            && facade_glob_ok,
+        "glob_match / path_glob_match (非再帰2ポインタ・文字クラス・エスケープ/未閉じ保護・**階層・線形時間)",
+    );
+}
+
 pub fn run() {
     test_ini_nondestructive();
     test_dotenv_and_properties();
@@ -557,4 +639,5 @@ pub fn run() {
     test_csv_writer_tsv_and_errors();
     test_east_asian_width_and_truncate();
     test_width_targets_and_kana_conversions();
+    test_glob_and_path_glob_match();
 }

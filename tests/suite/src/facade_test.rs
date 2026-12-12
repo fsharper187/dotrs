@@ -52,14 +52,52 @@ mod unified_scope {
             "active": true
         });
 
+        // Step 9 横断統合: Encoding / RegularExpressions / glob_match / width・仮名変換
+        let sjis_bytes = Text::Encoding::ShiftJis.encode("日本語テスト①").unwrap();
+        let sjis_decoded = Text::Encoding::ShiftJis.decode(&sjis_bytes).unwrap();
+
+        let re = Text::RegularExpressions::Regex::create_with_options(
+            r"^(?<k>[a-z]+)=(?<v>[0-9]+)$",
+            Text::RegularExpressions::RegexOptions::IGNORE_CASE
+                | Text::RegularExpressions::RegexOptions::MULTILINE,
+        )
+        .unwrap();
+        let re_matched = re.match_first("ID=42").is_some_and(|m| {
+            m.named_group("k").map(|g| g.value()) == Some("ID")
+                && m.named_group("v").map(|g| g.value()) == Some("42")
+        });
+        let re_replaced = re.replace("ID=42", "${k}:${v}");
+
+        let glob_ok = Text::glob_match("[あ-ん]*", "あいう")
+            && Text::glob_match_ignore_ascii_case("*.TXT", "note.txt")
+            && Text::path_glob_match("src/**/*.rs", "src\\text\\glob.rs")
+            && Text::path_glob_match_ignore_ascii_case("DOCS/*.MD", "docs/readme.md");
+
+        let width_ok = Text::display_width("○あ") == 3
+            && Text::display_width_with("○あ", Text::AmbiguousWidth::Wide) == 4
+            && Text::display_width_cjk("○あ") == 4
+            && Text::to_fullwidth("A1$") == "Ａ１＄"
+            && Text::to_halfwidth("Ａ１＄") == "A1$"
+            && Text::to_fullwidth_with("a1$", Text::WidthTargets::CURRENCY_SYMBOLS) == "a1＄"
+            && Text::to_halfwidth_with("Ａ１＄", Text::WidthTargets::ALPHANUMERIC) == "A1＄"
+            && Text::halfwidth_katakana_to_fullwidth("ｶﾞｷﾞ") == "ガギ"
+            && Text::fullwidth_katakana_to_halfwidth("ガギ") == "ｶﾞｷﾞ"
+            && Text::hiragana_to_katakana("あいう") == "アイウ"
+            && Text::katakana_to_hiragana("アイウ") == "あいう";
+
         super::check(
             joined
                 && *shared.lock() + *dict.try_get("core").unwrap() + *dict.get_or("net", &0) == 43
                 && headers.get("x-dotrs-facade") == Some("ok")
                 && form.as_str().unwrap() == "lang=rust&mode=no_std"
                 && base_ref.is_none()
-                && v_root == v_ns,
-            "dotrs::System 統合名前空間 (core / net / Threading / Json マクロ横断)",
+                && v_root == v_ns
+                && sjis_decoded == "日本語テスト①"
+                && re_matched
+                && re_replaced == "ID:42"
+                && glob_ok
+                && width_ok,
+            "dotrs::System 統合名前空間 (core / net / Threading / Json / Step 9 Text 全機能横断)",
         );
     }
 }
@@ -98,13 +136,35 @@ mod prelude_scope {
         let exit_u32 = dotrs::runtime::IntoExitCode::into_exit_code(7u32);
         let exit_ok = dotrs::runtime::IntoExitCode::into_exit_code(Ok::<(), IoError>(()));
 
+        // Step 9 prelude 横断検証: AmbiguousWidth / WidthTargets / Encoding* / Regex*
+        let amb = AmbiguousWidth::Wide;
+        let targets = WidthTargets::KATAKANA | WidthTargets::ASCII;
+        let enc_err: Result<Vec<u8>, EncodingError> = Encoding::Ascii.encode("あ");
+        let mut enc_writer = EncodingWriter::new(Vec::new(), Encoding::ShiftJis);
+        let _ = enc_writer.write_str("prelude変換");
+        let sjis_written = enc_writer.finish().unwrap();
+        let mut enc_reader = EncodingReader::new(Cursor::new(sjis_written), Encoding::ShiftJis);
+        let mut sjis_restored = String::new();
+        let _ = enc_reader.read_to_string(&mut sjis_restored);
+
+        let re_err: Result<Regex, RegexError> = Regex::create("(");
+        let re = Regex::create_with_options("item=([0-9]+)", RegexOptions::NONE).unwrap();
+        let m: Option<RegexMatch<'_>> = re.match_first("item=777");
+        let regex_ok = re_err.is_err()
+            && m.as_ref().and_then(|x| x.group(1)).map(|g| g.value()) == Some("777");
+
         super::check(
             result == Ok(true)
                 && payload_json == json!({ "prelude": true, "code": 200 })
                 && exit_unit == 0
                 && exit_u32 == 7
-                && exit_ok == 0,
-            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json完結)",
+                && exit_ok == 0
+                && amb == AmbiguousWidth::Wide
+                && targets.contains(WidthTargets::KATAKANA)
+                && enc_err.is_err()
+                && sjis_restored == "prelude変換"
+                && regex_ok,
+            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Encoding・Regex完結)",
         );
     }
 }

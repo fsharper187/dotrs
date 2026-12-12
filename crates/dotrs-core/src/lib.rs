@@ -69,6 +69,10 @@ pub mod System {
             EncodingErrorKind, EncodingOptions, EncodingReader, EncodingWriter, FieldPad,
             GlyphStyle, PadDirection, UnmappedBytes, UnmappedChar, normalize_japanese_symbols,
         };
+        pub use crate::text::glob::{
+            glob_match, glob_match_ignore_ascii_case, path_glob_match,
+            path_glob_match_ignore_ascii_case,
+        };
         pub use crate::text::key_value::{
             KeyValueDocument, KeyValueError, KeyValueFormat, KeyValueText,
         };
