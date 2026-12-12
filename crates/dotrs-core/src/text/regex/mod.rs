@@ -1,7 +1,9 @@
-//! 線形時間 Thompson NFA / PikeVM ベースの正規表現モジュール（基盤型・構文解析）
+//! 線形時間 Thompson NFA / PikeVM ベースの正規表現モジュール（型定義・構文解析・NFA コンパイラ・プリフィルタ）
 
 mod char_class;
+mod compiler;
 mod escape;
+mod prefilter;
 mod syntax;
 
 use alloc::string::String;
@@ -281,6 +283,8 @@ pub struct Regex {
     pattern: Arc<str>,
     options: RegexOptions,
     group_names: Arc<[String]>,
+    program: Arc<compiler::NfaProgram>,
+    prefilter: prefilter::Prefilter,
 }
 
 impl Regex {
@@ -292,12 +296,53 @@ impl Regex {
     /// 指定オプションで正規表現パターンを解析・生成します。
     pub fn create_with_options(pattern: &str, options: RegexOptions) -> Result<Self, RegexError> {
         let syntax::ParsedPattern { ast, group_names } = syntax::parse(pattern, options)?;
-        let _ = ast;
+        let program = Arc::new(compiler::compile(&ast, group_names.len())?);
+        let prefilter = prefilter::extract(&ast);
         Ok(Self {
             pattern: Arc::from(pattern),
             options,
             group_names: Arc::from(group_names),
+            program,
+            prefilter,
         })
+    }
+
+    /// コンパイル済み NFA 命令数を返します（テスト検証用内部フック）。
+    #[doc(hidden)]
+    pub fn __inst_count(&self) -> usize {
+        self.program.insts.len()
+    }
+
+    /// コンパイル済み Unicode 文字クラス定義数を返します（テスト検証用内部フック）。
+    #[doc(hidden)]
+    pub fn __unicode_class_count(&self) -> usize {
+        self.program.char_classes.len()
+    }
+
+    /// 指定インデックスの Unicode 文字クラスが指定文字に一致するかを返します（テスト検証用内部フック）。
+    #[doc(hidden)]
+    pub fn __unicode_class_matches(&self, class_index: usize, ch: char) -> Option<bool> {
+        self.program
+            .char_classes
+            .get(class_index)
+            .map(|c| c.matches(ch))
+    }
+
+    /// 抽出されたプリフィルタ種別を返します（テスト検証用内部フック）。
+    #[doc(hidden)]
+    pub fn __prefilter_kind(&self) -> &'static str {
+        match &self.prefilter {
+            prefilter::Prefilter::AnchoredStart => "anchored_start",
+            prefilter::Prefilter::Literal(_) => "literal",
+            prefilter::Prefilter::StartBytes(_) => "start_bytes",
+            prefilter::Prefilter::None => "none",
+        }
+    }
+
+    /// プリフィルタを用いて入力文字列の候補開始バイト位置を探索します（テスト検証用内部フック）。
+    #[doc(hidden)]
+    pub fn __find_candidate(&self, haystack: &str, from: usize) -> Option<usize> {
+        self.prefilter.find_candidate(haystack.as_bytes(), from)
     }
 
     /// 生成元の正規表現パターン文字列を返します。

@@ -324,9 +324,151 @@ fn test_all_error_kinds() {
     );
 }
 
+fn test_nfa_limits_and_dos_guard() {
+    let exact_1000 = Regex::create("a{1000}");
+    let opt_1000 = Regex::create("a{0,1000}");
+    let unbounded_1000 = Regex::create("a{1000,}");
+    let zero_rep = Regex::create("a{0}");
+    let empty_nested = Regex::create("(?:(?:){1000}){1000}");
+    let empty_capture_nested = Regex::create("((?:){1000}){1000}");
+
+    let compile_ok = exact_1000.as_ref().is_ok_and(|r| r.__inst_count() == 1003)
+        && opt_1000.is_ok()
+        && unbounded_1000.is_ok()
+        && zero_rep.as_ref().is_ok_and(|r| r.__inst_count() == 3)
+        && empty_nested.as_ref().is_ok_and(|r| r.__inst_count() == 3)
+        && empty_capture_nested.is_ok();
+
+    let guard_ok = check_err("a{1001}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
+        && check_err("a{0,1001}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
+        && check_err("a{1001,}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
+        && check_err(
+            "(a{100}){200}",
+            RegexOptions::NONE,
+            RegexErrorKind::PatternTooLarge,
+        )
+        && check_err(
+            "(((a{20}){20}){50})",
+            RegexOptions::NONE,
+            RegexErrorKind::PatternTooLarge,
+        );
+
+    check(
+        compile_ok && guard_ok,
+        "NFA 量指定子上限 (a{1000}許可 / a{1001}・(a{100}){200} PatternTooLarge拒否)",
+    );
+}
+
+fn test_nfa_char_classes() {
+    let ascii_opt_ok = ["[0-9]", "\\d", "\\w", "\\s"].iter().all(|pat| {
+        Regex::create(pat)
+            .is_ok_and(|r| r.__unicode_class_count() == 0 && r.__inst_count() == 4)
+    });
+
+    let neg_digits = Regex::create("[^0-9]");
+    let neg_d = Regex::create("\\D");
+    let neg_w = Regex::create("\\W");
+    let neg_s = Regex::create("\\S");
+    let neg_ok = neg_digits.as_ref().is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, 'あ') == Some(true)
+            && r.__unicode_class_matches(0, '5') == Some(false)
+    }) && neg_d.as_ref().is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, '漢') == Some(true)
+            && r.__unicode_class_matches(0, '0') == Some(false)
+    }) && neg_w.as_ref().is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, 'あ') == Some(true)
+            && r.__unicode_class_matches(0, 'a') == Some(false)
+            && r.__unicode_class_matches(0, '_') == Some(false)
+    }) && neg_s.as_ref().is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, 'あ') == Some(true)
+            && r.__unicode_class_matches(0, ' ') == Some(false)
+    });
+
+    let icase_ok = Regex::create("(?i)[a-f]").is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, 'A') == Some(true)
+            && r.__unicode_class_matches(0, 'f') == Some(true)
+            && r.__unicode_class_matches(0, 'g') == Some(false)
+    });
+
+    let jp_complex = Regex::create("[あ-んア-ン一-龠0-9a-zA-Z_]+");
+    let jp_ok = jp_complex.as_ref().is_ok_and(|r| {
+        r.__unicode_class_count() == 1
+            && r.__unicode_class_matches(0, 'あ') == Some(true)
+            && r.__unicode_class_matches(0, 'カ') == Some(true)
+            && r.__unicode_class_matches(0, '漢') == Some(true)
+            && r.__unicode_class_matches(0, '9') == Some(true)
+            && r.__unicode_class_matches(0, 'Z') == Some(true)
+            && r.__unicode_class_matches(0, '_') == Some(true)
+            && r.__unicode_class_matches(0, '!') == Some(false)
+            && r.__unicode_class_matches(0, '😀') == Some(false)
+    });
+
+    check(
+        ascii_opt_ok && neg_ok && icase_ok && jp_ok,
+        "NFA 文字クラス最適化 (ByteSet化 / 否定クラスUTF-8一致 / 複合Unicode範囲)",
+    );
+}
+
+fn test_prefilter_and_candidate_seek() {
+    let anchored_ok = Regex::create("^abc").is_ok_and(|r| {
+        r.__prefilter_kind() == "anchored_start"
+            && r.__find_candidate("abc", 0) == Some(0)
+            && r.__find_candidate("abc", 1).is_none()
+    }) && Regex::create("\\Axyz").is_ok_and(|r| {
+        r.__prefilter_kind() == "anchored_start"
+            && r.__find_candidate("xyz", 0) == Some(0)
+            && r.__find_candidate("xyz", 1).is_none()
+    });
+
+    let literal_ok = Regex::create("ERROR:").is_ok_and(|r| {
+        r.__prefilter_kind() == "literal"
+            && r.__find_candidate("info\nERROR: fail", 0) == Some(5)
+            && r.__find_candidate("info\nERROR: fail", 6).is_none()
+    }) && Regex::create("(?m)^ERROR:").is_ok_and(|r| {
+        r.__prefilter_kind() == "literal"
+            && r.__find_candidate("info\nERROR: fail", 0) == Some(5)
+    }) && Regex::create("日本語+").is_ok_and(|r| {
+        r.__prefilter_kind() == "literal"
+            && r.__find_candidate("abc日本語", 0) == Some(3)
+    });
+
+    let start_bytes_ok = Regex::create("\\d{4}-\\d{2}").is_ok_and(|r| {
+        r.__prefilter_kind() == "start_bytes"
+            && r.__find_candidate("date=2026-12", 0) == Some(5)
+            && r.__find_candidate("no digits", 0).is_none()
+    }) && Regex::create("(WARN|ERROR):").is_ok_and(|r| {
+        r.__prefilter_kind() == "start_bytes"
+            && r.__find_candidate("ok: WARN: x", 0) == Some(4)
+    }) && Regex::create("[あ-ん]+").is_ok_and(|r| {
+        r.__prefilter_kind() == "start_bytes"
+            && r.__find_candidate("abcあいう", 0) == Some(3)
+    });
+
+    let none_ok = Regex::create(".*foo").is_ok_and(|r| {
+        r.__prefilter_kind() == "none"
+            && r.__find_candidate("あa", 0) == Some(0)
+            && r.__find_candidate("あa", 3) == Some(3)
+    }) && Regex::create("a*").is_ok_and(|r| {
+        r.__prefilter_kind() == "none" && r.__find_candidate("あa", 0) == Some(0)
+    });
+
+    check(
+        anchored_ok && literal_ok && start_bytes_ok && none_ok,
+        "Regex プリフィルタ抽出・候補シーク (AnchoredStart / Literal / StartBytes / None)",
+    );
+}
+
 pub fn run() {
     test_options_and_types();
     test_escape_and_unescape();
     test_syntax_and_options();
     test_all_error_kinds();
+    test_nfa_limits_and_dos_guard();
+    test_nfa_char_classes();
+    test_prefilter_and_candidate_seek();
 }
