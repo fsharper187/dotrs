@@ -4,10 +4,14 @@ use core::fmt;
 
 use crate::io::{IoError, IoErrorKind};
 
+pub use detect::DetectedEncoding;
 pub use japanese::normalize_japanese_symbols;
+pub use record::{FieldPad, PadDirection};
 
+mod detect;
 mod ebcdic;
 mod japanese;
+mod record;
 mod tables;
 mod utf;
 
