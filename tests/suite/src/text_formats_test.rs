@@ -2,13 +2,18 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Text as FacadeText;
+use dotrs::prelude::{AmbiguousWidth as PreludeAmbiguousWidth, WidthTargets as PreludeWidthTargets};
 use dotrs_core::System::Console;
 use dotrs_core::System::IO::{IoErrorKind, IoResult, Read};
 use dotrs_core::System::Text::Csv::{
     CsvErrorKind, CsvOptions, CsvReader, CsvRecord, CsvWriter,
 };
 use dotrs_core::System::Text::{
-    KeyValueDocument, KeyValueFormat, KeyValueText,
+    AmbiguousWidth, KeyValueDocument, KeyValueFormat, KeyValueText, WidthTargets, char_width,
+    char_width_cjk, char_width_with, display_width, display_width_cjk, display_width_with,
+    fullwidth_katakana_to_halfwidth, halfwidth_katakana_to_fullwidth, hiragana_to_katakana,
+    katakana_to_hiragana, to_fullwidth, to_fullwidth_with, to_halfwidth, to_halfwidth_with,
+    truncate_by_width,
 };
 
 fn check(condition: bool, name: &str) {
@@ -391,9 +396,165 @@ fn test_csv_writer_tsv_and_errors() {
     );
 }
 
+fn test_east_asian_width_and_truncate() {
+    let basic_widths_ok = char_width('A') == 1
+        && char_width(' ') == 1
+        && char_width('~') == 1
+        && char_width('あ') == 2
+        && char_width('漢') == 2
+        && char_width('ｱ') == 1
+        && char_width('｡') == 1
+        && char_width('ﾞ') == 1
+        && char_width('😀') == 2
+        && char_width('\u{3FFFD}') == 2
+        && char_width('\0') == 0
+        && char_width('\n') == 0
+        && char_width('\x7F') == 0
+        && char_width('\u{0085}') == 0
+        && char_width('\u{00AD}') == 0
+        && char_width('\u{0301}') == 0
+        && char_width('\u{200B}') == 0
+        && char_width('\u{200D}') == 0
+        && char_width('\u{2060}') == 0
+        && char_width('\u{3099}') == 0
+        && char_width('\u{309A}') == 0
+        && char_width('\u{FE0F}') == 0
+        && char_width('\u{FEFF}') == 0
+        && char_width('\u{E0100}') == 0;
+
+    let ambiguous_ok = char_width('○') == 1
+        && char_width_cjk('○') == 2
+        && char_width_with('☆', AmbiguousWidth::Narrow) == 1
+        && char_width_with('☆', AmbiguousWidth::Wide) == 2
+        && char_width('Ω') == 1
+        && char_width_cjk('Ω') == 2
+        && char_width('①') == 1
+        && char_width_cjk('①') == 2
+        && char_width('─') == 1
+        && char_width_cjk('─') == 2
+        && char_width_cjk('\u{3099}') == 0
+        && char_width_cjk('\u{FE0F}') == 0;
+
+    let display_ok = display_width("ｱｲｳ全角ABC") == 10
+        && display_width("○×△") == 3
+        && display_width_cjk("○×△") == 6
+        && display_width_with("か\u{3099}き\u{0301}!", AmbiguousWidth::Narrow) == 5;
+
+    let truncate_ok = truncate_by_width("あいう", 5, AmbiguousWidth::Narrow) == "あい"
+        && truncate_by_width("あいう", 4, AmbiguousWidth::Narrow) == "あい"
+        && truncate_by_width("あいう", 3, AmbiguousWidth::Narrow) == "あ"
+        && truncate_by_width("あいう", 1, AmbiguousWidth::Narrow).is_empty()
+        && truncate_by_width("あいう", 0, AmbiguousWidth::Narrow).is_empty()
+        && truncate_by_width("あいう", 10, AmbiguousWidth::Narrow) == "あいう"
+        && truncate_by_width("か\u{3099}き", 2, AmbiguousWidth::Narrow) == "か\u{3099}"
+        && truncate_by_width("か\u{3099}き", 1, AmbiguousWidth::Narrow).is_empty()
+        && truncate_by_width("葛\u{E0100}飾", 2, AmbiguousWidth::Narrow) == "葛\u{E0100}"
+        && truncate_by_width("\u{0301}A", 0, AmbiguousWidth::Narrow).is_empty()
+        && truncate_by_width("\u{0301}A", 1, AmbiguousWidth::Narrow) == "\u{0301}A"
+        && truncate_by_width("○△", 2, AmbiguousWidth::Narrow) == "○△"
+        && truncate_by_width("○△", 2, AmbiguousWidth::Wide) == "○";
+
+    check(
+        basic_widths_ok && ambiguous_ok && display_ok && truncate_ok,
+        "東アジア文字表示幅 (UAX #11・結合文字・AmbiguousWidth切替・truncate_by_width)",
+    );
+}
+
+fn test_width_targets_and_kana_conversions() {
+    let half_ascii_syms = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+    let full_ascii_syms = "！＂＃＄％＆＇（）＊＋，－．／：；＜＝＞？＠［＼］＾＿｀｛｜｝～";
+    let half_currency = "$¢£¬¦¥₩";
+    let full_currency = "＄￠￡￢￤￥￦";
+
+    let half_all = format!(
+        "AZaz 0123456789 {half_ascii_syms} {half_currency} ｱｲｳｴｵｶﾞｷﾞﾊﾟｳﾞﾜﾞｦﾞ｡｢｣､･ｰ"
+    );
+    let full_all = format!(
+        "ＡＺａｚ　０１２３４５６７８９　{full_ascii_syms}　{full_currency}　アイウエオガギパヴヷヺ。「」、・ー"
+    );
+    let all_roundtrip_ok =
+        to_fullwidth(&half_all) == full_all && to_halfwidth(&full_all) == half_all;
+
+    // マクロン (U+00AF)・オーバーライン (U+203E)・全角マクロン (U+FFE3) は対象外として保持
+    let excluded_preserved_ok = to_fullwidth("¯‾￣") == "¯‾￣"
+        && to_halfwidth("¯‾￣") == "¯‾￣"
+        && to_fullwidth_with("¥¯¢‾￣", WidthTargets::CURRENCY_SYMBOLS) == "￥¯￠‾￣"
+        && to_halfwidth_with("￥¯￠‾￣", WidthTargets::CURRENCY_SYMBOLS) == "¥¯¢‾￣";
+
+    let selective_ok = to_fullwidth_with("Abc123", WidthTargets::UPPER_ALPHA) == "Ａbc123"
+        && to_halfwidth_with("ＡＢｃ１", WidthTargets::UPPER_ALPHA) == "ABｃ１"
+        && to_fullwidth_with("Abc123", WidthTargets::LOWER_ALPHA) == "Aｂｃ123"
+        && to_fullwidth_with("Abc123", WidthTargets::ALPHA) == "Ａｂｃ123"
+        && to_fullwidth_with("A12-34", WidthTargets::DIGITS) == "A１２-３４"
+        && to_fullwidth_with("A1-!", WidthTargets::ALPHANUMERIC) == "Ａ１-!"
+        && to_fullwidth_with("$!?¢¥", WidthTargets::ASCII_SYMBOLS) == "＄！？¢¥"
+        && to_fullwidth_with("$¢£¬¦¥₩!¯‾￣", WidthTargets::CURRENCY_SYMBOLS)
+            == "＄￠￡￢￤￥￦!¯‾￣"
+        && to_halfwidth_with("＄￠￡￢￤￥￦！¯‾￣", WidthTargets::CURRENCY_SYMBOLS)
+            == "$¢£¬¦¥₩！¯‾￣"
+        && to_fullwidth_with("A B", WidthTargets::SPACE) == "A　B"
+        && to_fullwidth_with("A1 !$¢", WidthTargets::ASCII) == "Ａ１　！＄¢"
+        && to_fullwidth_with("abc", WidthTargets::NONE) == "abc";
+
+    // 業務複合正規化（英数記号空白を半角、カタカナを全角）
+    let biz_step1 = to_halfwidth_with("ＡＢＣ　１２３　ｶﾞｷﾞｸﾞ！", WidthTargets::ASCII);
+    let biz_norm = to_fullwidth_with(&biz_step1, WidthTargets::KATAKANA);
+    let biz_ok = biz_norm == "ABC 123 ガギグ!";
+
+    let mut combined = WidthTargets::UPPER_ALPHA | WidthTargets::DIGITS;
+    combined |= WidthTargets::SPACE;
+    let masked = combined & (WidthTargets::ALPHA | WidthTargets::SPACE);
+    let mut sub = combined;
+    sub -= WidthTargets::SPACE;
+    let ops_ok = combined.contains(WidthTargets::UPPER_ALPHA | WidthTargets::DIGITS)
+        && !combined.contains(WidthTargets::LOWER_ALPHA)
+        && masked == (WidthTargets::UPPER_ALPHA | WidthTargets::SPACE)
+        && sub == (WidthTargets::UPPER_ALPHA | WidthTargets::DIGITS)
+        && WidthTargets::NONE.is_empty()
+        && WidthTargets::SYMBOLS == (WidthTargets::ASCII_SYMBOLS | WidthTargets::CURRENCY_SYMBOLS);
+
+    let half_kana_all = "｡｢｣､･ｰﾞﾟｶﾞｷﾞｸﾞｹﾞｺﾞｻﾞｼﾞｽﾞｾﾞｿﾞﾀﾞﾁﾞﾂﾞﾃﾞﾄﾞﾊﾞﾋﾞﾌﾞﾍﾞﾎﾞﾊﾟﾋﾟﾌﾟﾍﾟﾎﾟｳﾞﾜﾞｦﾞ";
+    let full_kana_all = "。「」、・ー゛゜ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴヷヺ";
+    let kana_conv_ok = halfwidth_katakana_to_fullwidth(half_kana_all) == full_kana_all
+        && fullwidth_katakana_to_halfwidth(full_kana_all) == half_kana_all
+        && halfwidth_katakana_to_fullwidth("ｶ\u{3099}ﾊ\u{309A}カ\u{3099}ハ\u{309A}ｱﾞ")
+            == "ガパガパア゛"
+        && fullwidth_katakana_to_halfwidth("カ\u{3099}ハ\u{309A}か\u{3099}") == "ｶﾞﾊﾟか\u{3099}"
+        && halfwidth_katakana_to_fullwidth("あか\u{3099}ヵヶヮヰヱヸヹ東京ABC123")
+            == "あか\u{3099}ヵヶヮヰヱヸヹ東京ABC123"
+        && fullwidth_katakana_to_halfwidth("あか\u{3099}ヵヶヮヰヱヸヹ東京ABC123")
+            == "あか\u{3099}ヵヶヮヰヱヸヹ東京ABC123";
+
+    let hira_src = "ぁあゔゕゖゝゞー・東京ABCｱｲｳ";
+    let kata_exp = "ァアヴヵヶヽヾー・東京ABCｱｲｳ";
+    let hira_kata_ok = hiragana_to_katakana(hira_src) == kata_exp
+        && katakana_to_hiragana(kata_exp) == hira_src
+        && katakana_to_hiragana("ヷヸヹヺー・") == "ヷヸヹヺー・";
+
+    // dotrs ファサード・prelude 経由の確認
+    let facade_width_ok = FacadeText::display_width_with("○あ", PreludeAmbiguousWidth::Wide) == 4
+        && FacadeText::to_fullwidth_with("a1$", PreludeWidthTargets::CURRENCY_SYMBOLS) == "a1＄"
+        && FacadeText::hiragana_to_katakana("あいう") == "アイウ"
+        && FacadeText::katakana_to_hiragana("アイウ") == "あいう";
+
+    check(
+        all_roundtrip_ok
+            && excluded_preserved_ok
+            && selective_ok
+            && biz_ok
+            && ops_ok
+            && kana_conv_ok
+            && hira_kata_ok
+            && facade_width_ok,
+        "WidthTargets 半角⇔全角全パターン・業務正規化・カナ濁点結合分解・ひらがな⇔カタカナ変換",
+    );
+}
+
 pub fn run() {
     test_ini_nondestructive();
     test_dotenv_and_properties();
     test_csv_streaming_and_chunks();
     test_csv_writer_tsv_and_errors();
+    test_east_asian_width_and_truncate();
+    test_width_targets_and_kana_conversions();
 }

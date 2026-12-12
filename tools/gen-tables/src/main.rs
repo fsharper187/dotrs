@@ -9,6 +9,7 @@ mod ebcdic_emit;
 mod ebcdic_parse;
 mod jis_emit;
 mod jis_parse;
+mod width_gen;
 
 use alloc::format;
 use alloc::string::String;
@@ -20,6 +21,7 @@ use dotrs::prelude::*;
 enum GenTarget {
     Jis,
     Ebcdic,
+    Width,
     All,
 }
 
@@ -51,17 +53,26 @@ const IBM939_URLS: &[&str] = &[
     "https://raw.githubusercontent.com/unicode-org/icu/main/icu4c/source/data/mappings/ibm-939_P120-1999.ucm",
     "https://raw.githubusercontent.com/unicode-org/icu-data/main/charset/data/ucm/ibm-939_P120-1999.ucm",
 ];
+const EAST_ASIAN_WIDTH_URLS: &[&str] = &[
+    "https://www.unicode.org/Public/16.0.0/ucd/EastAsianWidth.txt",
+    "https://www.unicode.org/Public/UCD/latest/ucd/EastAsianWidth.txt",
+];
+const UNICODE_DATA_URLS: &[&str] = &[
+    "https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt",
+    "https://www.unicode.org/Public/UCD/latest/ucd/UnicodeData.txt",
+];
 
 fn print_help() {
     Console::write_line("dotrs-gen-tables - dotrs 標準ライブラリ定数テーブル生成・検証ツール");
     Console::write_line("");
     Console::write_line("使い方:");
-    Console::write_line("  cargo gen-tables [jis | ebcdic | all] [オプション]");
+    Console::write_line("  cargo gen-tables [jis | ebcdic | width | all] [オプション]");
     Console::write_line("");
     Console::write_line("サブコマンド:");
     Console::write_line("  jis               日本語 2 段定数表 (jis_dec / jis_enc_lo / jis_enc_hi) を生成・検証");
     Console::write_line("  ebcdic            EBCDIC 2 段定数表 (ebcdic_sbcs / ebcdic_dbcs_dec / ebcdic_dbcs_enc) を生成・検証");
-    Console::write_line("  all               jis と ebcdic の両方を生成・検証（サブコマンド省略時の既定）");
+    Console::write_line("  width             東アジア文字表示幅定数表 (text/width/tables.rs) を生成・検証");
+    Console::write_line("  all               jis / ebcdic / width のすべてを生成・検証（サブコマンド省略時の既定）");
     Console::write_line("");
     Console::write_line("オプション:");
     Console::write_line("  --check           既存ファイルを書換えず一致検証 (--check-only と同義)");
@@ -90,10 +101,11 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
         opts.target = match first.as_str() {
             "jis" => GenTarget::Jis,
             "ebcdic" => GenTarget::Ebcdic,
+            "width" => GenTarget::Width,
             "all" => GenTarget::All,
             _ => {
                 return Err(format!(
-                    "未知のサブコマンドです: {first}（'jis', 'ebcdic', 'all' のいずれかを指定してください）"
+                    "未知のサブコマンドです: {first}（'jis', 'ebcdic', 'width', 'all' のいずれかを指定してください）"
                 ));
             }
         };
@@ -300,10 +312,37 @@ fn run_ebcdic(
     ebcdic_emit::emit_or_check(&tables, output_dir, opts.check_only)
 }
 
+fn run_width(
+    opts: &CliOptions,
+    client_opt: &mut Option<HttpClient>,
+    cache_dir: &PathBuf,
+    output_dir: &PathBuf,
+) -> Result<(), String> {
+    let input_ref = opts.input_dir.as_ref();
+    let eaw_txt = load_or_fetch_file(
+        client_opt,
+        cache_dir,
+        input_ref,
+        opts.refresh_cache,
+        "EastAsianWidth.txt",
+        EAST_ASIAN_WIDTH_URLS,
+    )?;
+    let unicode_data_txt = load_or_fetch_file(
+        client_opt,
+        cache_dir,
+        input_ref,
+        opts.refresh_cache,
+        "UnicodeData.txt",
+        UNICODE_DATA_URLS,
+    )?;
+    let tables = width_gen::build_and_verify(&eaw_txt, &unicode_data_txt)?;
+    width_gen::emit_or_check(&tables, output_dir, opts.check_only)
+}
+
 fn execute(opts: &CliOptions) -> Result<(), String> {
     let workspace_root = find_workspace_root()?;
     let cache_dir = resolve_cache_dir(&workspace_root);
-    let output_dir = match &opts.output_dir {
+    let encoding_output_dir = match &opts.output_dir {
         Some(dir) => dir.clone(),
         None => workspace_root
             .join("crates")
@@ -313,13 +352,24 @@ fn execute(opts: &CliOptions) -> Result<(), String> {
             .join("encoding")
             .join("tables"),
     };
+    let width_output_dir = match &opts.output_dir {
+        Some(dir) => dir.clone(),
+        None => workspace_root
+            .join("crates")
+            .join("dotrs-core")
+            .join("src")
+            .join("text")
+            .join("width"),
+    };
     let mut client_opt: Option<HttpClient> = None;
     match opts.target {
-        GenTarget::Jis => run_jis(opts, &mut client_opt, &cache_dir, &output_dir),
-        GenTarget::Ebcdic => run_ebcdic(opts, &mut client_opt, &cache_dir, &output_dir),
+        GenTarget::Jis => run_jis(opts, &mut client_opt, &cache_dir, &encoding_output_dir),
+        GenTarget::Ebcdic => run_ebcdic(opts, &mut client_opt, &cache_dir, &encoding_output_dir),
+        GenTarget::Width => run_width(opts, &mut client_opt, &cache_dir, &width_output_dir),
         GenTarget::All => {
-            run_jis(opts, &mut client_opt, &cache_dir, &output_dir)?;
-            run_ebcdic(opts, &mut client_opt, &cache_dir, &output_dir)
+            run_jis(opts, &mut client_opt, &cache_dir, &encoding_output_dir)?;
+            run_ebcdic(opts, &mut client_opt, &cache_dir, &encoding_output_dir)?;
+            run_width(opts, &mut client_opt, &cache_dir, &width_output_dir)
         }
     }
 }

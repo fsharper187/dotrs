@@ -72,6 +72,12 @@ pub mod System {
         pub use crate::text::key_value::{
             KeyValueDocument, KeyValueError, KeyValueFormat, KeyValueText,
         };
+        pub use crate::text::width::{
+            AmbiguousWidth, WidthTargets, char_width, char_width_cjk, char_width_with,
+            display_width, display_width_cjk, display_width_with, fullwidth_katakana_to_halfwidth,
+            halfwidth_katakana_to_fullwidth, hiragana_to_katakana, katakana_to_hiragana,
+            to_fullwidth, to_fullwidth_with, to_halfwidth, to_halfwidth_with, truncate_by_width,
+        };
 
         pub mod Csv {
             pub use crate::text::csv::{

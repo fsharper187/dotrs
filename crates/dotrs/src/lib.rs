@@ -100,6 +100,7 @@ pub mod prelude {
     pub use crate::System::IO::{Directory, File};
     #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
+    pub use crate::System::Text::{AmbiguousWidth, WidthTargets};
     pub use crate::System::Threading::{
         CancellationToken, CancellationTokenSource, Task, block_on,
     };
