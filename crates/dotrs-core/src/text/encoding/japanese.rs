@@ -19,7 +19,7 @@ pub(super) enum IsoState {
     Jis0208,
 }
 
-fn to_windows31j_symbol(ch: char) -> char {
+pub(super) fn to_windows31j_symbol(ch: char) -> char {
     for &(jis_ch, cp932_ch, _) in &COMPAT_SYMBOL_PAIRS {
         if ch == jis_ch {
             return cp932_ch;
@@ -28,7 +28,7 @@ fn to_windows31j_symbol(ch: char) -> char {
     ch
 }
 
-fn to_jis_standard_symbol(ch: char) -> char {
+pub(super) fn to_jis_standard_symbol(ch: char) -> char {
     for &(jis_ch, cp932_ch, _) in &COMPAT_SYMBOL_PAIRS {
         if ch == cp932_ch {
             return jis_ch;
@@ -768,7 +768,11 @@ fn apply_japanese_encode_fallback(
             }
         }
         EncodeFallback::Hook(hook) => {
-            let mut sink = EncodeSink::with_iso_state(encoding, options, offset, out, iso_state);
+            let shift = match iso_state {
+                Some(st) => super::SinkShiftState::Iso(st),
+                None => super::SinkShiftState::None,
+            };
+            let mut sink = EncodeSink::with_shift_state(encoding, options, offset, out, shift);
             hook(UnmappedChar { offset, ch }, &mut sink)
         }
     }

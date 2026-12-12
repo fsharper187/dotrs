@@ -1,6 +1,15 @@
+mod ebcdic_dbcs_dec;
+mod ebcdic_dbcs_enc;
+mod ebcdic_sbcs;
 mod jis_dec;
 mod jis_enc_hi;
 mod jis_enc_lo;
+
+use ebcdic_dbcs_dec::{EBCDIC_DBCS_DEC_BYTES, EBCDIC_DBCS_DEC_L1};
+use ebcdic_dbcs_enc::{EBCDIC_DBCS_ENC_BYTES, EBCDIC_DBCS_ENC_L1};
+use ebcdic_sbcs::{
+    CP290_DEC, CP290_ENC_L1, CP290_ENC_PAGES, CP1027_DEC, CP1027_ENC_L1, CP1027_ENC_PAGES,
+};
 
 use jis_dec::{
     CP932_IBM_EXT_DEC, CP932_NEC_IBM_DEC, CP932_NEC_ROW13_DEC, JIS0208_DEC, JIS0212_DEC_ROWS,
@@ -196,4 +205,112 @@ pub(super) fn encode_jis0208_kuten(ch: char, accept_compat: bool) -> Option<(u8,
         return None;
     }
     Some((((pointer / 94) + 1) as u8, ((pointer % 94) + 1) as u8))
+}
+
+const EBCDIC_SBCS_UNDEF: u16 = 0xFFFF;
+const EBCDIC_SBCS_FLAG_RT: u16 = 0x0100;
+const EBCDIC_SBCS_FLAG_FB: u16 = 0x0200;
+
+/// 7 組の互換記号ペアについて反対側の文字を返します。
+pub(super) fn compat_symbol_partner(ch: char) -> Option<char> {
+    for &(jis_ch, cp932_ch, _) in &COMPAT_SYMBOL_PAIRS {
+        if ch == jis_ch {
+            return Some(cp932_ch);
+        }
+        if ch == cp932_ch {
+            return Some(jis_ch);
+        }
+    }
+    None
+}
+
+/// EBCDIC SBCS (CP290 / CP1027) 1 バイトを Unicode 文字へデコードします。
+pub(super) fn decode_ebcdic_sbcs(is_cp939: bool, b: u8) -> Option<char> {
+    let table = if is_cp939 { &CP1027_DEC } else { &CP290_DEC };
+    let code = table.get(b as usize).copied().unwrap_or(EBCDIC_SBCS_UNDEF);
+    if code == EBCDIC_SBCS_UNDEF {
+        None
+    } else {
+        char::from_u32(code as u32)
+    }
+}
+
+/// Unicode 文字を EBCDIC SBCS (CP290 / CP1027) 1 バイトへエンコードします。
+pub(super) fn encode_ebcdic_sbcs(is_cp939: bool, ch: char, accept_fallback: bool) -> Option<u8> {
+    let cp = ch as u32;
+    if cp > 0xFFFF {
+        return None;
+    }
+    let hi = ((cp >> 8) & 0xFF) as usize;
+    let lo = (cp & 0xFF) as usize;
+    let (l1, pages): (&[u8; 256], &[[u16; 256]]) = if is_cp939 {
+        (&CP1027_ENC_L1, &CP1027_ENC_PAGES)
+    } else {
+        (&CP290_ENC_L1, &CP290_ENC_PAGES)
+    };
+    let page_id = l1.get(hi).copied().unwrap_or(0) as usize;
+    if page_id == 0 {
+        return None;
+    }
+    let entry = pages
+        .get(page_id - 1)
+        .and_then(|p| p.get(lo).copied())
+        .unwrap_or(0);
+    if entry == 0 {
+        return None;
+    }
+    if (entry & EBCDIC_SBCS_FLAG_RT) != 0
+        || (accept_fallback && (entry & EBCDIC_SBCS_FLAG_FB) != 0)
+    {
+        Some((entry & 0xFF) as u8)
+    } else {
+        None
+    }
+}
+
+/// CCSID 300 DBCS 2 バイト組 `(b1, b2)` を Unicode 文字へデコードします。
+pub(super) fn decode_ebcdic_dbcs(b1: u8, b2: u8) -> Option<char> {
+    if b1 == 0x40 && b2 == 0x40 {
+        return Some('\u{3000}');
+    }
+    if !(0x41..=0xFE).contains(&b1) || !(0x41..=0xFE).contains(&b2) {
+        return None;
+    }
+    let row_id = EBCDIC_DBCS_DEC_L1.get(b1 as usize).copied().unwrap_or(0) as usize;
+    if row_id == 0 {
+        return None;
+    }
+    let offset = ((row_id - 1) * 190 + ((b2 - 0x41) as usize)) * 2;
+    let lo = EBCDIC_DBCS_DEC_BYTES.get(offset).copied()?;
+    let hi = EBCDIC_DBCS_DEC_BYTES.get(offset + 1).copied()?;
+    let code = u16::from_le_bytes([lo, hi]);
+    if code == 0 {
+        None
+    } else {
+        char::from_u32(code as u32)
+    }
+}
+
+/// Unicode 文字を CCSID 300 DBCS 2 バイト組 `(b1, b2)` へエンコードします。
+pub(super) fn encode_ebcdic_dbcs(ch: char, accept_fallback: bool) -> Option<(u8, u8)> {
+    let cp = ch as u32;
+    if cp > 0xFFFF {
+        return None;
+    }
+    let hi = ((cp >> 8) & 0xFF) as usize;
+    let lo = (cp & 0xFF) as usize;
+    let page_id = EBCDIC_DBCS_ENC_L1.get(hi).copied().unwrap_or(0) as usize;
+    if page_id == 0 {
+        return None;
+    }
+    let offset = ((page_id - 1) * 256 + lo) * 2;
+    let b1 = EBCDIC_DBCS_ENC_BYTES.get(offset).copied()?;
+    let b2 = EBCDIC_DBCS_ENC_BYTES.get(offset + 1).copied()?;
+    if b1 == 0 {
+        return None;
+    }
+    if !accept_fallback && decode_ebcdic_dbcs(b1, b2) != Some(ch) {
+        return None;
+    }
+    Some((b1, b2))
 }

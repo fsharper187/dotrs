@@ -438,13 +438,9 @@ pub(super) fn encode_strict_into(
         Encoding::ShiftJis | Encoding::EucJp | Encoding::Iso2022Jp => {
             super::japanese::encode_strict_into(encoding, s, _options, source_offset, None, out)
         }
-        Encoding::Cp930 | Encoding::Cp939 => Err(EncodingError::new(
-            EncodingErrorKind::InvalidConfiguration,
-            encoding,
-            source_offset,
-            0,
-            "指定されたエンコーディングは現在利用できません",
-        )),
+        Encoding::Cp930 | Encoding::Cp939 => {
+            super::ebcdic::encode_strict_into(encoding, s, _options, source_offset, None, out)
+        }
     }
 }
 

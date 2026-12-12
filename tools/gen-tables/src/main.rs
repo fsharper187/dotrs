@@ -5,6 +5,8 @@
 
 extern crate alloc;
 
+mod ebcdic_emit;
+mod ebcdic_parse;
 mod jis_emit;
 mod jis_parse;
 
@@ -14,19 +16,21 @@ use alloc::vec::Vec;
 use dotrs::System::Net::Http::HttpClient;
 use dotrs::prelude::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenTarget {
+    Jis,
+    Ebcdic,
+    All,
+}
+
 struct CliOptions {
+    target: GenTarget,
     check_only: bool,
     refresh_cache: bool,
     no_os_check: bool,
     show_help: bool,
     input_dir: Option<PathBuf>,
     output_dir: Option<PathBuf>,
-}
-
-struct SourceBundle {
-    cp932_txt: String,
-    jis0208_txt: String,
-    jis0212_txt: String,
 }
 
 const CP932_URLS: &[&str] =
@@ -39,28 +43,38 @@ const JIS0212_URLS: &[&str] = &[
     "https://encoding.spec.whatwg.org/index-jis0212.txt",
     "https://raw.githubusercontent.com/whatwg/encoding/main/index-jis0212.txt",
 ];
+const IBM930_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/unicode-org/icu/main/icu4c/source/data/mappings/ibm-930_P120-1999.ucm",
+    "https://raw.githubusercontent.com/unicode-org/icu-data/main/charset/data/ucm/ibm-930_P120-1999.ucm",
+];
+const IBM939_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/unicode-org/icu/main/icu4c/source/data/mappings/ibm-939_P120-1999.ucm",
+    "https://raw.githubusercontent.com/unicode-org/icu-data/main/charset/data/ucm/ibm-939_P120-1999.ucm",
+];
 
 fn print_help() {
     Console::write_line("dotrs-gen-tables - dotrs 標準ライブラリ定数テーブル生成・検証ツール");
     Console::write_line("");
     Console::write_line("使い方:");
-    Console::write_line("  cargo gen-tables jis [オプション]");
+    Console::write_line("  cargo gen-tables [jis | ebcdic | all] [オプション]");
     Console::write_line("");
     Console::write_line("サブコマンド:");
-    Console::write_line("  jis               日本語 2 段定数ページテーブル (jis_dec / jis_enc_lo / jis_enc_hi) を生成・検証");
+    Console::write_line("  jis               日本語 2 段定数表 (jis_dec / jis_enc_lo / jis_enc_hi) を生成・検証");
+    Console::write_line("  ebcdic            EBCDIC 2 段定数表 (ebcdic_sbcs / ebcdic_dbcs_dec / ebcdic_dbcs_enc) を生成・検証");
+    Console::write_line("  all               jis と ebcdic の両方を生成・検証（サブコマンド省略時の既定）");
     Console::write_line("");
     Console::write_line("オプション:");
-    Console::write_line("  --check           既存ファイルを書換えず、再生成結果と 1 バイト単位で一致することを検証");
-    Console::write_line("  --refresh         キャッシュを無視して公開標準データを HTTPS で再取得 (--purge-cache と同義)");
-    Console::write_line("  --purge-cache     キャッシュを無視して公開標準データを HTTPS で再取得");
-    Console::write_line("  --input-dir DIR   HTTPS 取得を行わず指定フォルダの標準データを使用して生成・検証");
+    Console::write_line("  --check           既存ファイルを書換えず一致検証 (--check-only と同義)");
+    Console::write_line("  --refresh         キャッシュを無視して HTTPS で再取得 (--refresh-cache / --purge-cache と同義)");
+    Console::write_line("  --input-dir DIR   HTTPS 取得を行わず指定フォルダの標準データを使用");
     Console::write_line("  --output-dir DIR  出力先フォルダを上書き指定 (既定: crates/dotrs-core/src/text/encoding/tables)");
-    Console::write_line("  --no-os-check     OS ネイティブ変換 (ProcessEncoding::SHIFT_JIS) との突合検証をスキップ");
+    Console::write_line("  --no-os-check     OS ネイティブ変換との突合検証をスキップ");
     Console::write_line("  -h, --help        このヘルプを表示");
 }
 
 fn parse_args(args: &[String]) -> Result<CliOptions, String> {
     let mut opts = CliOptions {
+        target: GenTarget::All,
         check_only: false,
         refresh_cache: false,
         no_os_check: false,
@@ -73,9 +87,16 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
     if let Some(first) = args.get(idx)
         && !first.starts_with('-')
     {
-        if first != "jis" {
-            return Err(format!("未知のサブコマンドです: {first}（現在は 'jis' のみ対応）"));
-        }
+        opts.target = match first.as_str() {
+            "jis" => GenTarget::Jis,
+            "ebcdic" => GenTarget::Ebcdic,
+            "all" => GenTarget::All,
+            _ => {
+                return Err(format!(
+                    "未知のサブコマンドです: {first}（'jis', 'ebcdic', 'all' のいずれかを指定してください）"
+                ));
+            }
+        };
         idx = idx.saturating_add(1);
     }
 
@@ -85,8 +106,8 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
                 opts.show_help = true;
                 return Ok(opts);
             }
-            "--check" => opts.check_only = true,
-            "--refresh" | "--purge-cache" => opts.refresh_cache = true,
+            "--check" | "--check-only" => opts.check_only = true,
+            "--refresh" | "--refresh-cache" | "--purge-cache" => opts.refresh_cache = true,
             "--no-os-check" => opts.no_os_check = true,
             "--input-dir" => {
                 idx = idx.saturating_add(1);
@@ -212,11 +233,15 @@ fn load_or_fetch_file(
     Ok(text)
 }
 
-fn load_sources(opts: &CliOptions, cache_dir: &PathBuf) -> Result<SourceBundle, String> {
-    let mut client_opt: Option<HttpClient> = None;
+fn run_jis(
+    opts: &CliOptions,
+    client_opt: &mut Option<HttpClient>,
+    cache_dir: &PathBuf,
+    output_dir: &PathBuf,
+) -> Result<(), String> {
     let input_ref = opts.input_dir.as_ref();
     let cp932_txt = load_or_fetch_file(
-        &mut client_opt,
+        client_opt,
         cache_dir,
         input_ref,
         opts.refresh_cache,
@@ -224,7 +249,7 @@ fn load_sources(opts: &CliOptions, cache_dir: &PathBuf) -> Result<SourceBundle, 
         CP932_URLS,
     )?;
     let jis0208_txt = load_or_fetch_file(
-        &mut client_opt,
+        client_opt,
         cache_dir,
         input_ref,
         opts.refresh_cache,
@@ -232,21 +257,50 @@ fn load_sources(opts: &CliOptions, cache_dir: &PathBuf) -> Result<SourceBundle, 
         JIS0208_URLS,
     )?;
     let jis0212_txt = load_or_fetch_file(
-        &mut client_opt,
+        client_opt,
         cache_dir,
         input_ref,
         opts.refresh_cache,
         "index-jis0212.txt",
         JIS0212_URLS,
     )?;
-    Ok(SourceBundle {
-        cp932_txt,
-        jis0208_txt,
-        jis0212_txt,
-    })
+    let tables = jis_parse::build_and_verify(
+        &cp932_txt,
+        &jis0208_txt,
+        &jis0212_txt,
+        !opts.no_os_check,
+    )?;
+    jis_emit::emit_or_check(&tables, output_dir, opts.check_only)
 }
 
-fn run_jis(opts: &CliOptions) -> Result<(), String> {
+fn run_ebcdic(
+    opts: &CliOptions,
+    client_opt: &mut Option<HttpClient>,
+    cache_dir: &PathBuf,
+    output_dir: &PathBuf,
+) -> Result<(), String> {
+    let input_ref = opts.input_dir.as_ref();
+    let ucm930_txt = load_or_fetch_file(
+        client_opt,
+        cache_dir,
+        input_ref,
+        opts.refresh_cache,
+        "ibm-930_P120-1999.ucm",
+        IBM930_URLS,
+    )?;
+    let ucm939_txt = load_or_fetch_file(
+        client_opt,
+        cache_dir,
+        input_ref,
+        opts.refresh_cache,
+        "ibm-939_P120-1999.ucm",
+        IBM939_URLS,
+    )?;
+    let tables = ebcdic_parse::build_and_verify(&ucm930_txt, &ucm939_txt, !opts.no_os_check)?;
+    ebcdic_emit::emit_or_check(&tables, output_dir, opts.check_only)
+}
+
+fn execute(opts: &CliOptions) -> Result<(), String> {
     let workspace_root = find_workspace_root()?;
     let cache_dir = resolve_cache_dir(&workspace_root);
     let output_dir = match &opts.output_dir {
@@ -259,15 +313,15 @@ fn run_jis(opts: &CliOptions) -> Result<(), String> {
             .join("encoding")
             .join("tables"),
     };
-
-    let sources = load_sources(opts, &cache_dir)?;
-    let tables = jis_parse::build_and_verify(
-        &sources.cp932_txt,
-        &sources.jis0208_txt,
-        &sources.jis0212_txt,
-        !opts.no_os_check,
-    )?;
-    jis_emit::emit_or_check(&tables, &output_dir, opts.check_only)
+    let mut client_opt: Option<HttpClient> = None;
+    match opts.target {
+        GenTarget::Jis => run_jis(opts, &mut client_opt, &cache_dir, &output_dir),
+        GenTarget::Ebcdic => run_ebcdic(opts, &mut client_opt, &cache_dir, &output_dir),
+        GenTarget::All => {
+            run_jis(opts, &mut client_opt, &cache_dir, &output_dir)?;
+            run_ebcdic(opts, &mut client_opt, &cache_dir, &output_dir)
+        }
+    }
 }
 
 fn run() -> u32 {
@@ -286,7 +340,7 @@ fn run() -> u32 {
         return 0;
     }
 
-    match run_jis(&opts) {
+    match execute(&opts) {
         Ok(()) => 0,
         Err(msg) => {
             Console::write_error_line(&format!("エラー: {msg}"));

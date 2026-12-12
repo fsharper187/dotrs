@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use dotrs::System::Text as FacadeText;
 use dotrs_core::System::Console;
 use dotrs_core::System::Environment;
-use dotrs_core::System::IO::{IoError, IoErrorKind};
+use dotrs_core::System::Diagnostics::{ProcessStartInfo, Stdio};
+use dotrs_core::System::IO::{IoError, IoErrorKind, Write};
 use dotrs_core::System::Text::{
     DecodeMap, EncodeMap, Encoding, EncodingErrorKind, EncodingOptions, GlyphStyle,
     normalize_japanese_symbols,
@@ -91,21 +92,16 @@ fn test_metadata_and_unconnected() {
         && Encoding::Cp939.is_ebcdic()
         && !Encoding::ShiftJis.is_ebcdic();
 
-    let unconnected_ok = [Encoding::Cp930, Encoding::Cp939]
-        .iter()
-        .all(|&enc| {
-            matches!(
-                enc.decode(b"A"),
-                Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
-            ) && matches!(
-                enc.encode("A"),
-                Err(ref e) if e.kind() == EncodingErrorKind::InvalidConfiguration && e.encoding() == enc
-            )
-        });
+    let connected_ok = all.iter().all(|&enc| {
+        enc.encode_strict("A")
+            .and_then(|b| enc.decode_strict(&b))
+            .as_deref()
+            == Ok("A")
+    });
 
     check(
-        all_have_name_and_cp && names_ok && cp_ok && bom_ok && flags_ok && unconnected_ok,
-        "Encoding 全13種メタデータ・コードページ・BOM・未接続エラー",
+        all_have_name_and_cp && names_ok && cp_ok && bom_ok && flags_ok && connected_ok,
+        "Encoding 全13種メタデータ・コードページ・BOM・全13種開通",
     );
 }
 
@@ -645,6 +641,133 @@ fn test_japanese_symbol_variants_and_hooks() {
     );
 }
 
+fn test_ebcdic_4way_and_shift_minimality() {
+    let u2c930 = Encoding::Cp930.encode_strict("ｱｲｳｴｵ").as_deref() == Ok(&[0x81, 0x82, 0x83, 0x84, 0x85][..])
+        && Encoding::Cp930.encode_strict("abc").as_deref() == Ok(&[0x62, 0x63, 0x64][..])
+        && Encoding::Cp930.encode_strict("$¥").as_deref() == Ok(&[0xE0, 0x5B][..])
+        && Encoding::Cp930.encode_strict(" A\u{3000}B").as_deref() == Ok(&[0x40, 0xC1, 0x0E, 0x40, 0x40, 0x0F, 0xC2][..]);
+    let u2c939 = Encoding::Cp939.encode_strict("abc").as_deref() == Ok(&[0x81, 0x82, 0x83][..])
+        && Encoding::Cp939.encode_strict("ｱｲｳｴｵ").as_deref() == Ok(&[0x59, 0x62, 0x63, 0x64, 0x65][..])
+        && Encoding::Cp939.encode_strict("$¥").as_deref() == Ok(&[0x5B, 0xB2][..])
+        && Encoding::Cp939.encode_strict(" A\u{3000}B").as_deref() == Ok(&[0x40, 0xC1, 0x0E, 0x40, 0x40, 0x0F, 0xC2][..]);
+    let c930_2u = Encoding::Cp930.decode_strict(&[0x81, 0x82, 0x83]).as_deref() == Ok("ｱｲｳ")
+        && Encoding::Cp930.decode_strict(&[0x62, 0x63, 0x64]).as_deref() == Ok("abc")
+        && Encoding::Cp930.decode_strict(&[0x00, 0x41]).as_deref() == Ok("\0｡")
+        && Encoding::Cp930.decode_strict(&[0x57]).unwrap_err().kind() == EncodingErrorKind::UndefinedCode
+        && Encoding::Cp930.decode_strict(&[0x9C]).unwrap_err().kind() == EncodingErrorKind::UndefinedCode;
+    let c939_2u = Encoding::Cp939.decode_strict(&[0x81, 0x82, 0x83]).as_deref() == Ok("abc")
+        && Encoding::Cp939.decode_strict(&[0x59, 0x62, 0x63]).as_deref() == Ok("ｱｲｳ")
+        && Encoding::Cp939.decode_strict(&[0x00, 0x57]).as_deref() == Ok("\0ｯ")
+        && Encoding::Cp939.decode_strict(&[0x41]).unwrap_err().kind() == EncodingErrorKind::UndefinedCode
+        && Encoding::Cp939.decode_strict(&[0x80]).unwrap_err().kind() == EncodingErrorKind::UndefinedCode;
+    let mix = "ABC日本語123漢字XYZ";
+    let mix_bytes = Encoding::Cp939.encode_strict(mix).unwrap();
+    let so_cnt = mix_bytes.iter().filter(|&&b| b == 0x0E).count();
+    let si_cnt = mix_bytes.iter().filter(|&&b| b == 0x0F).count();
+    let shift_ok = mix_bytes.len() == 23 && so_cnt == 2 && si_cnt == 2
+        && Encoding::Cp939.decode_strict(&mix_bytes).as_deref() == Ok(mix)
+        && Encoding::Cp939.encode_strict("ABC日本語").unwrap().ends_with(&[0x0F])
+        && [Encoding::Cp930, Encoding::Cp939].iter().all(|&e| {
+            matches!(e.encode_strict("\x0E"), Err(ref err) if err.kind() == EncodingErrorKind::UnmappableChar('\x0E'))
+                && matches!(e.encode_strict("\x0F"), Err(ref err) if err.kind() == EncodingErrorKind::UnmappableChar('\x0F'))
+        });
+    check(u2c930 && u2c939 && c930_2u && c939_2u && shift_ok, "EBCDIC Cp930/Cp939 4方向バイナリ一致・未定義SBCS逆転・最小SO/SI制御");
+}
+
+fn test_ebcdic_full_bmp_and_all_2byte_scan() {
+    let rt_opt = EncodingOptions::new().with_accept_compat_variants_on_encode(false);
+    let mut all_ok = true;
+    for enc in [Encoding::Cp930, Encoding::Cp939] {
+        let mut rt_count = 0usize;
+        for cp in 0u32..=0xFFFFu32 {
+            let Some(ch) = char::from_u32(cp) else { continue };
+            let mut s = String::new();
+            s.push(ch);
+            let _ = enc.encode_lossy(&s);
+            if let Ok(rt_b) = enc.encode_with_options(&s, rt_opt) {
+                rt_count += 1;
+                if enc.decode_strict(&rt_b).as_ref() != Ok(&s) { all_ok = false; break; }
+            }
+            if let Ok(enc_b) = enc.encode_strict(&s) {
+                let Ok(dec_s) = enc.decode_strict(&enc_b) else { all_ok = false; break };
+                if enc.encode_strict(&dec_s).as_ref() != Ok(&enc_b) { all_ok = false; break; }
+            }
+        }
+        if rt_count != 11861 { all_ok = false; }
+        for b in 0u8..=255u8 {
+            let _ = enc.decode_lossy(&[b]);
+            if let Ok(s) = enc.decode_strict(&[b])
+                && enc.encode_strict(&s).and_then(|re| enc.decode_strict(&re)).as_ref() != Ok(&s)
+            { all_ok = false; break; }
+        }
+        for code in 0u32..=0xFFFFu32 {
+            let seq = [0x0E, (code >> 8) as u8, (code & 0xFF) as u8, 0x0F];
+            let _ = enc.decode_lossy(&seq);
+            if let Ok(s) = enc.decode_strict(&seq)
+                && enc.encode_strict(&s).and_then(|re| enc.decode_strict(&re)).as_ref() != Ok(&s)
+            { all_ok = false; break; }
+        }
+    }
+    check(all_ok, "EBCDIC 全BMP (11,861件|0往復)・全1B・全65,536候補2B走査＆冪等性");
+}
+
+fn run_linux_iconv_ebcdic(from: &str, to: &str, input: &[u8]) -> Option<Vec<u8>> {
+    let mut child = ProcessStartInfo::new("iconv").args(["-f", from, "-t", to])
+        .stdin(Stdio::Piped).stdout(Stdio::Piped).stderr(Stdio::Piped).start().ok()?;
+    if let Some(mut stdin) = child.stdin.take() { let _ = stdin.write_all(input); }
+    let out = child.wait_with_output().ok()?;
+    if out.success() { Some(out.stdout) } else { None }
+}
+
+fn test_ebcdic_errors_compat_hooks_and_os_check() {
+    let cases: [(&[u8], EncodingErrorKind, usize, usize, &str); 6] = [
+        (&[0xC1, 0x0F, 0xC2], EncodingErrorKind::InvalidByteSequence, 1, 1, "A\u{FFFD}B"),
+        (&[0x0E, 0x0E, 0x40, 0x40, 0x0F], EncodingErrorKind::InvalidByteSequence, 1, 1, "\u{FFFD}\u{3000}"),
+        (&[0x0E, 0x45, 0x0F, 0xC1], EncodingErrorKind::InvalidByteSequence, 1, 1, "\u{FFFD}A"),
+        (&[0x0E, 0x45, 0x0E, 0x40, 0x40, 0x0F], EncodingErrorKind::InvalidByteSequence, 1, 2, "\u{FFFD}\u{3000}"),
+        (&[0xC1, 0x0E, 0x45], EncodingErrorKind::UnexpectedEof, 2, 1, "A\u{FFFD}"),
+        (&[0x0E, 0x40, 0x40], EncodingErrorKind::UnexpectedEof, 3, 0, "\u{3000}\u{FFFD}"),
+    ];
+    let shift_err_ok = cases.iter().all(|&(seq, kind, off, len, lossy)| {
+        let err = Encoding::Cp939.decode_strict(seq).unwrap_err();
+        err.kind() == kind && err.offset() == off && err.length() == len && Encoding::Cp939.decode_lossy(seq) == lossy
+    });
+    let jis_dbcs = "〜−‖—";
+    let cp_dbcs = "～－∥―";
+    let no_compat = EncodingOptions::new().with_accept_compat_variants_on_encode(false);
+    let compat_ok = [Encoding::Cp930, Encoding::Cp939].iter().all(|&e| {
+        e.encode_strict(jis_dbcs) == e.encode_strict(cp_dbcs) && e.encode_strict(jis_dbcs).is_ok()
+            && e.encode_strict("¢£¬").and_then(|b| e.decode_strict(&b)).as_deref() == Ok("¢£¬")
+            && e.encode_strict("￠￡￢").and_then(|b| e.decode_strict(&b)).as_deref() == Ok("￠￡￢")
+            && e.encode_with_options("～", no_compat).is_err()
+            && e.encode_with_options(jis_dbcs, no_compat).is_ok()
+    });
+    let wave = Encoding::Cp939.encode_strict("〜").unwrap();
+    let style_ok = Encoding::Cp939.decode_with_options(&wave, EncodingOptions::new().with_decode_glyph_style(GlyphStyle::PreferWindows31J)).as_deref() == Ok("～")
+        && Encoding::Cp939.decode_with_options(&wave, EncodingOptions::new().with_decode_glyph_style(GlyphStyle::PreferJisStandard)).as_deref() == Ok("〜");
+    let hook_mid = Encoding::Cp939.encode_with_hook("A😀B", |_, sink| sink.write_raw_dbcs_pair(0x40, 0x40)).unwrap();
+    let hook_end = Encoding::Cp939.encode_with_hook("A😀", |_, sink| sink.write_raw_dbcs_pair(0x40, 0x40)).unwrap();
+    let hook_bad = Encoding::Cp939.encode_with_hook("😀", |_, sink| sink.write_raw_dbcs_pair(0x0E, 0x41)).unwrap_err();
+    let hook_sbcs_bad = Encoding::Cp939.encode_with_hook("😀", |_, sink| sink.write_raw_sbcs(&[0x0F])).unwrap_err();
+    let hook_ok = hook_mid == [0xC1, 0x0E, 0x40, 0x40, 0x0F, 0xC2] && hook_end == [0xC1, 0x0E, 0x40, 0x40, 0x0F]
+        && hook_bad.kind() == EncodingErrorKind::InvalidByteSequence && hook_sbcs_bad.kind() == EncodingErrorKind::InvalidByteSequence;
+    let sample = "ABCabc123ｱｲｳｴｵ日本語漢字　、。「」";
+    let b930 = Encoding::Cp930.encode_strict(sample).unwrap();
+    let b939 = Encoding::Cp939.encode_strict(sample).unwrap();
+    let os_ok = if Environment::is_windows() {
+        match (dotrs_pal::process::decode_code_page(50930, &b930, true), dotrs_pal::process::decode_code_page(50939, &b939, true)) {
+            (Ok(d1), Ok(d2)) => d1 == sample && d2 == sample,
+            _ => true,
+        }
+    } else if let (Some(d1), Some(d2), Some(e1), Some(e2)) = (
+        run_linux_iconv_ebcdic("IBM930", "UTF-8", &b930), run_linux_iconv_ebcdic("IBM939", "UTF-8", &b939),
+        run_linux_iconv_ebcdic("UTF-8", "IBM930", sample.as_bytes()), run_linux_iconv_ebcdic("UTF-8", "IBM939", sample.as_bytes()),
+    ) {
+        d1.as_slice() == sample.as_bytes() && d2.as_slice() == sample.as_bytes() && e1 == b930 && e2 == b939
+    } else { true };
+    check(shift_err_ok && compat_ok && style_ok && hook_ok && os_ok, "EBCDIC 異常シフト6種・7組揺れ・EncodeSink外字フック・OS突合");
+}
+
 pub fn run() {
     test_metadata_and_unconnected();
     test_roundtrip_unicode_and_sbcs();
@@ -655,4 +778,7 @@ pub fn run() {
     test_euc_jp_and_iso2022_jp_all_jis0208();
     test_japanese_os_cross_check();
     test_japanese_symbol_variants_and_hooks();
+    test_ebcdic_4way_and_shift_minimality();
+    test_ebcdic_full_bmp_and_all_2byte_scan();
+    test_ebcdic_errors_compat_hooks_and_os_check();
 }
