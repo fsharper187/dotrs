@@ -1,9 +1,13 @@
-//! 線形時間 Thompson NFA / PikeVM ベースの正規表現モジュール（型定義・構文解析・NFA コンパイラ・プリフィルタ）
+//! 線形時間 Thompson NFA / PikeVM ベースの正規表現モジュール
+
+pub use pikevm::{RegexMatches, ValueMatches};
 
 mod char_class;
 mod compiler;
 mod escape;
+mod pikevm;
 mod prefilter;
+mod replace;
 mod syntax;
 
 use alloc::string::String;
@@ -278,13 +282,38 @@ impl<'t> RegexMatch<'t> {
 }
 
 /// Pure Safe Rust・線形時間実行保証のコンパイル済み正規表現
-#[derive(Clone, Debug)]
 pub struct Regex {
     pattern: Arc<str>,
     options: RegexOptions,
     group_names: Arc<[String]>,
+    group_name_arcs: Arc<[Arc<str>]>,
     program: Arc<compiler::NfaProgram>,
     prefilter: prefilter::Prefilter,
+    pool: dotrs_pal::Mutex<Vec<pikevm::PikeVmScratch>>,
+}
+
+impl Clone for Regex {
+    fn clone(&self) -> Self {
+        Self {
+            pattern: Arc::clone(&self.pattern),
+            options: self.options,
+            group_names: Arc::clone(&self.group_names),
+            group_name_arcs: Arc::clone(&self.group_name_arcs),
+            program: Arc::clone(&self.program),
+            prefilter: self.prefilter.clone(),
+            pool: dotrs_pal::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl fmt::Debug for Regex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Regex")
+            .field("pattern", &self.pattern)
+            .field("options", &self.options)
+            .field("group_names", &self.group_names)
+            .finish()
+    }
 }
 
 impl Regex {
@@ -298,51 +327,20 @@ impl Regex {
         let syntax::ParsedPattern { ast, group_names } = syntax::parse(pattern, options)?;
         let program = Arc::new(compiler::compile(&ast, group_names.len())?);
         let prefilter = prefilter::extract(&ast);
+        let group_name_arcs: Arc<[Arc<str>]> = group_names
+            .iter()
+            .map(|name| Arc::from(name.as_str()))
+            .collect::<Vec<_>>()
+            .into();
         Ok(Self {
             pattern: Arc::from(pattern),
             options,
             group_names: Arc::from(group_names),
+            group_name_arcs,
             program,
             prefilter,
+            pool: dotrs_pal::Mutex::new(Vec::new()),
         })
-    }
-
-    /// コンパイル済み NFA 命令数を返します（テスト検証用内部フック）。
-    #[doc(hidden)]
-    pub fn __inst_count(&self) -> usize {
-        self.program.insts.len()
-    }
-
-    /// コンパイル済み Unicode 文字クラス定義数を返します（テスト検証用内部フック）。
-    #[doc(hidden)]
-    pub fn __unicode_class_count(&self) -> usize {
-        self.program.char_classes.len()
-    }
-
-    /// 指定インデックスの Unicode 文字クラスが指定文字に一致するかを返します（テスト検証用内部フック）。
-    #[doc(hidden)]
-    pub fn __unicode_class_matches(&self, class_index: usize, ch: char) -> Option<bool> {
-        self.program
-            .char_classes
-            .get(class_index)
-            .map(|c| c.matches(ch))
-    }
-
-    /// 抽出されたプリフィルタ種別を返します（テスト検証用内部フック）。
-    #[doc(hidden)]
-    pub fn __prefilter_kind(&self) -> &'static str {
-        match &self.prefilter {
-            prefilter::Prefilter::AnchoredStart => "anchored_start",
-            prefilter::Prefilter::Literal(_) => "literal",
-            prefilter::Prefilter::StartBytes(_) => "start_bytes",
-            prefilter::Prefilter::None => "none",
-        }
-    }
-
-    /// プリフィルタを用いて入力文字列の候補開始バイト位置を探索します（テスト検証用内部フック）。
-    #[doc(hidden)]
-    pub fn __find_candidate(&self, haystack: &str, from: usize) -> Option<usize> {
-        self.prefilter.find_candidate(haystack.as_bytes(), from)
     }
 
     /// 生成元の正規表現パターン文字列を返します。
@@ -363,6 +361,59 @@ impl Regex {
     /// グループ名に対応するグループ番号を返します。
     pub fn group_index(&self, name: &str) -> Option<usize> {
         self.group_names.iter().position(|n| n.as_str() == name)
+    }
+
+    /// 入力文字列内にパターンに一致する箇所が存在するかを返します。
+    pub fn is_match(&self, input: &str) -> bool {
+        pikevm::is_match_at(&self.program, &self.prefilter, &self.pool, input, 0)
+    }
+
+    /// 入力文字列内の重複しない一致件数を返します。
+    pub fn count(&self, input: &str) -> usize {
+        self.enumerate_matches(input).count()
+    }
+
+    /// キャプチャを伴わない軽量一致イテレータを返します。
+    pub fn enumerate_matches<'r, 't>(&'r self, input: &'t str) -> ValueMatches<'r, 't> {
+        ValueMatches::new(self, input)
+    }
+
+    /// 入力文字列内の最初の一致と全キャプチャグループを返します。
+    pub fn match_first<'t>(&self, input: &'t str) -> Option<RegexMatch<'t>> {
+        pikevm::find_first_match(self, input)
+    }
+
+    /// 入力文字列内の重複しない全一致（全キャプチャグループ付き）イテレータを返します。
+    pub fn matches<'r, 't>(&'r self, input: &'t str) -> RegexMatches<'r, 't> {
+        RegexMatches::new(self, input)
+    }
+
+    /// 入力文字列内のすべての一致を置換テンプレート文字列で置換します。
+    pub fn replace(&self, input: &str, replacement: &str) -> String {
+        replace::replace_impl(self, input, replacement, None)
+    }
+
+    /// 入力文字列内の一致を最大 `max_replacements` 件まで置換テンプレート文字列で置換します。
+    pub fn replace_count(&self, input: &str, replacement: &str, max_replacements: usize) -> String {
+        replace::replace_impl(self, input, replacement, Some(max_replacements))
+    }
+
+    /// 入力文字列内のすべての一致をクロージャの戻り値で置換します。
+    pub fn replace_with<F>(&self, input: &str, mut replacer: F) -> String
+    where
+        F: FnMut(&RegexMatch<'_>) -> String,
+    {
+        replace::replace_with_dyn(self, input, &mut replacer)
+    }
+
+    /// パターンに一致する区切り文字で入力文字列を分割します。
+    pub fn split<'t>(&self, input: &'t str) -> Vec<&'t str> {
+        replace::split_impl(self, input, 0)
+    }
+
+    /// パターンに一致する区切り文字で入力文字列を最大 `max_parts` 個の部分文字列へ分割します（`0` は無制限）。
+    pub fn split_count<'t>(&self, input: &'t str, max_parts: usize) -> Vec<&'t str> {
+        replace::split_impl(self, input, max_parts)
     }
 
     /// 正規表現のメタ文字および空白類をバックスラッシュでエスケープします（.NET `Regex.Escape` 準拠）。

@@ -94,7 +94,8 @@ pub mod System {
         #[cfg(feature = "regex")]
         pub mod RegularExpressions {
             pub use crate::text::regex::{
-                Group, Regex, RegexError, RegexErrorKind, RegexMatch, RegexOptions, ValueMatch,
+                Group, Regex, RegexError, RegexErrorKind, RegexMatch, RegexMatches, RegexOptions,
+                ValueMatch, ValueMatches,
             };
         }
     }
