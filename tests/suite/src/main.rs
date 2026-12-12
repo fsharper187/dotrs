@@ -16,6 +16,7 @@ mod io_test;
 mod json_test;
 mod net_test;
 mod process_test;
+mod regex_test;
 mod text_formats_test;
 mod tls_test;
 
@@ -433,6 +434,7 @@ fn suite_main() -> u32 {
     json_test::run();
     text_formats_test::run();
     encoding_test::run();
+    regex_test::run();
     facade_test::run();
     process_test::run();
     0

@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["fs", "process", "json", "encoding"]
+default = ["fs", "process", "json", "encoding", "regex"]
 fs = ["dotrs-pal/fs"]
 process = ["dotrs-pal/process", "fs"]
 json = []
 encoding = []
+regex = []
 
 [dependencies]
 dotrs-pal = { path = "../dotrs-pal", default-features = false }

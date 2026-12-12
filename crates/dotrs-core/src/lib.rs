@@ -90,6 +90,13 @@ pub mod System {
             pub use crate::text::json::*;
             pub use crate::{impl_json_enum, impl_json_struct, json};
         }
+
+        #[cfg(feature = "regex")]
+        pub mod RegularExpressions {
+            pub use crate::text::regex::{
+                Group, Regex, RegexError, RegexErrorKind, RegexMatch, RegexOptions, ValueMatch,
+            };
+        }
     }
 
     pub mod Threading {
