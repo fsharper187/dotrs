@@ -47,46 +47,260 @@ pub enum ProcessEncoding {
 impl ProcessEncoding {
     /// 日本語 Shift-JIS（Windows-31J / CP932）
     pub const SHIFT_JIS: Self = Self::CodePage(932);
+    /// US-ASCII（CP20127）
+    pub const ASCII: Self = Self::CodePage(20127);
+    /// Latin-1 / ISO-8859-1（CP28591）
+    pub const LATIN1: Self = Self::CodePage(28591);
+    /// ISO-2022-JP（CP50220）
+    pub const ISO_2022_JP: Self = Self::CodePage(50220);
+    /// EUC-JP（CP51932）
+    pub const EUC_JP: Self = Self::CodePage(51932);
+    /// IBM EBCDIC カタカナ拡張（CP930 / CCSID 290+300）
+    pub const CP930: Self = Self::CodePage(930);
+    /// IBM EBCDIC 英小文字拡張（CP939 / CCSID 1027+300）
+    pub const CP939: Self = Self::CodePage(939);
+
+    /// `System::Text::Encoding` から対応する `ProcessEncoding` を構築します。
+    #[cfg(feature = "encoding")]
+    pub const fn from_encoding(encoding: crate::text::encoding::Encoding) -> Self {
+        use crate::text::encoding::Encoding;
+        match encoding {
+            Encoding::Utf8 | Encoding::Utf8Bom => Self::Utf8,
+            Encoding::Utf16Le => Self::Utf16Le,
+            Encoding::Utf16Be => Self::Utf16Be,
+            Encoding::Utf32Le => Self::CodePage(12000),
+            Encoding::Utf32Be => Self::CodePage(12001),
+            Encoding::Ascii => Self::ASCII,
+            Encoding::Latin1 => Self::LATIN1,
+            Encoding::ShiftJis => Self::SHIFT_JIS,
+            Encoding::EucJp => Self::EUC_JP,
+            Encoding::Iso2022Jp => Self::ISO_2022_JP,
+            Encoding::Cp930 => Self::CP930,
+            Encoding::Cp939 => Self::CP939,
+        }
+    }
+
+    /// 対応する `System::Text::Encoding` へ解決します（非対応の OS 固有コードページは `None`）。
+    #[cfg(feature = "encoding")]
+    pub fn to_encoding(self) -> Option<crate::text::encoding::Encoding> {
+        use crate::text::encoding::Encoding;
+        match self {
+            Self::Utf8 => Some(Encoding::Utf8),
+            Self::Utf16Le => Some(Encoding::Utf16Le),
+            Self::Utf16Be => Some(Encoding::Utf16Be),
+            Self::Console => Encoding::from_code_page(process::console_code_page()),
+            Self::CodePage(cp) => Encoding::from_code_page(cp),
+        }
+    }
 
     /// 指定したエンコーディングでバイト列を厳密にデコードします。
     pub fn decode(self, bytes: &[u8]) -> IoResult<String> {
-        match self {
-            Self::Utf8 => {
-                let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-                core::str::from_utf8(body).map(String::from).map_err(|_| {
-                    IoError::new(
-                        IoErrorKind::InvalidUtf8,
-                        "プロセス出力が有効な UTF-8 ではありません",
-                    )
-                })
+        #[cfg(feature = "encoding")]
+        {
+            if let Some(enc) = self.to_encoding() {
+                return enc.decode(bytes).map_err(IoError::from);
             }
-            Self::Utf16Le => decode_utf16(bytes, true, true),
-            Self::Utf16Be => decode_utf16(bytes, false, true),
-            Self::Console => Self::CodePage(process::console_code_page()).decode(bytes),
-            Self::CodePage(65001) => Self::Utf8.decode(bytes),
-            Self::CodePage(cp) => {
-                process::decode_code_page(cp, bytes, true).map_err(IoError::from_os_error)
+            let cp = match self {
+                Self::Console => process::console_code_page(),
+                Self::CodePage(cp) => cp,
+                _ => 65001,
+            };
+            process::decode_code_page(cp, bytes, true).map_err(IoError::from_os_error)
+        }
+        #[cfg(not(feature = "encoding"))]
+        {
+            match self {
+                Self::Utf8 => {
+                    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+                    core::str::from_utf8(body).map(String::from).map_err(|_| {
+                        IoError::new(
+                            IoErrorKind::InvalidUtf8,
+                            "プロセス出力が有効な UTF-8 ではありません",
+                        )
+                    })
+                }
+                Self::Utf16Le => decode_utf16(bytes, true, true),
+                Self::Utf16Be => decode_utf16(bytes, false, true),
+                Self::Console => Self::CodePage(process::console_code_page()).decode(bytes),
+                Self::CodePage(65001) => Self::Utf8.decode(bytes),
+                Self::CodePage(cp) => {
+                    process::decode_code_page(cp, bytes, true).map_err(IoError::from_os_error)
+                }
             }
         }
     }
 
     /// 不正なバイト列を置換文字（U+FFFD）へ置き換えてデコードします。
     pub fn decode_lossy(self, bytes: &[u8]) -> String {
-        match self {
-            Self::Utf8 => {
-                let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-                String::from_utf8_lossy(body).into_owned()
+        #[cfg(feature = "encoding")]
+        {
+            if let Some(enc) = self.to_encoding() {
+                return enc.decode_lossy(bytes);
             }
-            Self::Utf16Le => decode_utf16_lossy(bytes, true),
-            Self::Utf16Be => decode_utf16_lossy(bytes, false),
-            Self::Console => Self::CodePage(process::console_code_page()).decode_lossy(bytes),
-            Self::CodePage(65001) => Self::Utf8.decode_lossy(bytes),
-            Self::CodePage(cp) => process::decode_code_page(cp, bytes, false)
-                .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned()),
+            let cp = match self {
+                Self::Console => process::console_code_page(),
+                Self::CodePage(cp) => cp,
+                _ => 65001,
+            };
+            process::decode_code_page(cp, bytes, false)
+                .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
+        }
+        #[cfg(not(feature = "encoding"))]
+        {
+            match self {
+                Self::Utf8 => {
+                    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+                    String::from_utf8_lossy(body).into_owned()
+                }
+                Self::Utf16Le => decode_utf16_lossy(bytes, true),
+                Self::Utf16Be => decode_utf16_lossy(bytes, false),
+                Self::Console => Self::CodePage(process::console_code_page()).decode_lossy(bytes),
+                Self::CodePage(65001) => Self::Utf8.decode_lossy(bytes),
+                Self::CodePage(cp) => process::decode_code_page(cp, bytes, false)
+                    .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned()),
+            }
+        }
+    }
+
+    /// 指定したエンコーディングで文字列を厳密にバイト列へエンコードします。
+    pub fn encode(self, text: &str) -> IoResult<Vec<u8>> {
+        #[cfg(feature = "encoding")]
+        {
+            if let Some(enc) = self.to_encoding() {
+                enc.encode(text).map_err(IoError::from)
+            } else {
+                Err(IoError::new(
+                    IoErrorKind::InvalidInput,
+                    "指定されたコードページへのエンコードには対応していません",
+                ))
+            }
+        }
+        #[cfg(not(feature = "encoding"))]
+        {
+            match self {
+                Self::Utf8 | Self::CodePage(65001) => Ok(Vec::from(text.as_bytes())),
+                Self::Utf16Le | Self::CodePage(1200) => Ok(encode_utf16_inline(text, true)),
+                Self::Utf16Be | Self::CodePage(1201) => Ok(encode_utf16_inline(text, false)),
+                Self::CodePage(20127) => encode_ascii_inline(text),
+                Self::CodePage(28591) => encode_latin1_inline(text),
+                Self::Console => Self::CodePage(process::console_code_page()).encode(text),
+                Self::CodePage(_) => Err(IoError::new(
+                    IoErrorKind::InvalidInput,
+                    "この文字コードへのエンコードには encoding feature が必要です",
+                )),
+            }
+        }
+    }
+
+    /// 表現できない文字を代替バイト（`'?'` 等）へ置き換えてエンコードします。
+    pub fn encode_lossy(self, text: &str) -> Vec<u8> {
+        #[cfg(feature = "encoding")]
+        {
+            if let Some(enc) = self.to_encoding() {
+                enc.encode_lossy(text)
+            } else {
+                encode_ascii_lossy(text)
+            }
+        }
+        #[cfg(not(feature = "encoding"))]
+        {
+            match self {
+                Self::Utf8 | Self::CodePage(65001) => Vec::from(text.as_bytes()),
+                Self::Utf16Le | Self::CodePage(1200) => encode_utf16_inline(text, true),
+                Self::Utf16Be | Self::CodePage(1201) => encode_utf16_inline(text, false),
+                Self::CodePage(20127) => encode_ascii_lossy(text),
+                Self::CodePage(28591) => encode_latin1_lossy(text),
+                Self::Console => Self::CodePage(process::console_code_page()).encode_lossy(text),
+                Self::CodePage(_) => encode_ascii_lossy(text),
+            }
         }
     }
 }
 
+#[cfg(feature = "encoding")]
+impl From<crate::text::encoding::Encoding> for ProcessEncoding {
+    fn from(encoding: crate::text::encoding::Encoding) -> Self {
+        Self::from_encoding(encoding)
+    }
+}
+
+#[cfg(feature = "encoding")]
+impl TryFrom<ProcessEncoding> for crate::text::encoding::Encoding {
+    type Error = IoError;
+
+    fn try_from(value: ProcessEncoding) -> Result<Self, Self::Error> {
+        value.to_encoding().ok_or_else(|| {
+            IoError::new(
+                IoErrorKind::InvalidInput,
+                "指定された ProcessEncoding に対応する Encoding が存在しません",
+            )
+        })
+    }
+}
+
+fn encode_ascii_lossy(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        out.push(if ch.is_ascii() { ch as u8 } else { b'?' });
+    }
+    out
+}
+
+#[cfg(not(feature = "encoding"))]
+fn encode_utf16_inline(text: &str, little_endian: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len().saturating_mul(2));
+    let mut buf = [0u16; 2];
+    for ch in text.chars() {
+        for &mut unit in ch.encode_utf16(&mut buf) {
+            if little_endian {
+                out.extend_from_slice(&unit.to_le_bytes());
+            } else {
+                out.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(feature = "encoding"))]
+fn encode_ascii_inline(text: &str) -> IoResult<Vec<u8>> {
+    if text.is_ascii() {
+        return Ok(Vec::from(text.as_bytes()));
+    }
+    Err(IoError::new(
+        IoErrorKind::InvalidData,
+        "ASCII で表現できない文字が含まれています",
+    ))
+}
+
+#[cfg(not(feature = "encoding"))]
+fn encode_latin1_inline(text: &str) -> IoResult<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        let cp = ch as u32;
+        if cp <= 0xFF {
+            out.push(cp as u8);
+        } else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "Latin-1 で表現できない文字が含まれています",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(feature = "encoding"))]
+fn encode_latin1_lossy(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        let cp = ch as u32;
+        out.push(if cp <= 0xFF { cp as u8 } else { b'?' });
+    }
+    out
+}
+
+#[cfg(not(feature = "encoding"))]
 fn decode_utf16(bytes: &[u8], little_endian: bool, strict: bool) -> IoResult<String> {
     let body = if little_endian {
         bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes)
@@ -131,6 +345,7 @@ fn decode_utf16(bytes: &[u8], little_endian: bool, strict: bool) -> IoResult<Str
     Ok(out)
 }
 
+#[cfg(not(feature = "encoding"))]
 fn decode_utf16_lossy(bytes: &[u8], little_endian: bool) -> String {
     decode_utf16(bytes, little_endian, false).unwrap_or_default()
 }

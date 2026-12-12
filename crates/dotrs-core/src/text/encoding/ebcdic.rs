@@ -15,7 +15,7 @@ const SO: u8 = 0x0E;
 const SI: u8 = 0x0F;
 const EBCDIC_QMARK: u8 = 0x6F;
 
-fn apply_ebcdic_glyph_style(ch: char, style: GlyphStyle) -> char {
+pub(super) fn apply_ebcdic_glyph_style(ch: char, style: GlyphStyle) -> char {
     match style {
         GlyphStyle::Standard => ch,
         GlyphStyle::PreferWindows31J => to_windows31j_symbol(ch),
@@ -280,7 +280,7 @@ pub(super) fn encode_ebcdic(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn encode_ebcdic_into(
+pub(super) fn encode_ebcdic_into(
     encoding: Encoding,
     text: &str,
     options: EncodingOptions,

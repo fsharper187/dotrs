@@ -37,7 +37,7 @@ pub(super) fn to_jis_standard_symbol(ch: char) -> char {
     ch
 }
 
-fn apply_decode_glyph_style(ch: char, is_cp932_default: bool, style: GlyphStyle) -> char {
+pub(super) fn apply_decode_glyph_style(ch: char, is_cp932_default: bool, style: GlyphStyle) -> char {
     match style {
         GlyphStyle::Standard => {
             if is_cp932_default {
@@ -202,7 +202,7 @@ pub(super) fn encode_shift_jis(
     Ok(out)
 }
 
-fn encode_shift_jis_into(
+pub(super) fn encode_shift_jis_into(
     text: &str,
     options: EncodingOptions,
     fallback: &mut EncodeFallback<'_>,
@@ -388,7 +388,7 @@ pub(super) fn encode_euc_jp(
     Ok(out)
 }
 
-fn encode_euc_jp_into(
+pub(super) fn encode_euc_jp_into(
     text: &str,
     options: EncodingOptions,
     fallback: &mut EncodeFallback<'_>,
@@ -576,7 +576,7 @@ pub(super) fn encode_iso2022_jp(
     Ok(out)
 }
 
-fn switch_iso_state(state: &mut IsoState, target: IsoState, out: &mut Vec<u8>) {
+pub(super) fn switch_iso_state(state: &mut IsoState, target: IsoState, out: &mut Vec<u8>) {
     if *state == target {
         return;
     }
@@ -590,7 +590,7 @@ fn switch_iso_state(state: &mut IsoState, target: IsoState, out: &mut Vec<u8>) {
     *state = target;
 }
 
-fn encode_iso2022_jp_into(
+pub(super) fn encode_iso2022_jp_into(
     text: &str,
     options: EncodingOptions,
     fallback: &mut EncodeFallback<'_>,

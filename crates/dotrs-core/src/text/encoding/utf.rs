@@ -330,6 +330,21 @@ pub(super) fn encode_ascii(
         return Ok(Vec::from(text.as_bytes()));
     }
     let mut out = Vec::with_capacity(text.len());
+    encode_ascii_into(encoding, text, options, &mut fallback, &mut out)?;
+    Ok(out)
+}
+
+pub(super) fn encode_ascii_into(
+    encoding: Encoding,
+    text: &str,
+    options: EncodingOptions,
+    fallback: &mut EncodeFallback<'_>,
+    out: &mut Vec<u8>,
+) -> Result<(), EncodingError> {
+    if text.is_ascii() {
+        out.extend_from_slice(text.as_bytes());
+        return Ok(());
+    }
     for (offset, ch) in text.char_indices() {
         if ch.is_ascii() {
             out.push(ch as u8);
@@ -337,15 +352,15 @@ pub(super) fn encode_ascii(
             apply_encode_fallback(
                 encoding,
                 options,
-                &mut fallback,
+                fallback,
                 offset,
                 ch,
                 "ASCII で表現できない文字が含まれています",
-                &mut out,
+                out,
             )?;
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 pub(super) fn encode_latin1(
@@ -355,6 +370,17 @@ pub(super) fn encode_latin1(
     mut fallback: EncodeFallback<'_>,
 ) -> Result<Vec<u8>, EncodingError> {
     let mut out = Vec::with_capacity(text.len());
+    encode_latin1_into(encoding, text, options, &mut fallback, &mut out)?;
+    Ok(out)
+}
+
+pub(super) fn encode_latin1_into(
+    encoding: Encoding,
+    text: &str,
+    options: EncodingOptions,
+    fallback: &mut EncodeFallback<'_>,
+    out: &mut Vec<u8>,
+) -> Result<(), EncodingError> {
     for (offset, ch) in text.char_indices() {
         let code = ch as u32;
         if code <= 0xFF {
@@ -363,15 +389,15 @@ pub(super) fn encode_latin1(
             apply_encode_fallback(
                 encoding,
                 options,
-                &mut fallback,
+                fallback,
                 offset,
                 ch,
                 "Latin-1 (ISO-8859-1) で表現できない文字が含まれています",
-                &mut out,
+                out,
             )?;
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 pub(super) fn encode_strict_into(
@@ -444,7 +470,7 @@ pub(super) fn encode_strict_into(
     }
 }
 
-fn push_utf16_bytes(text: &str, little_endian: bool, out: &mut Vec<u8>) {
+pub(super) fn push_utf16_bytes(text: &str, little_endian: bool, out: &mut Vec<u8>) {
     let mut buf = [0u16; 2];
     for ch in text.chars() {
         let units = ch.encode_utf16(&mut buf);
@@ -458,7 +484,7 @@ fn push_utf16_bytes(text: &str, little_endian: bool, out: &mut Vec<u8>) {
     }
 }
 
-fn push_utf32_bytes(text: &str, little_endian: bool, out: &mut Vec<u8>) {
+pub(super) fn push_utf32_bytes(text: &str, little_endian: bool, out: &mut Vec<u8>) {
     for ch in text.chars() {
         let code = ch as u32;
         if little_endian {

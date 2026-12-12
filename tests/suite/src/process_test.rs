@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput};
 use dotrs::System::IO::MAIN_SEPARATOR;
+use dotrs::System::Text::Encoding;
 use dotrs::prelude::*;
 
 fn check(condition: bool, name: &str) {
@@ -227,6 +228,60 @@ pub fn run() {
             && decoded_sjis == "日本語_SJIS"
             && invalid_sjis_rejected,
         "System::Diagnostics::ProcessEncoding (BOMなし UTF-16LE / Shift-JIS 明示変換)",
+    );
+
+    // 4b. ProcessEncoding 双方向 encode / encode_lossy と System::Text::Encoding 統合
+    let bi_cases: &[(ProcessEncoding, &str)] = &[
+        (ProcessEncoding::Utf8, "UTF8_日本語😀"),
+        (ProcessEncoding::Utf16Le, "UTF16LE_日本語😀"),
+        (ProcessEncoding::Utf16Be, "UTF16BE_日本語😀"),
+        (ProcessEncoding::ASCII, "ASCII-123!"),
+        (ProcessEncoding::LATIN1, "café_123"),
+        (ProcessEncoding::SHIFT_JIS, "日本語①髙～_SJIS"),
+        (ProcessEncoding::EUC_JP, "日本語EUCテスト"),
+        (ProcessEncoding::ISO_2022_JP, "日本語JIS_ABC"),
+        (ProcessEncoding::CP930, "ABC123ｱｲｳ日本語"),
+        (ProcessEncoding::CP939, "ABCabc123ｱｲｳ日本語"),
+    ];
+    let bi_ok = bi_cases.iter().all(|&(pe, sample)| {
+        pe.encode(sample).and_then(|b| pe.decode(&b)).as_deref() == Ok(sample)
+    });
+    let lossy_ok = ProcessEncoding::ASCII.encode_lossy("AあB") == b"A?B"
+        && ProcessEncoding::CodePage(850)
+            .encode("A")
+            .err()
+            .map(|e| e.kind())
+            == Some(IoErrorKind::InvalidInput)
+        && ProcessEncoding::CodePage(850).encode_lossy("Aあ") == b"A?";
+    let conv_ok = ProcessEncoding::from_encoding(Encoding::EucJp) == ProcessEncoding::EUC_JP
+        && ProcessEncoding::from(Encoding::Iso2022Jp) == ProcessEncoding::ISO_2022_JP
+        && ProcessEncoding::SHIFT_JIS.to_encoding() == Some(Encoding::ShiftJis)
+        && ProcessEncoding::CodePage(50930).to_encoding() == Some(Encoding::Cp930)
+        && ProcessEncoding::CodePage(50939).to_encoding() == Some(Encoding::Cp939)
+        && Encoding::try_from(ProcessEncoding::CP939) == Ok(Encoding::Cp939)
+        && Encoding::try_from(ProcessEncoding::CodePage(850))
+            .err()
+            .map(|e| e.kind())
+            == Some(IoErrorKind::InvalidInput);
+
+    let mut euc_proc = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "pipe-echo"])
+        .stdin(Stdio::Piped)
+        .stdout(Stdio::Piped)
+        .stderr(Stdio::Piped)
+        .start()
+        .expect("euc pipe-echo 子プロセスの起動に失敗しました");
+    if let Some(mut stdin) = euc_proc.stdin.take() {
+        let euc_in = ProcessEncoding::EUC_JP.encode("こんにちは_euc").unwrap();
+        let _ = stdin.write_all(&euc_in);
+    }
+    let euc_out = euc_proc.wait_with_output().expect("euc pipe-echo 回収失敗");
+    let euc_pipe_ok = euc_out.success()
+        && euc_out.stdout_string(ProcessEncoding::EUC_JP).as_deref() == Ok("こんにちは_EUC");
+
+    check(
+        bi_ok && lossy_ok && conv_ok && euc_pipe_ok,
+        "System::Diagnostics::ProcessEncoding 双方向 encode/decode & Encoding 統合 (3環境一致)",
     );
 
     // 5. OS PATH 解決・Stdio::Null・バックグラウンド起動・存在しないコマンドのエラー判定

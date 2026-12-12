@@ -5,10 +5,10 @@ use dotrs::System::Text as FacadeText;
 use dotrs_core::System::Console;
 use dotrs_core::System::Diagnostics::{ProcessStartInfo, Stdio};
 use dotrs_core::System::Environment;
-use dotrs_core::System::IO::{IoError, IoErrorKind, Write};
+use dotrs_core::System::IO::{IoError, IoErrorKind, IoResult, Read, Write};
 use dotrs_core::System::Text::{
     DecodeMap, DetectedEncoding, EncodeMap, Encoding, EncodingErrorKind, EncodingOptions,
-    FieldPad, GlyphStyle, PadDirection, normalize_japanese_symbols,
+    EncodingReader, EncodingWriter, FieldPad, GlyphStyle, PadDirection, normalize_japanese_symbols,
 };
 
 fn check(condition: bool, name: &str) {
@@ -571,15 +571,9 @@ fn test_fixed_record_and_padding() {
     // 1. ShiftJis 境界切り詰め＆固定長パディング
     let sjis_src = Encoding::ShiftJis.encode_strict("あいうえお").unwrap();
     let sjis_t7 = Encoding::ShiftJis.truncate_encoded_bytes(&sjis_src, 7).unwrap();
-    let sjis_f7 = Encoding::ShiftJis
-        .encode_fixed_field("あいうえお", 7, PadDirection::Right, FieldPad::Space)
-        .unwrap();
-    let sjis_zero = Encoding::ShiftJis
-        .encode_fixed_field("12", 5, PadDirection::Left, FieldPad::Zero)
-        .unwrap();
-    let sjis_fw = Encoding::ShiftJis
-        .encode_fixed_field("A", 4, PadDirection::Right, FieldPad::FullwidthSpace)
-        .unwrap();
+    let sjis_f7 = Encoding::ShiftJis.encode_fixed_field("あいうえお", 7, PadDirection::Right, FieldPad::Space).unwrap();
+    let sjis_zero = Encoding::ShiftJis.encode_fixed_field("12", 5, PadDirection::Left, FieldPad::Zero).unwrap();
+    let sjis_fw = Encoding::ShiftJis.encode_fixed_field("A", 4, PadDirection::Right, FieldPad::FullwidthSpace).unwrap();
     let sjis_ok = Encoding::ShiftJis.valid_truncate_len(&sjis_src, 7) == Ok(6)
         && sjis_t7.len() == 6
         && Encoding::ShiftJis.decode_strict(&sjis_t7).as_deref() == Ok("あいう")
@@ -594,21 +588,13 @@ fn test_fixed_record_and_padding() {
     let utf8_t4 = Encoding::Utf8.truncate_encoded_bytes(&utf8_src, 4).unwrap();
     let utf8_bom_src = Encoding::Utf8Bom.encode_strict("A").unwrap();
     let utf8_bom_t2 = Encoding::Utf8Bom.truncate_encoded_bytes(&utf8_bom_src, 2).unwrap();
-    let utf8_bom_left = Encoding::Utf8Bom
-        .encode_fixed_field("A", 6, PadDirection::Left, FieldPad::Zero)
-        .unwrap();
+    let utf8_bom_left = Encoding::Utf8Bom.encode_fixed_field("A", 6, PadDirection::Left, FieldPad::Zero).unwrap();
     let utf16_src = Encoding::Utf16Le.encode_strict("A😀B").unwrap();
     let utf16_t5 = Encoding::Utf16Le.truncate_encoded_bytes(&utf16_src, 5).unwrap();
-    let utf16_odd_err = Encoding::Utf16Le
-        .encode_fixed_field("A", 5, PadDirection::Right, FieldPad::Space)
-        .unwrap_err();
-    let utf16_odd_lossy =
-        Encoding::Utf16Le.encode_fixed_field_lossy("A", 5, PadDirection::Right, FieldPad::Space);
-    let utf32_bad_err = Encoding::Utf32Le
-        .encode_fixed_field("A", 6, PadDirection::Right, FieldPad::Space)
-        .unwrap_err();
-    let utf32_bad_lossy =
-        Encoding::Utf32Le.encode_fixed_field_lossy("A", 6, PadDirection::Right, FieldPad::Space);
+    let utf16_odd_err = Encoding::Utf16Le.encode_fixed_field("A", 5, PadDirection::Right, FieldPad::Space).unwrap_err();
+    let utf16_odd_lossy = Encoding::Utf16Le.encode_fixed_field_lossy("A", 5, PadDirection::Right, FieldPad::Space);
+    let utf32_bad_err = Encoding::Utf32Le.encode_fixed_field("A", 6, PadDirection::Right, FieldPad::Space).unwrap_err();
+    let utf32_bad_lossy = Encoding::Utf32Le.encode_fixed_field_lossy("A", 6, PadDirection::Right, FieldPad::Space);
     let utf_ok = utf8_t3.is_empty()
         && utf8_t4 == "😀".as_bytes()
         && utf8_bom_t2.is_empty()
@@ -624,21 +610,11 @@ fn test_fixed_record_and_padding() {
     let cp939_src = Encoding::Cp939.encode_strict("A漢字B").unwrap();
     let cp939_t6 = Encoding::Cp939.truncate_encoded_bytes(&cp939_src, 6).unwrap();
     let cp939_t4 = Encoding::Cp939.truncate_encoded_bytes(&cp939_src, 4).unwrap();
-    let cp939_pad_r = Encoding::Cp939
-        .encode_fixed_field("A漢", 8, PadDirection::Right, FieldPad::Space)
-        .unwrap();
-    let cp939_pad_l = Encoding::Cp939
-        .encode_fixed_field("12", 5, PadDirection::Left, FieldPad::Zero)
-        .unwrap();
-    let cp930_fw = Encoding::Cp930
-        .encode_fixed_field("A", 8, PadDirection::Right, FieldPad::FullwidthSpace)
-        .unwrap();
-    let cp930_fw_small = Encoding::Cp930
-        .encode_fixed_field("A", 4, PadDirection::Right, FieldPad::FullwidthSpace)
-        .unwrap();
-    let cp930_bad_sbcs = Encoding::Cp930
-        .encode_fixed_field("A", 4, PadDirection::Right, FieldPad::CustomSbcs(0x0E))
-        .unwrap_err();
+    let cp939_pad_r = Encoding::Cp939.encode_fixed_field("A漢", 8, PadDirection::Right, FieldPad::Space).unwrap();
+    let cp939_pad_l = Encoding::Cp939.encode_fixed_field("12", 5, PadDirection::Left, FieldPad::Zero).unwrap();
+    let cp930_fw = Encoding::Cp930.encode_fixed_field("A", 8, PadDirection::Right, FieldPad::FullwidthSpace).unwrap();
+    let cp930_fw_small = Encoding::Cp930.encode_fixed_field("A", 4, PadDirection::Right, FieldPad::FullwidthSpace).unwrap();
+    let cp930_bad_sbcs = Encoding::Cp930.encode_fixed_field("A", 4, PadDirection::Right, FieldPad::CustomSbcs(0x0E)).unwrap_err();
     let ebcdic_ok = cp939_src.len() == 8
         && Encoding::Cp939.valid_truncate_len(&cp939_src, 6) == Ok(1)
         && cp939_t6.len() == 5
@@ -743,4 +719,76 @@ pub fn run() {
     test_ebcdic_errors_compat_hooks_and_os_check();
     test_fixed_record_and_padding();
     test_encoding_detect();
+    test_streaming_reader_and_writer();
+}
+
+struct ChunkedReader<'a> { data: &'a [u8], step: usize }
+impl Read for ChunkedReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
+        let amt = buf.len().min(self.data.len()).min(self.step.max(1));
+        if amt == 0 { return Ok(0); }
+        buf[..amt].copy_from_slice(&self.data[..amt]);
+        self.data = &self.data[amt..];
+        Ok(amt)
+    }
+}
+
+struct TinyWriter { out: Vec<u8>, step: usize }
+impl Write for TinyWriter {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+        let amt = buf.len().min(self.step.max(1));
+        self.out.extend_from_slice(&buf[..amt]);
+        Ok(amt)
+    }
+    fn flush(&mut self) -> IoResult<()> { Ok(()) }
+}
+
+fn stream_roundtrip(enc: Encoding, txt: &str, step: usize, read_loop: bool) -> bool {
+    let mut w = EncodingWriter::new(TinyWriter { out: Vec::new(), step: (step % 2) + 1 }, enc);
+    for b in txt.as_bytes().chunks(step) { if w.write_all(b).is_err() { return false; } }
+    let Ok(tw) = w.finish() else { return false };
+    if tw.out != enc.encode_strict(txt).unwrap() { return false; }
+    let mut r = EncodingReader::new(ChunkedReader { data: &tw.out, step }, enc);
+    let mut out = String::new();
+    if read_loop {
+        let (mut raw, mut buf) = (Vec::new(), [0u8; 5]);
+        while let Ok(n) = r.read(&mut buf) { if n == 0 { break; } raw.extend_from_slice(&buf[..n]); }
+        return core::str::from_utf8(&raw).ok() == Some(txt);
+    }
+    r.read_to_string(&mut out).is_ok() && out == txt
+}
+
+fn test_streaming_reader_and_writer() {
+    let cases: &[(Encoding, &str, bool)] = &[
+        (Encoding::Utf8, "Hello😀日本語🎉テスト", false), (Encoding::Utf8Bom, "Hello😀日本語🎉テスト", false),
+        (Encoding::Utf16Le, "Hello😀日本語🎉テスト", false), (Encoding::Utf16Be, "Hello😀日本語🎉テスト", false),
+        (Encoding::Utf32Le, "Hello😀日本語🎉テスト", false), (Encoding::Utf32Be, "Hello😀日本語🎉テスト", false),
+        (Encoding::ShiftJis, "ABC日本語ｱｲｳ①髙～XYZ", true), (Encoding::EucJp, "ABC日本語ｱｲｳ漢字テストXYZ", true),
+        (Encoding::Iso2022Jp, "ABC日本語ｱｲｳ¥‾漢字XYZ", true),
+        (Encoding::Cp930, "ABCabc123ｱｲｳ日本語漢字XYZ", true), (Encoding::Cp939, "ABCabc123ｱｲｳ日本語漢字XYZ", true),
+    ];
+    let rt_ok = cases.iter().all(|&(enc, txt, lp)| [1usize, 2, 3].iter().all(|&s| stream_roundtrip(enc, txt, s, lp)));
+    let mut euc_0212 = String::new();
+    let euc_0212_ok = EncodingReader::new(ChunkedReader { data: &[0x8F, 0xA2, 0xED], step: 1 }, Encoding::EucJp).read_to_string(&mut euc_0212).is_ok() && euc_0212 == "©";
+    let (mut w_iso, mut w_cp) = (EncodingWriter::new(Vec::new(), Encoding::Iso2022Jp), EncodingWriter::new(Vec::new(), Encoding::Cp939));
+    let _ = (w_iso.write_str("あ"), w_iso.write_str("い"), w_iso.flush_shift_state(), w_cp.write_str("漢"), w_cp.write_str("字"));
+    let (iso_b, cp_b) = (w_iso.finish().unwrap(), w_cp.finish().unwrap());
+    let empty_bom = EncodingWriter::new(Vec::new(), Encoding::Utf8Bom).finish().unwrap();
+    let (mut w_bad, mut w_bad_l, mut w_bad_u) = (EncodingWriter::new(Vec::new(), Encoding::Utf8), EncodingWriter::new_lossy(Vec::new(), Encoding::ShiftJis), EncodingWriter::new_lossy(Vec::new(), Encoding::Utf8));
+    let _ = (w_bad.write_all(&[b'A', 0xE3, 0x81]), w_bad_l.write_all(&[b'A', 0xE3, 0x81]), w_bad_u.write_all(&[b'A', 0xE3, 0x81]));
+    let eof_ok = [(Encoding::Cp939, &[0x0E, 0x40, 0x40][..], "\u{3000}\u{FFFD}"), (Encoding::Iso2022Jp, b"A\x1B$", "A\u{FFFD}"), (Encoding::Utf16Le, &[0x3D, 0xD8], "\u{FFFD}")].iter().all(|&(e, r, exp)| {
+        let mut s = String::new();
+        EncodingReader::new(ChunkedReader { data: r, step: 1 }, e).read_to_string(&mut String::new()).err().map(|x| x.kind()) == Some(IoErrorKind::InvalidData)
+            && EncodingReader::new_lossy(ChunkedReader { data: r, step: 1 }, e).read_to_string(&mut s).is_ok() && s == exp
+    });
+    let mut fac_s = String::new();
+    let fac_buf = FacadeText::EncodingWriter::new(Vec::new(), Encoding::Utf8).finish().unwrap();
+    let _ = FacadeText::EncodingReader::new(ChunkedReader { data: b"OK", step: 1 }, Encoding::Utf8).read_to_string(&mut fac_s);
+    check(
+        rt_ok && euc_0212_ok && iso_b == Encoding::Iso2022Jp.encode_strict("あい").unwrap() && cp_b == Encoding::Cp939.encode_strict("漢字").unwrap()
+            && empty_bom == b"\xEF\xBB\xBF" && w_bad.finish().err().map(|e| e.kind()) == Some(IoErrorKind::InvalidUtf8)
+            && w_bad_l.finish().as_deref() == Ok(b"A?".as_slice()) && w_bad_u.finish().as_deref() == Ok("A\u{FFFD}".as_bytes())
+            && eof_ok && fac_buf.is_empty() && fac_s == "OK",
+        "EncodingReader / EncodingWriter (1〜3B細切れI/O・サロゲート/シフト跨ぎ・finish)",
+    );
 }
