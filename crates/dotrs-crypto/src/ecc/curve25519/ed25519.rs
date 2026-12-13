@@ -1,3 +1,5 @@
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 use crate::ct::{Zeroizing, fixed_time_eq, zeroize_bytes};
@@ -6,6 +8,11 @@ use crate::ecc::curve25519::edwards::{
 };
 use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
 use crate::hash::Sha512;
+use crate::pem::der::OID_ED25519;
+use crate::pem::{
+    PrivateKey, PublicKey, decode_pkcs8_pem_label, decode_spki_pem_label,
+    encode_curve25519_pkcs8_der, encode_curve25519_spki_der, encode_pem, encode_pem_secret,
+};
 use crate::rng::RandomNumberGenerator;
 
 fn clamp_scalar_bytes(scalar: &mut [u8; 32]) {
@@ -124,6 +131,33 @@ impl Ed25519SigningKey {
             dst.copy_from_slice(&s_bytes);
         }
         Ed25519Signature { bytes: sig }
+    }
+
+    /// PKCS#8 DER バイト列から Ed25519 秘密鍵を読み込みます。
+    pub fn from_pkcs8_der(der: &[u8]) -> CryptoResult<Self> {
+        match PrivateKey::from_pkcs8_der(der)? {
+            PrivateKey::Ed25519(sk) => Ok(sk),
+            _ => Err(CryptoError::new(
+                CryptoErrorKind::InvalidPrivateKey,
+                "PKCS#8 秘密鍵のアルゴリズムが Ed25519 ではありません",
+            )),
+        }
+    }
+
+    /// PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`) 文字列から Ed25519 秘密鍵を読み込みます。
+    pub fn from_pkcs8_pem(pem: &str) -> CryptoResult<Self> {
+        let der = decode_pkcs8_pem_label(pem)?;
+        Self::from_pkcs8_der(&der)
+    }
+
+    /// Ed25519 秘密鍵を RFC 8410 準拠 PKCS#8 DER バイト列（自動ゼロ化ラッパー付き）へエンコードします。
+    pub fn to_pkcs8_der(&self) -> Zeroizing<Vec<u8>> {
+        encode_curve25519_pkcs8_der(OID_ED25519, &self.seed)
+    }
+
+    /// Ed25519 秘密鍵を PKCS#8 PEM 文字列（自動ゼロ化ラッパー付き）へエンコードします。
+    pub fn to_pkcs8_pem(&self) -> Zeroizing<String> {
+        encode_pem_secret("PRIVATE KEY", &self.to_pkcs8_der())
     }
 }
 
@@ -246,6 +280,33 @@ impl Ed25519VerifyingKey {
                 "Ed25519 署名の検証に失敗しました",
             ))
         }
+    }
+
+    /// SPKI (`SubjectPublicKeyInfo`) DER バイト列から Ed25519 公開鍵を読み込みます。
+    pub fn from_spki_der(der: &[u8]) -> CryptoResult<Self> {
+        match PublicKey::from_spki_der(der)? {
+            PublicKey::Ed25519(vk) => Ok(vk),
+            _ => Err(CryptoError::new(
+                CryptoErrorKind::InvalidPublicKey,
+                "SPKI 公開鍵のアルゴリズムが Ed25519 ではありません",
+            )),
+        }
+    }
+
+    /// SPKI PEM (`-----BEGIN PUBLIC KEY-----`) 文字列から Ed25519 公開鍵を読み込みます。
+    pub fn from_spki_pem(pem: &str) -> CryptoResult<Self> {
+        let der = decode_spki_pem_label(pem)?;
+        Self::from_spki_der(&der)
+    }
+
+    /// Ed25519 公開鍵を RFC 8410 準拠 SPKI DER バイト列へエンコードします。
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        encode_curve25519_spki_der(OID_ED25519, &self.bytes)
+    }
+
+    /// Ed25519 公開鍵を SPKI PEM (`-----BEGIN PUBLIC KEY-----`) 文字列へエンコードします。
+    pub fn to_spki_pem(&self) -> String {
+        encode_pem("PUBLIC KEY", &self.to_spki_der())
     }
 }
 

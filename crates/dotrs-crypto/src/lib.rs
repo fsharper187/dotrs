@@ -10,6 +10,7 @@ mod ecc;
 mod error;
 mod hash;
 mod mac;
+mod pem;
 mod rng;
 
 pub mod System {
@@ -28,6 +29,10 @@ pub mod System {
             pub use crate::mac::{
                 HkdfSha256, HkdfSha384, HkdfSha512, HmacSha1, HmacSha256, HmacSha384, HmacSha512,
                 Pbkdf2,
+            };
+            pub use crate::pem::{
+                KeyAlgorithm, PrivateKey, PublicKey, decode_pem, decode_pem_secret, encode_pem,
+                encode_pem_secret,
             };
             pub use crate::rng::RandomNumberGenerator;
         }

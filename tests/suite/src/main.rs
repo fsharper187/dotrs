@@ -12,6 +12,7 @@ mod crypto_curve25519_test;
 mod crypto_ecc_test;
 mod crypto_hash_mac_test;
 mod crypto_mac_kdf_test;
+mod crypto_pem_test;
 mod decimal_test;
 mod encoding_ebcdic_test;
 mod encoding_test;
@@ -454,6 +455,7 @@ fn suite_main() -> u32 {
     crypto_aead_test::run();
     crypto_ecc_test::run();
     crypto_curve25519_test::run();
+    crypto_pem_test::run();
     0
 }
 

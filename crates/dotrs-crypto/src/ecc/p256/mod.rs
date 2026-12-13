@@ -2,6 +2,7 @@ pub(crate) mod field;
 pub(crate) mod point;
 pub(crate) mod scalar;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -11,6 +12,12 @@ use crate::ecc::p256::scalar::{ORDER_N_BE, Scalar};
 use crate::ecc::{Rfc6979HmacDrbg, decode_ecdsa_der, encode_ecdsa_der};
 use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
 use crate::hash::Sha256;
+use crate::pem::der::OID_P256;
+use crate::pem::{
+    PrivateKey, PublicKey, decode_pkcs8_pem_label, decode_sec1_pem_label, decode_spki_pem_label,
+    encode_ec_pkcs8_der, encode_ec_sec1_der, encode_ec_spki_der, encode_pem, encode_pem_secret,
+    parse_p256_sec1_der,
+};
 use crate::rng::RandomNumberGenerator;
 
 /// NIST P-256 (`secp256r1` / `prime256v1`) 楕円曲線暗号の秘密鍵（署名・ECDH 用）です。
@@ -159,6 +166,60 @@ impl P256SigningKey {
         shared_aff.zeroize();
         Ok(secret)
     }
+
+    /// PKCS#8 DER バイト列から NIST P-256 秘密鍵を読み込みます。
+    pub fn from_pkcs8_der(der: &[u8]) -> CryptoResult<Self> {
+        match PrivateKey::from_pkcs8_der(der)? {
+            PrivateKey::P256(sk) => Ok(sk),
+            _ => Err(CryptoError::new(
+                CryptoErrorKind::InvalidPrivateKey,
+                "PKCS#8 秘密鍵のアルゴリズムが P-256 ではありません",
+            )),
+        }
+    }
+
+    /// PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`) 文字列から NIST P-256 秘密鍵を読み込みます。
+    pub fn from_pkcs8_pem(pem: &str) -> CryptoResult<Self> {
+        let der = decode_pkcs8_pem_label(pem)?;
+        Self::from_pkcs8_der(&der)
+    }
+
+    /// NIST P-256 秘密鍵を PKCS#8 DER バイト列（自動ゼロ化ラッパー付き）へエンコードします。
+    pub fn to_pkcs8_der(&self) -> Zeroizing<Vec<u8>> {
+        let sk_bytes = self.to_bytes();
+        let pk_bytes = self.verifying_key().to_uncompressed_bytes();
+        encode_ec_pkcs8_der(OID_P256, &sk_bytes, &pk_bytes)
+    }
+
+    /// NIST P-256 秘密鍵を PKCS#8 PEM 文字列（自動ゼロ化ラッパー付き）へエンコードします。
+    pub fn to_pkcs8_pem(&self) -> Zeroizing<String> {
+        encode_pem_secret("PRIVATE KEY", &self.to_pkcs8_der())
+    }
+
+    /// SEC1 (`ECPrivateKey`) DER バイト列から NIST P-256 秘密鍵を読み込みます。
+    ///
+    /// `[0]` 曲線 OID が存在する場合は P-256 との一致を検証し、省略されている場合は P-256 として解釈します。
+    pub fn from_sec1_der(der: &[u8]) -> CryptoResult<Self> {
+        parse_p256_sec1_der(der)
+    }
+
+    /// SEC1 PEM (`-----BEGIN EC PRIVATE KEY-----`) 文字列から NIST P-256 秘密鍵を読み込みます。
+    pub fn from_sec1_pem(pem: &str) -> CryptoResult<Self> {
+        let der = decode_sec1_pem_label(pem)?;
+        Self::from_sec1_der(&der)
+    }
+
+    /// NIST P-256 秘密鍵を SEC1 (`ECPrivateKey`) DER バイト列へエンコードします。
+    pub fn to_sec1_der(&self) -> Zeroizing<Vec<u8>> {
+        let sk_bytes = self.to_bytes();
+        let pk_bytes = self.verifying_key().to_uncompressed_bytes();
+        encode_ec_sec1_der(Some(OID_P256), &sk_bytes, &pk_bytes)
+    }
+
+    /// NIST P-256 秘密鍵を SEC1 PEM (`-----BEGIN EC PRIVATE KEY-----`) 文字列へエンコードします。
+    pub fn to_sec1_pem(&self) -> Zeroizing<String> {
+        encode_pem_secret("EC PRIVATE KEY", &self.to_sec1_der())
+    }
 }
 
 impl Drop for P256SigningKey {
@@ -269,6 +330,33 @@ impl P256VerifyingKey {
     ) -> CryptoResult<()> {
         let signature = P256Signature::from_der(der_signature)?;
         self.verify_prehashed(digest, &signature)
+    }
+
+    /// SPKI (`SubjectPublicKeyInfo`) DER バイト列から NIST P-256 公開鍵を読み込みます。
+    pub fn from_spki_der(der: &[u8]) -> CryptoResult<Self> {
+        match PublicKey::from_spki_der(der)? {
+            PublicKey::P256(vk) => Ok(vk),
+            _ => Err(CryptoError::new(
+                CryptoErrorKind::InvalidPublicKey,
+                "SPKI 公開鍵のアルゴリズムが P-256 ではありません",
+            )),
+        }
+    }
+
+    /// SPKI PEM (`-----BEGIN PUBLIC KEY-----`) 文字列から NIST P-256 公開鍵を読み込みます。
+    pub fn from_spki_pem(pem: &str) -> CryptoResult<Self> {
+        let der = decode_spki_pem_label(pem)?;
+        Self::from_spki_der(&der)
+    }
+
+    /// NIST P-256 公開鍵を SPKI DER バイト列（非圧縮 65B 表現）へエンコードします。
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        encode_ec_spki_der(OID_P256, &self.to_uncompressed_bytes())
+    }
+
+    /// NIST P-256 公開鍵を SPKI PEM (`-----BEGIN PUBLIC KEY-----`) 文字列へエンコードします。
+    pub fn to_spki_pem(&self) -> String {
+        encode_pem("PUBLIC KEY", &self.to_spki_der())
     }
 }
 
