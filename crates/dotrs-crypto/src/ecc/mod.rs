@@ -1,6 +1,11 @@
+pub(crate) mod curve25519;
 pub(crate) mod p256;
 pub(crate) mod secp256k1;
 
+pub use self::curve25519::{
+    Ed25519Signature, Ed25519SigningKey, Ed25519VerifyingKey, X25519PublicKey, X25519SecretKey,
+    x25519_diffie_hellman,
+};
 pub use self::p256::{P256Signature, P256SigningKey, P256VerifyingKey, p256_ecdh};
 pub use self::secp256k1::{
     Secp256k1Signature, Secp256k1SigningKey, Secp256k1VerifyingKey, secp256k1_ecdh,
