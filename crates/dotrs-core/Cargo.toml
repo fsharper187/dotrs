@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["fs", "process", "json", "encoding", "regex"]
+default = ["fs", "fs-watch", "process", "json", "encoding", "regex"]
 fs = ["dotrs-pal/fs"]
+fs-watch = ["fs", "dotrs-pal/fs-watch"]
 process = ["dotrs-pal/process", "fs"]
 json = []
 encoding = []

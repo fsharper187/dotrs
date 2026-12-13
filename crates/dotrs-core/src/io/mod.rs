@@ -12,6 +12,8 @@ mod slice_cursor;
 #[cfg(feature = "fs")]
 mod temp;
 mod traits;
+#[cfg(feature = "fs")]
+mod watcher;
 
 pub use buffered::{BufReader, BufWriter, Lines};
 pub use cursor::Cursor;
@@ -30,3 +32,7 @@ pub use temp::{TempDir, TempDirectory, TempFile};
 pub use traits::{
     AsyncRead, AsyncWrite, BufRead, Read, Seek, SeekFrom, Take, Write, copy, copy_async,
 };
+#[cfg(feature = "fs-watch")]
+pub use watcher::{FileSystemWatcher, FileSystemWatcherOptions};
+#[cfg(feature = "fs")]
+pub use watcher::{PollingWatcher, PollingWatcherOptions, WatchEvent, WatchEventKind};

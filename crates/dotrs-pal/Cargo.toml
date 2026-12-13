@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["standalone-runtime", "fs", "process", "net", "tls"]
+default = ["standalone-runtime", "fs", "fs-watch", "process", "net", "tls"]
 standalone-runtime = []
 fs = []
+fs-watch = ["fs"]
 process = ["fs"]
 net = []
 tls = ["net"]

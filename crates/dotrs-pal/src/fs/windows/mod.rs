@@ -5,6 +5,10 @@ use core::ffi::c_void;
 
 mod ext;
 pub use ext::*;
+#[cfg(feature = "fs-watch")]
+mod watch;
+#[cfg(feature = "fs-watch")]
+pub use watch::{RawFsWatcher, WatchCancel};
 
 pub(super) type Handle = *mut c_void;
 
@@ -35,7 +39,7 @@ const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
 const FILE_END_OF_FILE_INFO_CLASS: i32 = 6;
 pub(super) const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_LOCK_VIOLATION: u32 = 33;
-const ERROR_IO_PENDING: u32 = 997;
+pub(super) const ERROR_IO_PENDING: u32 = 997;
 const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
 const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
 const MAX_IO_CHUNK: usize = 0x7FFF_FFFF;
@@ -46,15 +50,15 @@ struct FILE_END_OF_FILE_INFO {
 }
 
 #[repr(C)]
-struct OVERLAPPED {
+pub(super) struct OVERLAPPED {
     Internal: usize,
     InternalHigh: usize,
     Offset: u32,
     OffsetHigh: u32,
-    hEvent: Handle,
+    pub(super) hEvent: Handle,
 }
 
-const fn zero_overlapped() -> OVERLAPPED {
+pub(super) const fn zero_overlapped() -> OVERLAPPED {
     OVERLAPPED {
         Internal: 0,
         InternalHigh: 0,

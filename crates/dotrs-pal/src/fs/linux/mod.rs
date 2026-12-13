@@ -5,6 +5,10 @@ use core::ffi::{c_long, c_void};
 
 mod ext;
 pub use ext::*;
+#[cfg(feature = "fs-watch")]
+mod watch;
+#[cfg(feature = "fs-watch")]
+pub use watch::{RawFsWatcher, WatchCancel};
 
 pub(super) const AT_FDCWD: i32 = -100;
 const AT_STATX_SYNC_AS_STAT: i32 = 0x0000;

@@ -51,6 +51,25 @@ pub struct PalSpaceInfo {
     pub available_bytes: u64,
 }
 
+/// OS カーネル監視イベントの種別
+#[cfg(feature = "fs-watch")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PalWatchAction {
+    Created,
+    Modified,
+    Removed,
+    Renamed,
+}
+
+/// OS カーネル監視で検出された単一変更イベント（監視ルートからの相対パス）
+#[cfg(feature = "fs-watch")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PalWatchEvent {
+    pub action: PalWatchAction,
+    pub relative_path: String,
+    pub old_relative_path: Option<String>,
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -64,9 +83,15 @@ pub use windows::{
     set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
 };
 
+#[cfg(all(target_os = "windows", feature = "fs-watch"))]
+pub use windows::{RawFsWatcher, WatchCancel};
+
 #[cfg(target_os = "linux")]
 pub use linux::{
     RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
     exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
     set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
 };
+
+#[cfg(all(target_os = "linux", feature = "fs-watch"))]
+pub use linux::{RawFsWatcher, WatchCancel};

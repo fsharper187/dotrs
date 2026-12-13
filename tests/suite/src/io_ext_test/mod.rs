@@ -6,13 +6,16 @@ use alloc::vec::Vec;
 use dotrs::System::Console;
 use dotrs::System::IO::{
     self, AsyncRead, AsyncWrite, BufRead, BufReader, BufWriter, Cursor, DirEntry, Directory,
-    DiskSpaceInfo, FileLockGuard, FileMetadata, FileType, IoError, IoErrorKind, IoResult,
-    Lines, MAIN_SEPARATOR, Path, PathBuf, PathComponent, PathComponents, Read, Seek, SeekFrom,
-    SliceCursor, Take, TempDir, TempDirectory, TempFile, WalkEntry, WalkOptions, Write,
+    DiskSpaceInfo, FileLockGuard, FileMetadata, FileSystemWatcher, FileSystemWatcherOptions,
+    FileType, IoError, IoErrorKind, IoResult, Lines, MAIN_SEPARATOR, Path, PathBuf,
+    PathComponent, PathComponents, PollingWatcher, PollingWatcherOptions, Read, Seek, SeekFrom,
+    SliceCursor, Take, TempDir, TempDirectory, TempFile, WalkEntry, WalkOptions, WatchEvent,
+    WatchEventKind, Write,
 };
 use dotrs::System::Threading::{Mutex, block_on};
 
 mod fs_ext;
+mod watcher;
 
 pub(super) fn check(condition: bool, name: &str) {
     if !condition {
@@ -183,6 +186,18 @@ fn test_namespace_alignment() {
     let _: Option<dotrs_core::System::IO::TempDir> = None;
     let _: fn(Path<'static>) -> IoResult<PathBuf> = dotrs::System::IO::Path::canonicalize;
     let _: fn(Path<'static>) -> IoResult<PathBuf> = dotrs_core::System::IO::Path::canonicalize;
+    let _: Option<WatchEventKind> = None;
+    let _: Option<dotrs_core::System::IO::WatchEventKind> = None;
+    let _: Option<WatchEvent> = None;
+    let _: Option<dotrs_core::System::IO::WatchEvent> = None;
+    let _: Option<PollingWatcherOptions> = None;
+    let _: Option<dotrs_core::System::IO::PollingWatcherOptions> = None;
+    let _: Option<PollingWatcher> = None;
+    let _: Option<dotrs_core::System::IO::PollingWatcher> = None;
+    let _: Option<FileSystemWatcherOptions> = None;
+    let _: Option<dotrs_core::System::IO::FileSystemWatcherOptions> = None;
+    let _: Option<FileSystemWatcher> = None;
+    let _: Option<dotrs_core::System::IO::FileSystemWatcher> = None;
 
     check(true, "System::IO 新規型・関数群の二重名前空間整列");
 }
@@ -533,4 +548,5 @@ pub fn run() {
     test_take_and_copy();
     test_path_advanced_operations();
     fs_ext::run();
+    watcher::run();
 }
