@@ -1,5 +1,7 @@
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
+use core::iter::FusedIterator;
 
 use dotrs_pal::MAIN_SEPARATOR;
 #[cfg(feature = "fs")]
@@ -34,6 +36,386 @@ fn trim_trailing_seps(s: &str) -> &str {
     s.get(..end).unwrap_or(s)
 }
 
+fn trim_all_trailing_seps(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut end = b.len();
+    while end > 0
+        && let Some(&prev) = b.get(end - 1)
+        && is_sep_byte(prev)
+    {
+        end -= 1;
+    }
+    s.get(..end).unwrap_or("")
+}
+
+fn is_drive_prefix(prefix: &str) -> bool {
+    matches!(prefix.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic())
+}
+
+fn parse_drive_prefix(s: &str) -> Option<(&str, &str)> {
+    if matches!(s.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()) {
+        let prefix = s.get(..2)?;
+        let rest = s.get(2..)?;
+        Some((prefix, rest))
+    } else {
+        None
+    }
+}
+
+fn parse_unc_prefix(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    if !matches!(bytes, [b'\\', b'\\', third, ..] if !is_sep_byte(*third)) {
+        return None;
+    }
+    let after_lead = s.get(2..)?;
+    let srv_end = after_lead.find(|c| c == '\\' || c == '/')?;
+    if srv_end == 0 {
+        return None;
+    }
+    let after_srv = after_lead.get(srv_end + 1..)?;
+    if after_srv.is_empty()
+        || after_srv
+            .as_bytes()
+            .first()
+            .is_some_and(|&b| is_sep_byte(b))
+    {
+        return None;
+    }
+    let share_end = after_srv
+        .find(|c| c == '\\' || c == '/')
+        .unwrap_or(after_srv.len());
+    let total = 2usize.saturating_add(srv_end).saturating_add(1).saturating_add(share_end);
+    let prefix = s.get(..total)?;
+    let rest = s.get(total..)?;
+    Some((prefix, rest))
+}
+
+fn skip_body_seps_and_dots(mut s: &str) -> &str {
+    loop {
+        while let Some(&b) = s.as_bytes().first() {
+            if is_sep_byte(b) {
+                s = s.get(1..).unwrap_or("");
+            } else {
+                break;
+            }
+        }
+        if s == "." {
+            return "";
+        }
+        if matches!(s.as_bytes(), [b'.', sep, ..] if is_sep_byte(*sep)) {
+            s = s.get(2..).unwrap_or("");
+            continue;
+        }
+        return s;
+    }
+}
+
+fn prefix_eq(a: &str, b: &str) -> bool {
+    if is_drive_prefix(a) && is_drive_prefix(b) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+fn component_eq(a: PathComponent<'_>, b: PathComponent<'_>) -> bool {
+    match (a, b) {
+        (PathComponent::Prefix(pa), PathComponent::Prefix(pb)) => prefix_eq(pa, pb),
+        _ => a == b,
+    }
+}
+
+/// パスを構成する論理コンポーネント（`/` と `\` の双方を区切りとして正規化走査）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PathComponent<'a> {
+    Prefix(&'a str),
+    RootDir,
+    CurDir,
+    ParentDir,
+    Normal(&'a str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComponentsState {
+    Start,
+    AfterUncPrefix,
+    AfterDrivePrefix,
+    Body,
+    Done,
+}
+
+/// `Path::components` が返すコンポーネント列イテレータ
+#[derive(Clone, Debug)]
+pub struct PathComponents<'a> {
+    rest: &'a str,
+    state: ComponentsState,
+}
+
+impl<'a> PathComponents<'a> {
+    fn new(path: &'a str) -> Self {
+        let state = if path.is_empty() {
+            ComponentsState::Done
+        } else {
+            ComponentsState::Start
+        };
+        Self { rest: path, state }
+    }
+
+    /// まだ走査していない残余パスを `Path` として返します。
+    pub fn as_path(&self) -> Path<'a> {
+        Path::new(self.as_str())
+    }
+
+    /// まだ走査していない残余パス文字列を返します。
+    pub fn as_str(&self) -> &'a str {
+        match self.state {
+            ComponentsState::Body => trim_all_trailing_seps(self.rest),
+            ComponentsState::Done => "",
+            _ => self.rest,
+        }
+    }
+
+    fn take_root_or_cur(&mut self) -> Option<PathComponent<'a>> {
+        if self
+            .rest
+            .as_bytes()
+            .first()
+            .is_some_and(|&b| is_sep_byte(b))
+        {
+            self.rest = skip_body_seps_and_dots(self.rest);
+            self.state = ComponentsState::Body;
+            return Some(PathComponent::RootDir);
+        }
+        if self.rest == "."
+            || matches!(self.rest.as_bytes(), [b'.', sep, ..] if is_sep_byte(*sep))
+        {
+            self.rest = skip_body_seps_and_dots(self.rest.get(1..).unwrap_or(""));
+            self.state = ComponentsState::Body;
+            return Some(PathComponent::CurDir);
+        }
+        self.rest = skip_body_seps_and_dots(self.rest);
+        self.state = ComponentsState::Body;
+        None
+    }
+}
+
+impl<'a> Iterator for PathComponents<'a> {
+    type Item = PathComponent<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.state {
+                ComponentsState::Done => return None,
+                ComponentsState::Start => {
+                    if self.rest.is_empty() {
+                        self.state = ComponentsState::Done;
+                        return None;
+                    }
+                    if let Some((prefix, tail)) = parse_unc_prefix(self.rest) {
+                        self.rest = tail;
+                        self.state = ComponentsState::AfterUncPrefix;
+                        return Some(PathComponent::Prefix(prefix));
+                    }
+                    if let Some((prefix, tail)) = parse_drive_prefix(self.rest) {
+                        self.rest = tail;
+                        self.state = ComponentsState::AfterDrivePrefix;
+                        return Some(PathComponent::Prefix(prefix));
+                    }
+                    if let Some(comp) = self.take_root_or_cur() {
+                        return Some(comp);
+                    }
+                }
+                ComponentsState::AfterUncPrefix => {
+                    self.rest = skip_body_seps_and_dots(self.rest);
+                    self.state = ComponentsState::Body;
+                    return Some(PathComponent::RootDir);
+                }
+                ComponentsState::AfterDrivePrefix => {
+                    if let Some(comp) = self.take_root_or_cur() {
+                        return Some(comp);
+                    }
+                }
+                ComponentsState::Body => {
+                    if self.rest.is_empty() {
+                        self.state = ComponentsState::Done;
+                        return None;
+                    }
+                    let end = self
+                        .rest
+                        .find(|c| c == '\\' || c == '/')
+                        .unwrap_or(self.rest.len());
+                    let seg = self.rest.get(..end)?;
+                    self.rest = skip_body_seps_and_dots(self.rest.get(end..).unwrap_or(""));
+                    if seg == ".." {
+                        return Some(PathComponent::ParentDir);
+                    }
+                    return Some(PathComponent::Normal(seg));
+                }
+            }
+        }
+    }
+}
+
+impl FusedIterator for PathComponents<'_> {}
+
+struct NormalizedParts<'a> {
+    prefix: Option<&'a str>,
+    has_root: bool,
+    leading_parents: usize,
+    segments: Vec<&'a str>,
+}
+
+fn split_normalized_parts(path: Path<'_>) -> NormalizedParts<'_> {
+    let mut prefix = None;
+    let mut has_root = false;
+    let mut leading_parents = 0usize;
+    let mut segments: Vec<&str> = Vec::new();
+
+    for comp in path.components() {
+        match comp {
+            PathComponent::Prefix(p) => prefix = Some(p),
+            PathComponent::RootDir => has_root = true,
+            PathComponent::CurDir => {}
+            PathComponent::ParentDir => {
+                if segments.pop().is_none() && !has_root {
+                    leading_parents = leading_parents.saturating_add(1);
+                }
+            }
+            PathComponent::Normal(seg) => segments.push(seg),
+        }
+    }
+
+    NormalizedParts {
+        prefix,
+        has_root,
+        leading_parents,
+        segments,
+    }
+}
+
+fn push_segment_with_sep(out: &mut String, seg: &str) {
+    if !out.is_empty() {
+        let last_byte = out.as_bytes().last().copied();
+        let after_drive = is_drive_prefix(out.as_str());
+        if !after_drive && !last_byte.is_some_and(is_sep_byte) {
+            out.push(MAIN_SEPARATOR);
+        }
+    }
+    out.push_str(seg);
+}
+
+fn normalize_path(path: Path<'_>) -> PathBuf {
+    if path.as_str().is_empty() {
+        return PathBuf::new();
+    }
+    let parts = split_normalized_parts(path);
+    let mut out = String::with_capacity(path.as_str().len());
+    if let Some(p) = parts.prefix {
+        out.push_str(p);
+    }
+    if parts.has_root {
+        out.push(MAIN_SEPARATOR);
+    }
+    for _ in 0..parts.leading_parents {
+        push_segment_with_sep(&mut out, "..");
+    }
+    for seg in parts.segments {
+        push_segment_with_sep(&mut out, seg);
+    }
+    if out.is_empty() {
+        out.push('.');
+    }
+    PathBuf::from(out)
+}
+
+fn path_starts_with(path: Path<'_>, base: Path<'_>) -> bool {
+    let mut lhs = path.components();
+    for b in base.components() {
+        let Some(a) = lhs.next() else {
+            return false;
+        };
+        if !component_eq(a, b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn path_ends_with(path: Path<'_>, child: Path<'_>) -> bool {
+    let lhs: Vec<PathComponent<'_>> = path.components().collect();
+    let rhs: Vec<PathComponent<'_>> = child.components().collect();
+    if rhs.len() > lhs.len() {
+        return false;
+    }
+    let offset = lhs.len().saturating_sub(rhs.len());
+    let Some(tail) = lhs.get(offset..) else {
+        return false;
+    };
+    tail.iter()
+        .zip(rhs.iter())
+        .all(|(&a, &b)| component_eq(a, b))
+}
+
+fn path_strip_prefix<'a>(path: Path<'a>, base: Path<'_>) -> Option<Path<'a>> {
+    let mut lhs = path.components();
+    for b in base.components() {
+        let a = lhs.next()?;
+        if !component_eq(a, b) {
+            return None;
+        }
+    }
+    Some(lhs.as_path())
+}
+
+fn path_relative_to(path: Path<'_>, base: Path<'_>) -> Option<PathBuf> {
+    if path.as_str().is_empty() || base.as_str().is_empty() {
+        return None;
+    }
+    let target = split_normalized_parts(path);
+    let origin = split_normalized_parts(base);
+
+    let same_prefix = match (target.prefix, origin.prefix) {
+        (None, None) => true,
+        (Some(a), Some(b)) => prefix_eq(a, b),
+        _ => false,
+    };
+    if !same_prefix || target.has_root != origin.has_root {
+        return None;
+    }
+    if origin.leading_parents > target.leading_parents {
+        return None;
+    }
+
+    let (up_count, down_start) = if origin.leading_parents == target.leading_parents {
+        let common = target
+            .segments
+            .iter()
+            .zip(origin.segments.iter())
+            .take_while(|&(a, b)| a == b)
+            .count();
+        (origin.segments.len().saturating_sub(common), common)
+    } else {
+        let extra_up = target
+            .leading_parents
+            .saturating_sub(origin.leading_parents);
+        (origin.segments.len().saturating_add(extra_up), 0usize)
+    };
+
+    let mut out = String::new();
+    for _ in 0..up_count {
+        push_segment_with_sep(&mut out, "..");
+    }
+    if let Some(down) = target.segments.get(down_start..) {
+        for seg in down {
+            push_segment_with_sep(&mut out, seg);
+        }
+    }
+    if out.is_empty() {
+        out.push('.');
+    }
+    Some(PathBuf::from(out))
+}
+
 /// 文字列や PathBuf を統一的にパス参照として受け取るためのトレイト
 pub trait AsPath {
     fn as_path(&self) -> Path<'_>;
@@ -66,6 +448,36 @@ impl<'a> Path<'a> {
 
     pub fn is_relative(self) -> bool {
         !self.is_absolute()
+    }
+
+    /// `/` と `\` の双方を統一区切りとしてコンポーネント列を走査します。
+    pub fn components(self) -> PathComponents<'a> {
+        PathComponents::new(self.0)
+    }
+
+    /// OS へアクセスせず論理正規化（`.` 除去・`..` 畳み込み・区切り統一）を行います。
+    pub fn normalize(self) -> PathBuf {
+        normalize_path(self)
+    }
+
+    /// コンポーネント単位で `base` から始まっているかを安全に判定します。
+    pub fn starts_with(self, base: impl AsPath) -> bool {
+        path_starts_with(self, base.as_path())
+    }
+
+    /// コンポーネント単位で `child` で終わっているかを判定します。
+    pub fn ends_with(self, child: impl AsPath) -> bool {
+        path_ends_with(self, child.as_path())
+    }
+
+    /// コンポーネント単位で先頭の `base` を取り除いた残余パスを返します。
+    pub fn strip_prefix(self, base: impl AsPath) -> Option<Path<'a>> {
+        path_strip_prefix(self, base.as_path())
+    }
+
+    /// `base` から `self` へ到達するための相対パスを論理正規化のうえで算出します。
+    pub fn relative_to(self, base: impl AsPath) -> Option<PathBuf> {
+        path_relative_to(self, base.as_path())
     }
 
     pub fn file_name(self) -> Option<&'a str> {
@@ -259,6 +671,44 @@ impl PathBuf {
 
     pub fn parent(&self) -> Option<Path<'_>> {
         self.as_path().parent()
+    }
+
+    pub fn is_absolute(&self) -> bool {
+        self.as_path().is_absolute()
+    }
+
+    pub fn is_relative(&self) -> bool {
+        self.as_path().is_relative()
+    }
+
+    /// `/` と `\` の双方を統一区切りとしてコンポーネント列を走査します。
+    pub fn components(&self) -> PathComponents<'_> {
+        self.as_path().components()
+    }
+
+    /// OS へアクセスせず論理正規化（`.` 除去・`..` 畳み込み・区切り統一）を行います。
+    pub fn normalize(&self) -> PathBuf {
+        self.as_path().normalize()
+    }
+
+    /// コンポーネント単位で `base` から始まっているかを安全に判定します。
+    pub fn starts_with(&self, base: impl AsPath) -> bool {
+        self.as_path().starts_with(base)
+    }
+
+    /// コンポーネント単位で `child` で終わっているかを判定します。
+    pub fn ends_with(&self, child: impl AsPath) -> bool {
+        self.as_path().ends_with(child)
+    }
+
+    /// コンポーネント単位で先頭の `base` を取り除いた残余パスを返します。
+    pub fn strip_prefix(&self, base: impl AsPath) -> Option<Path<'_>> {
+        self.as_path().strip_prefix(base)
+    }
+
+    /// `base` から `self` へ到達するための相対パスを論理正規化のうえで算出します。
+    pub fn relative_to(&self, base: impl AsPath) -> Option<PathBuf> {
+        self.as_path().relative_to(base)
     }
 
     #[cfg(feature = "fs")]

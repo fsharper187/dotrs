@@ -13,6 +13,7 @@ mod env_test;
 mod facade_test;
 mod http_client_test;
 mod http_test;
+mod io_ext_test;
 mod io_test;
 mod json_test;
 mod net_test;
@@ -428,6 +429,7 @@ fn suite_main() -> u32 {
     test_collections();
     collections_ext_test::run();
     io_test::run();
+    io_ext_test::run();
     env_test::run();
     net_test::run();
     tls_test::run();
