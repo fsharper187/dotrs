@@ -8,6 +8,7 @@ mod collections_ext_test;
 mod console_diag_test;
 mod core_tests;
 mod crypto_hash_mac_test;
+mod crypto_mac_kdf_test;
 mod decimal_test;
 mod encoding_ebcdic_test;
 mod encoding_test;
@@ -446,6 +447,7 @@ fn suite_main() -> u32 {
     process_test::run();
     console_diag_test::run();
     crypto_hash_mac_test::run();
+    crypto_mac_kdf_test::run();
     0
 }
 
