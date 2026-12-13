@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod aead;
 mod ct;
 mod error;
 mod hash;
@@ -13,6 +14,7 @@ mod rng;
 pub mod System {
     pub mod Security {
         pub mod Cryptography {
+            pub use crate::aead::ChaCha20Poly1305;
             pub use crate::ct::{Zeroize, Zeroizing, fixed_time_eq, zeroize_bytes};
             pub use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
             pub use crate::hash::{Ripemd160, Sha1, Sha256, Sha384, Sha512};
