@@ -136,6 +136,8 @@ mod unified_scope {
             && proc_alive
             && disk_space.total_bytes > 0;
 
+        let step11_ok = verify_step11_system();
+
         super::check(
             joined
                 && *shared.lock() + *dict.try_get("core").unwrap() + *dict.get_or("net", &0) == 43
@@ -148,9 +150,129 @@ mod unified_scope {
                 && re_replaced == "ID:42"
                 && glob_ok
                 && width_ok
-                && step10_ok,
-            "dotrs::System 統合名前空間 (core / net / Threading / Json / Step 9-10 全機能横断)",
+                && step10_ok
+                && step11_ok,
+            "dotrs::System 統合名前空間 (core / crypto / net / Threading / Json / Step 9-11 全機能横断)",
         );
+    }
+
+    fn verify_step11_system() -> bool {
+        use Security::Cryptography::{
+            Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoError, CryptoErrorKind, CryptoResult,
+            Ed25519Signature, Ed25519SigningKey, Ed25519VerifyingKey, HkdfSha256, HkdfSha384,
+            HkdfSha512, HmacSha1, HmacSha256, HmacSha384, HmacSha512, KeyAlgorithm, P256Signature,
+            P256SigningKey, P256VerifyingKey, Pbkdf2, PrivateKey, PublicKey,
+            RandomNumberGenerator, Ripemd160, Secp256k1Signature, Secp256k1SigningKey,
+            Secp256k1VerifyingKey, Sha1, Sha256, Sha384, Sha512, X25519PublicKey, X25519SecretKey,
+            Zeroize, Zeroizing, decode_pem, decode_pem_secret, encode_pem, encode_pem_secret,
+            fixed_time_eq, p256_ecdh, secp256k1_ecdh, x25519_diffie_hellman, zeroize_bytes,
+        };
+
+        let msg = b"dotrs-facade-step11-system";
+        let h256 = Sha256::hash(msg);
+        let h384 = Sha384::hash(msg);
+        let h512 = Sha512::hash(msg);
+        let h1 = Sha1::hash(msg);
+        let r160 = Ripemd160::hash(msg);
+
+        let tag256 = HmacSha256::mac(b"k", msg);
+        let hmac256_ok = HmacSha256::verify_tag(b"k", msg, &tag256).is_ok();
+        let tag384 = HmacSha384::mac(b"k", msg);
+        let tag512 = HmacSha512::mac(b"k", msg);
+        let tag1 = HmacSha1::mac(b"k", msg);
+
+        let kdf256 = HkdfSha256::derive_array::<16>(Some(b"salt"), &h256, b"aes128").unwrap();
+        let kdf384 = HkdfSha384::derive_array::<32>(Some(b"salt"), &h384, b"aes256").unwrap();
+        let kdf512 = HkdfSha512::derive_array::<32>(Some(b"salt"), &h512, b"chacha").unwrap();
+        let mut pbkdf_out = [0u8; 16];
+        let pbkdf_ok = Pbkdf2::pbkdf2_hmac_sha256(b"pass", b"salt", 2, &mut pbkdf_out).is_ok();
+
+        let nonce = RandomNumberGenerator::get_array::<12>().unwrap();
+        let bounded_rand = RandomNumberGenerator::get_u32_below(64).unwrap();
+
+        let aes128 = Aes128Gcm::new(&kdf256);
+        let c128 = aes128.encrypt(&nonce, b"aad", msg).unwrap();
+        let p128 = aes128.decrypt(&nonce, b"aad", &c128).unwrap();
+
+        let aes256 = Aes256Gcm::new(&kdf384);
+        let mut c256 = aes256.encrypt(&nonce, b"aad", msg).unwrap();
+        let p256 = aes256.decrypt(&nonce, b"aad", &c256).unwrap();
+        c256[0] ^= 0x01;
+        let auth_err: CryptoResult<alloc::vec::Vec<u8>> = aes256.decrypt(&nonce, b"aad", &c256);
+        let auth_err_ok = auth_err.as_ref().err().map(CryptoError::kind)
+            == Some(CryptoErrorKind::AuthenticationFailed);
+
+        let chacha = ChaCha20Poly1305::new(&kdf512);
+        let c_cc = chacha.encrypt(&nonce, b"aad", msg).unwrap();
+        let p_cc = chacha.decrypt(&nonce, b"aad", &c_cc).unwrap();
+
+        let p256_a = P256SigningKey::create_random().unwrap();
+        let p256_b = P256SigningKey::create_random().unwrap();
+        let p256_pub_b: P256VerifyingKey = p256_b.verifying_key();
+        let p256_sig: P256Signature = p256_a.sign(msg);
+        let p256_ecdh_ab = p256_ecdh(&p256_a, &p256_pub_b).unwrap();
+        let p256_ecdh_ba = p256_ecdh(&p256_b, &p256_a.verifying_key()).unwrap();
+
+        let k256_a = Secp256k1SigningKey::create_random().unwrap();
+        let k256_b = Secp256k1SigningKey::create_random().unwrap();
+        let k256_pub_b: Secp256k1VerifyingKey = k256_b.verifying_key();
+        let k256_sig: Secp256k1Signature = k256_a.sign(msg);
+        let k256_ecdh_ab = secp256k1_ecdh(&k256_a, &k256_pub_b).unwrap();
+        let k256_ecdh_ba = secp256k1_ecdh(&k256_b, &k256_a.verifying_key()).unwrap();
+
+        let ed_sk = Ed25519SigningKey::create_random().unwrap();
+        let ed_vk: Ed25519VerifyingKey = ed_sk.verifying_key();
+        let ed_sig: Ed25519Signature = ed_sk.sign(msg);
+
+        let x_a = X25519SecretKey::create_random().unwrap();
+        let x_b = X25519SecretKey::create_random().unwrap();
+        let x_pub_b: X25519PublicKey = x_b.public_key();
+        let x_shared_ab = x25519_diffie_hellman(&x_a, &x_pub_b).unwrap();
+        let x_shared_ba = x25519_diffie_hellman(&x_b, &x_a.public_key()).unwrap();
+
+        let p256_pkcs8 = p256_a.to_pkcs8_pem();
+        let p256_sec1 = p256_a.to_sec1_pem();
+        let parsed_priv = PrivateKey::from_pem(&p256_pkcs8).unwrap();
+        let parsed_sec1 = PrivateKey::from_sec1_pem(&p256_sec1).unwrap();
+        let parsed_pub = PublicKey::from_spki_pem(&parsed_priv.public_key().to_spki_pem()).unwrap();
+
+        let pem_pub = encode_pem("PUBLIC KEY", &parsed_pub.to_spki_der());
+        let (lbl_pub, der_pub) = decode_pem(&pem_pub).unwrap();
+        let pem_sec = encode_pem_secret("PRIVATE KEY", &parsed_priv.to_pkcs8_der());
+        let (lbl_sec, der_sec) = decode_pem_secret(&pem_sec).unwrap();
+
+        let mut scratch = Zeroizing::new([0xAAu8; 16]);
+        scratch.zeroize();
+        let mut raw_buf = [0x55u8; 8];
+        zeroize_bytes(&mut raw_buf);
+
+        h1.len() == 20
+            && r160.len() == 20
+            && hmac256_ok
+            && tag384.len() == 48
+            && tag512.len() == 64
+            && tag1.len() == 20
+            && pbkdf_ok
+            && bounded_rand < 64
+            && p128 == msg
+            && p256 == msg
+            && p_cc == msg
+            && auth_err_ok
+            && p256_a.verifying_key().verify(msg, &p256_sig).is_ok()
+            && fixed_time_eq(p256_ecdh_ab.as_slice(), p256_ecdh_ba.as_slice())
+            && k256_a.verifying_key().verify(msg, &k256_sig).is_ok()
+            && fixed_time_eq(k256_ecdh_ab.as_slice(), k256_ecdh_ba.as_slice())
+            && ed_vk.verify(msg, &ed_sig).is_ok()
+            && fixed_time_eq(x_shared_ab.as_slice(), x_shared_ba.as_slice())
+            && parsed_priv.algorithm() == KeyAlgorithm::P256
+            && parsed_sec1.algorithm() == KeyAlgorithm::P256
+            && parsed_pub.algorithm() == KeyAlgorithm::P256
+            && lbl_pub == "PUBLIC KEY"
+            && der_pub == parsed_pub.to_spki_der()
+            && lbl_sec == "PRIVATE KEY"
+            && der_sec.as_slice() == parsed_priv.to_pkcs8_der().as_slice()
+            && scratch.iter().all(|&b| b == 0)
+            && raw_buf.iter().all(|&b| b == 0)
     }
 }
 
@@ -247,6 +369,8 @@ mod prelude_scope {
         drop(p_tf);
         drop(p_tdir);
 
+        let p_step11_ok = verify_step11_prelude();
+
         super::check(
             result == Ok(true)
                 && payload_json == json!({ "prelude": true, "code": 200 })
@@ -258,9 +382,62 @@ mod prelude_scope {
                 && enc_err.is_err()
                 && sjis_restored == "prelude変換"
                 && regex_ok
-                && p_step10_ok,
-            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Step 9-10全機能完結)",
+                && p_step10_ok
+                && p_step11_ok,
+            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Crypto・Step 9-11全機能完結)",
         );
+    }
+
+    fn verify_step11_prelude() -> bool {
+        let alice = X25519SecretKey::create_random().unwrap();
+        let bob = X25519SecretKey::create_random().unwrap();
+        let bob_pub: X25519PublicKey = bob.public_key();
+        let shared: Zeroizing<[u8; 32]> = alice.diffie_hellman(&bob_pub).unwrap();
+
+        let key16 = HkdfSha256::derive_array::<16>(None, shared.as_slice(), b"p128").unwrap();
+        let key32 = HkdfSha256::derive_array::<32>(None, shared.as_slice(), b"p256").unwrap();
+        let nonce = RandomNumberGenerator::get_array::<12>().unwrap();
+        let plain = b"dotrs-prelude-crypto";
+
+        let c128 = Aes128Gcm::new(&key16).encrypt(&nonce, b"aad", plain).unwrap();
+        let p128 = Aes128Gcm::new(&key16).decrypt(&nonce, b"aad", &c128).unwrap();
+        let c256 = Aes256Gcm::new(&key32).encrypt(&nonce, b"aad", plain).unwrap();
+        let p256 = Aes256Gcm::new(&key32).decrypt(&nonce, b"aad", &c256).unwrap();
+        let c_cc = ChaCha20Poly1305::new(&key32)
+            .encrypt(&nonce, b"aad", plain)
+            .unwrap();
+        let p_cc = ChaCha20Poly1305::new(&key32)
+            .decrypt(&nonce, b"aad", &c_cc)
+            .unwrap();
+
+        let d256 = Sha256::hash(plain);
+        let d512 = Sha512::hash(plain);
+        let m256 = HmacSha256::mac(key32.as_slice(), &d256);
+        let m512 = HmacSha512::mac(key32.as_slice(), &d512);
+
+        let ed_sk = Ed25519SigningKey::create_random().unwrap();
+        let ed_vk: Ed25519VerifyingKey = ed_sk.verifying_key();
+        let ed_sig = ed_sk.sign(plain);
+
+        let p256_sk = P256SigningKey::create_random().unwrap();
+        let p256_vk: P256VerifyingKey = p256_sk.verifying_key();
+        let p256_sig = p256_sk.sign(plain);
+
+        let priv_key = PrivateKey::from_pkcs8_pem(&ed_sk.to_pkcs8_pem()).unwrap();
+        let pub_key = PublicKey::from_spki_pem(&priv_key.public_key().to_spki_pem()).unwrap();
+        let err_sample: CryptoResult<Vec<u8>> =
+            Aes128Gcm::new(&key16).decrypt(&nonce, b"bad", &c128);
+        let is_crypto_err = err_sample.as_ref().err().map(CryptoError::message).is_some();
+
+        p128 == plain
+            && p256 == plain
+            && p_cc == plain
+            && HmacSha256::verify_tag(key32.as_slice(), &d256, &m256).is_ok()
+            && HmacSha512::verify_tag(key32.as_slice(), &d512, &m512).is_ok()
+            && ed_vk.verify(plain, &ed_sig).is_ok()
+            && p256_vk.verify(plain, &p256_sig).is_ok()
+            && pub_key == priv_key.public_key()
+            && is_crypto_err
     }
 }
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["standalone-runtime", "fs", "fs-watch", "process", "json", "encoding", "regex", "net", "tls"]
+default = ["standalone-runtime", "fs", "fs-watch", "process", "json", "encoding", "regex", "crypto", "net", "tls"]
 standalone-runtime = ["dotrs-pal/standalone-runtime"]
 fs = ["dotrs-core/fs"]
 fs-watch = ["fs", "dotrs-core/fs-watch"]
@@ -12,10 +12,12 @@ process = ["fs", "dotrs-core/process"]
 json = ["dotrs-core/json", "dotrs-net?/json"]
 encoding = ["dotrs-core/encoding"]
 regex = ["dotrs-core/regex"]
+crypto = ["dep:dotrs-crypto"]
 net = ["dep:dotrs-net"]
 tls = ["net", "dotrs-net/tls"]
 
 [dependencies]
 dotrs-pal = { path = "../dotrs-pal", default-features = false }
 dotrs-core = { path = "../dotrs-core", default-features = false }
+dotrs-crypto = { path = "../dotrs-crypto", optional = true, default-features = false }
 dotrs-net = { path = "../dotrs-net", optional = true, default-features = false }

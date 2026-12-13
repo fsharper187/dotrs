@@ -134,3 +134,137 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE SOFTWARE.
 ```
+
+---
+
+## 5. Cryptographic Algorithms & Reference Specifications (dotrs-crypto)
+
+`crates/dotrs-crypto` はすべて Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）で独自実装されており、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンス系コードからの参照および移植は 0 件**です。準拠した公開標準仕様・学術アルゴリズムおよび設計参照した MIT 互換 OSS の帰属情報は以下のとおりです。
+
+### 5-1. 準拠した公開標準仕様・学術アルゴリズム
+
+- **公開標準仕様:**
+  - **NIST FIPS 180-4:** Secure Hash Standard (`Sha1`, `Sha256`, `Sha384`, `Sha512`)
+  - **NIST FIPS 197:** Advanced Encryption Standard (`AES-128`, `AES-256`)
+  - **NIST SP 800-38D:** Galois/Counter Mode (`Aes128Gcm`, `Aes256Gcm` / GHASH)
+  - **NIST FIPS 186-5:** Digital Signature Standard (ECDSA / EdDSA)
+  - **ISO/IEC 10118-3:** Dedicated Hash-Function 1 (`Ripemd160`)
+  - **SEC 1 v2.0 / SEC 2 v2.0:** Elliptic Curve Cryptography (`secp256k1`, NIST P-256 `secp256r1`, SEC1 点表現・ECDH)
+  - **ITU-T X.690:** ASN.1 確定長エンコーディング規則 (DER)
+  - **IETF RFC 2104 / RFC 4231:** HMAC (`HmacSha1`, `HmacSha256`, `HmacSha384`, `HmacSha512`)
+  - **IETF RFC 5869:** HKDF (`HkdfSha256`, `HkdfSha384`, `HkdfSha512`)
+  - **IETF RFC 8018:** PKCS #5 v2.1 PBKDF2 (`Pbkdf2`)
+  - **IETF RFC 8439:** ChaCha20 and Poly1305 for IETF Protocols (`ChaCha20Poly1305`)
+  - **IETF RFC 6979:** Deterministic Usage of DSA and ECDSA (HMAC-SHA256 DRBG)
+  - **IETF RFC 7748:** Elliptic Curves for Security (`X25519`)
+  - **IETF RFC 8032:** Edwards-Curve Digital Signature Algorithm (`Ed25519`)
+  - **IETF RFC 5915 / RFC 5958 / RFC 5480 / RFC 8410 / RFC 7468:** SEC1 `ECPrivateKey`・PKCS#8 `OneAsymmetricKey`・EC / Curve25519 `SubjectPublicKeyInfo`・PEM テキスト形式
+- **学術アルゴリズム:**
+  - **Joan Boyar, René Peralta (2010 / 2012):** 定数時間ビットスライス AES S-Box 最小論理回路（秘密依存の S-Box テーブルルックアップ排除）
+  - **Joost Renes, Craig Costello, Lejla Batina (2015 / EUROCRYPT 2016):** 素数位数短 Weierstrass 曲線（`secp256k1`, NIST P-256）の完全射影加法公式
+  - **Huseyin Hisil, Kenneth Koon-Ho Wong, Gary Carter, Ed Dawson (ASIACRYPT 2008):** Twisted Edwards 拡張座標 $(X : Y : Z : T)$ 完全加算公式（`Ed25519`）
+
+### 5-2. 設計参照した MIT 互換 OSS の著作権表示・ライセンス
+
+#### (1) BearSSL (`https://bearssl.org/`)
+定数時間ビットスライス AES の `aes_ct` 8×8 ビット直交変換表現および定数時間キャリーレス乗算構造の設計参照において参照しました。
+
+- **著作権表示:** `Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>`
+- **ライセンス (MIT License):**
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining 
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be 
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, 
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND 
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### (2) RustCrypto (`https://github.com/RustCrypto`)
+定数時間体・スカラー演算、AEAD・MAC/KDF・PEM/DER 境界検証の設計参照において、デュアルライセンス `Apache-2.0 OR MIT` のうち **MIT License** 側を適用して参照しました。
+
+- **著作権表示:** `Copyright (c) 2016-2026 RustCrypto Developers`
+- **ライセンス (MIT License):**
+
+```text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+#### (3) dalek-cryptography (`https://github.com/dalek-cryptography/curve25519-dalek`)
+51-bit リム $\mathbb{F}_{2^{255}-19}$ 体演算・Twisted Edwards 拡張座標表現および Ed25519 カノニカル検証の設計参照において、`Apache-2.0 OR MIT`（v4 以降の MIT 側適用）および旧版の `BSD-3-Clause` 互換許諾に基づき参照しました。
+
+- **著作権表示:**
+  - `Copyright (c) 2016-2021 isis agora lovecruft, Henry de Valence`
+  - `Copyright (c) 2022-2026 curve25519-dalek contributors`
+- **ライセンス (MIT License / 旧版 BSD-3-Clause 互換許諾):**
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+```text
+BSD-3-Clause (curve25519-dalek prior versions):
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+```

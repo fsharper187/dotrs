@@ -15,6 +15,8 @@ pub mod System {
         RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading, TimeOnly, TimeSpan,
         UtcDateTime, Version, VersionParseError, local_utc_offset, local_utc_offset_minutes,
     };
+    #[cfg(feature = "crypto")]
+    pub use dotrs_crypto::System::Security;
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Net, Uri, UriError};
 }
@@ -51,6 +53,13 @@ pub mod prelude {
     pub use crate::System::Net::Http::{
         HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
         HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+    };
+    #[cfg(feature = "crypto")]
+    pub use crate::System::Security::Cryptography::{
+        Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoError, CryptoResult, Ed25519SigningKey,
+        Ed25519VerifyingKey, HkdfSha256, HmacSha256, HmacSha512, P256SigningKey,
+        P256VerifyingKey, PrivateKey, PublicKey, RandomNumberGenerator, Sha256, Sha512,
+        X25519PublicKey, X25519SecretKey, Zeroizing,
     };
     #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
