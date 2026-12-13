@@ -42,7 +42,10 @@ pub mod System {
         }
 
         pub mod Sockets {
-            pub use crate::tcp::{Incoming, Shutdown, TcpListener, TcpStream};
+            pub use crate::tcp::{
+                Incoming, Shutdown, TcpListener, TcpStream, local_ip_for, primary_local_ip,
+                primary_local_ipv4, primary_local_ipv6,
+            };
         }
     }
 }

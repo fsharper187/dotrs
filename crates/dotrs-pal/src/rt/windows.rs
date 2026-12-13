@@ -630,6 +630,7 @@ pub const fn classify_os_error(code: u32) -> crate::PalErrorKind {
         109 | 232 => PalErrorKind::BrokenPipe,
         145 => PalErrorKind::DirectoryNotEmpty,
         258 | 10060 => PalErrorKind::TimedOut,
+        995 | 10103 => PalErrorKind::OperationCanceled,
         1113 => PalErrorKind::InvalidData,
         10004 => PalErrorKind::Interrupted,
         10048 => PalErrorKind::AddrInUse,

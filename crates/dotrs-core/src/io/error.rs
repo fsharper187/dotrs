@@ -64,6 +64,7 @@ impl IoError {
             PalErrorKind::AddrNotAvailable => IoErrorKind::AddrNotAvailable,
             PalErrorKind::HostNotFound => IoErrorKind::HostNotFound,
             PalErrorKind::TimedOut => IoErrorKind::TimedOut,
+            PalErrorKind::OperationCanceled => IoErrorKind::OperationCanceled,
             PalErrorKind::WouldBlock => IoErrorKind::WouldBlock,
             PalErrorKind::Interrupted => IoErrorKind::Interrupted,
             PalErrorKind::InvalidData => IoErrorKind::InvalidData,

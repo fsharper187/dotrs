@@ -19,6 +19,7 @@ pub enum PalErrorKind {
     AddrNotAvailable,
     HostNotFound,
     TimedOut,
+    OperationCanceled,
     WouldBlock,
     Interrupted,
     InvalidData,

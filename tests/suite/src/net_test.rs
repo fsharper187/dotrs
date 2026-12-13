@@ -1,9 +1,13 @@
 use alloc::format;
 use alloc::string::String;
 use core::time::Duration;
+use dotrs_async::{CancellationToken, CancellationTokenSource, Task};
 use dotrs_core::System::Console;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoErrorKind, IoResult, Read, Write};
-use dotrs_net::System::Net::Sockets::{Shutdown, TcpListener, TcpStream};
+use dotrs_net::System::Net::Sockets::{
+    Shutdown, TcpListener, TcpStream, local_ip_for, primary_local_ip, primary_local_ipv4,
+    primary_local_ipv6,
+};
 use dotrs_net::System::Net::{
     Dns, IPNetwork, IpAddr, IpNetworkError, Ipv4Addr, Ipv6Addr, SocketAddr,
 };
@@ -226,4 +230,107 @@ pub fn run() {
         v4_ok && v6_ok && contains_ok && err_ok,
         "System::Net::IPNetwork (IPv4/IPv6 CIDR 正規化・包含判定・異常系)",
     );
+
+    // 6. プライマリローカル IP 取得 (local_ip_for / primary_local_ip*) 検証
+    let loopback_80: SocketAddr = "127.0.0.1:80".parse().unwrap();
+    let loopback_0: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let local_80_ok = local_ip_for(&loopback_80) == Ok(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let local_0_ok = local_ip_for(&loopback_0) == Ok(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let primary_ip_ok = match primary_local_ip() {
+        Ok(ip) => !ip.is_unspecified(),
+        Err(_) => true,
+    };
+    let primary_v4_ok = match primary_local_ipv4() {
+        Ok(ip) => !ip.is_unspecified(),
+        Err(_) => true,
+    };
+    let primary_v6_ok = match primary_local_ipv6() {
+        Ok(ip) => !ip.is_unspecified(),
+        Err(_) => true,
+    };
+    check(
+        local_80_ok && local_0_ok && primary_ip_ok && primary_v4_ok && primary_v6_ok,
+        "System::Net::Sockets プライマリローカル IP 取得 (local_ip_for / primary_local_ip*)",
+    );
+
+    // 7. TcpListener / TcpStream オプション (SO_REUSEADDR / TTL / Keep-Alive) 検証
+    let opt_listener = TcpListener::bind_with_reuse_addr("127.0.0.1:0", true)
+        .expect("bind_with_reuse_addr に失敗しました");
+    let opt_addr = opt_listener.local_addr().expect("opt_addr 取得失敗");
+    let listener_ttl_ok = opt_listener.set_ttl(64).is_ok() && opt_listener.ttl() == Ok(64);
+    let opt_client = TcpStream::connect(opt_addr).expect("opt_client connect 失敗");
+    let (_opt_server, _) = opt_listener.accept().expect("opt_listener accept 失敗");
+    let stream_ttl_ok = opt_client.set_ttl(48).is_ok() && opt_client.ttl() == Ok(48);
+    let ka_on_ok = opt_client.set_keepalive(true).is_ok() && opt_client.keepalive() == Ok(true);
+    let ka_off_ok = opt_client.set_keepalive(false).is_ok() && opt_client.keepalive() == Ok(false);
+    let ka_time_ok = opt_client
+        .set_keepalive_time(Duration::from_secs(15))
+        .is_ok()
+        && opt_client.keepalive() == Ok(true);
+    let ka_zero_err = opt_client
+        .set_keepalive_time(Duration::ZERO)
+        .err()
+        .map(|e| e.kind())
+        == Some(IoErrorKind::InvalidInput);
+    check(
+        listener_ttl_ok && stream_ttl_ok && ka_on_ok && ka_off_ok && ka_time_ok && ka_zero_err,
+        "System::Net::Sockets TCP オプション (bind_with_reuse_addr / TTL / Keep-Alive)",
+    );
+
+    // 8. accept_with_token_async / connect_with_token_async / read_with_token_async / write_with_token_async 検証
+    dotrs_async::block_on(async {
+        let cancel_listener = TcpListener::bind("127.0.0.1:0").expect("cancel_listener bind 失敗");
+        let cancel_addr = cancel_listener.local_addr().expect("cancel_addr 取得失敗");
+
+        let cts = CancellationTokenSource::new();
+        let token = cts.token();
+        let accept_start = dotrs_pal::now_micros();
+        cts.cancel_after_ms(30);
+        let canceled_accept = cancel_listener.accept_with_token_async(&token).await;
+        let accept_elapsed = dotrs_pal::now_micros().saturating_sub(accept_start);
+        let accept_cancel_ok = canceled_accept
+            .err()
+            .is_some_and(|e| e.kind() == IoErrorKind::OperationCanceled)
+            && accept_elapsed < 1_000_000;
+
+        // キャンセル直後に同一リスナーで通常 connect + accept_async が壊れず成功することを検証
+        let (conn_res, acc_res) = Task::when_all(
+            TcpStream::connect_with_token_async(cancel_addr, &CancellationToken::none()),
+            cancel_listener.accept_async(),
+        )
+        .await;
+        let conn_client = conn_res.expect("キャンセル後の connect_with_token_async に失敗しました");
+        let (conn_server, _) = acc_res.expect("キャンセル後の accept_async に失敗しました");
+
+        let cts_read = CancellationTokenSource::new();
+        let read_token = cts_read.token();
+        let read_start = dotrs_pal::now_micros();
+        cts_read.cancel_after_ms(30);
+        let mut recv_buf = [0u8; 32];
+        let canceled_read = conn_server
+            .read_with_token_async(&mut recv_buf, &read_token)
+            .await;
+        let read_elapsed = dotrs_pal::now_micros().saturating_sub(read_start);
+        let read_cancel_ok = canceled_read
+            .err()
+            .is_some_and(|e| e.kind() == IoErrorKind::OperationCanceled)
+            && read_elapsed < 1_000_000;
+
+        let written = conn_client
+            .write_with_token_async(b"PING-CANCEL-OK", &CancellationToken::none())
+            .await
+            .expect("write_with_token_async に失敗しました");
+        let read_n = conn_server
+            .read_with_token_async(&mut recv_buf, &CancellationToken::none())
+            .await
+            .expect("キャンセル後の read_with_token_async に失敗しました");
+
+        check(
+            accept_cancel_ok
+                && read_cancel_ok
+                && written == 14
+                && recv_buf.get(..read_n) == Some(b"PING-CANCEL-OK"),
+            "System::Net::Sockets キャンセル対応 (accept / connect / read / write_with_token_async)",
+        );
+    });
 }

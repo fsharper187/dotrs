@@ -115,6 +115,7 @@ pub const fn classify_os_error(code: u32) -> PalErrorKind {
         107 => PalErrorKind::NotConnected,
         110 => PalErrorKind::TimedOut,
         111 => PalErrorKind::ConnectionRefused,
+        125 => PalErrorKind::OperationCanceled,
         0x4000_0000..=0x4000_FFFF => PalErrorKind::HostNotFound,
         _ => PalErrorKind::Other,
     }

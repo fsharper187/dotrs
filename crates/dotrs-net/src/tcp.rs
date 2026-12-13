@@ -2,15 +2,36 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
-use core::net::SocketAddr;
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::time::Duration;
+use dotrs_async::{CancellationToken, Either2, Task};
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
-use dotrs_pal::net::{RawSocket, ShutdownMode};
+use dotrs_pal::net::{RawSocket, ShutdownMode, SocketCancel};
 
 use crate::addr::{AddrTarget, ToSocketAddrs};
 use crate::dns::Dns;
 
 const DEFAULT_BACKLOG: i32 = 128;
+
+/// 指定されたリモートエンドポイントへの通信時に OS が選択するローカル IP アドレスを取得します。
+pub fn local_ip_for(remote: &SocketAddr) -> IoResult<IpAddr> {
+    dotrs_pal::net::local_ip_for(remote).map_err(IoError::from_os_error)
+}
+
+/// 既定の外部経路で使われるプライマリローカル IP アドレス（IPv4 優先）を取得します。
+pub fn primary_local_ip() -> IoResult<IpAddr> {
+    dotrs_pal::net::primary_local_ip().map_err(IoError::from_os_error)
+}
+
+/// 既定の外部経路で使われるプライマリ IPv4 ローカルアドレスを取得します。
+pub fn primary_local_ipv4() -> IoResult<Ipv4Addr> {
+    dotrs_pal::net::primary_local_ipv4().map_err(IoError::from_os_error)
+}
+
+/// 既定の外部経路で使われるプライマリ IPv6 ローカルアドレスを取得します。
+pub fn primary_local_ipv6() -> IoResult<Ipv6Addr> {
+    dotrs_pal::net::primary_local_ipv6().map_err(IoError::from_os_error)
+}
 
 /// TCP ソケットのシャットダウン方向（.NET の SocketShutdown に相当）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +59,86 @@ fn duration_to_timeout_ms(dur: Option<Duration>) -> IoResult<Option<u32>> {
             let ms = d.as_millis().max(1).min(u32::MAX as u128) as u32;
             Ok(Some(ms))
         }
+    }
+}
+
+struct CancelOnDropGuard {
+    cancel: Arc<SocketCancel>,
+    armed: bool,
+}
+
+impl CancelOnDropGuard {
+    fn new(cancel: Arc<SocketCancel>) -> Self {
+        Self {
+            cancel,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDropGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancel.cancel();
+        }
+    }
+}
+
+fn canceled_io_error() -> IoError {
+    IoError::new(IoErrorKind::OperationCanceled, "操作はキャンセルされました")
+}
+
+fn map_cancellable_os_error(
+    code: u32,
+    cancel: &SocketCancel,
+    token: &CancellationToken,
+) -> IoError {
+    let err = IoError::from_os_error(code);
+    if err.kind() == IoErrorKind::OperationCanceled
+        || cancel.is_cancelled()
+        || token.is_cancellation_requested()
+    {
+        canceled_io_error()
+    } else {
+        err
+    }
+}
+
+async fn run_cancellable<T, F>(token: &CancellationToken, op: F) -> IoResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&SocketCancel) -> Result<T, u32> + Send + 'static,
+{
+    if token.is_cancellation_requested() {
+        return Err(canceled_io_error());
+    }
+
+    let cancel = Arc::new(SocketCancel::new().map_err(IoError::from_os_error)?);
+    let mut guard = CancelOnDropGuard::new(Arc::clone(&cancel));
+    let worker_cancel = Arc::clone(&cancel);
+    let mut worker = Task::run(move || op(&worker_cancel));
+
+    if token.can_be_canceled() {
+        match Task::when_any(&mut worker, token.cancelled()).await {
+            Either2::First(res) => {
+                guard.disarm();
+                res.map_err(|code| map_cancellable_os_error(code, &cancel, token))
+            }
+            Either2::Second(()) => {
+                cancel.cancel();
+                let _ = worker.await;
+                guard.disarm();
+                Err(canceled_io_error())
+            }
+        }
+    } else {
+        let res = worker.await;
+        guard.disarm();
+        res.map_err(|code| map_cancellable_os_error(code, &cancel, token))
     }
 }
 
@@ -97,16 +198,77 @@ impl TcpStream {
     /// DNS 名前解決も含めて非同期で TCP 接続を確立します。
     pub async fn connect_async(addrs: impl ToSocketAddrs) -> IoResult<Self> {
         let target = addrs.to_addr_target()?;
-        dotrs_async::Task::run(move || {
+        Task::run(move || {
             let list = resolve_target(target)?;
             Self::connect_addrs(&list)
         })
         .await
     }
 
+    /// キャンセルトークン監視付きで非同期 TCP 接続を確立します。
+    pub async fn connect_with_token_async(
+        addrs: impl ToSocketAddrs,
+        token: &CancellationToken,
+    ) -> IoResult<Self> {
+        let target = addrs.to_addr_target()?;
+        Self::connect_target_with_token_async(target, token).await
+    }
+
+    async fn connect_target_with_token_async(
+        target: AddrTarget,
+        token: &CancellationToken,
+    ) -> IoResult<Self> {
+        if token.is_cancellation_requested() {
+            return Err(canceled_io_error());
+        }
+
+        let list = match target {
+            AddrTarget::Ready(addrs) => addrs,
+            AddrTarget::Lookup { host, port } => {
+                let mut resolve_worker = Task::run(move || Dns::lookup_host(&host, port));
+                if token.can_be_canceled() {
+                    match Task::when_any(&mut resolve_worker, token.cancelled()).await {
+                        Either2::First(res) => res?,
+                        Either2::Second(()) => return Err(canceled_io_error()),
+                    }
+                } else {
+                    resolve_worker.await?
+                }
+            }
+        };
+
+        if list.is_empty() {
+            return Err(IoError::new(
+                IoErrorKind::InvalidInput,
+                "接続先アドレスが見つかりません",
+            ));
+        }
+
+        let raw = run_cancellable(token, move |cancel| {
+            let mut last_code = None;
+            for addr in &list {
+                match RawSocket::connect_cancellable(addr, None, cancel) {
+                    Ok(raw) => return Ok(raw),
+                    Err(code) => {
+                        if cancel.is_cancelled() {
+                            return Err(code);
+                        }
+                        last_code = Some(code);
+                    }
+                }
+            }
+            Err(last_code.unwrap_or(0))
+        })
+        .await?;
+
+        Ok(Self {
+            inner: Arc::new(raw),
+        })
+    }
+
     /// タイムアウト付きで非同期 TCP 接続を確立します。
     pub async fn connect_timeout_async(addr: SocketAddr, timeout: Duration) -> IoResult<Self> {
-        dotrs_async::Task::run(move || Self::connect_timeout(&addr, timeout)).await
+        Task::run(move || Self::connect_timeout(&addr, timeout)).await
     }
 
     /// 同一ソケットを指すハンドルを複製します（読み取りタスクと書き込みタスクの全二重分離に使用）。
@@ -144,7 +306,7 @@ impl TcpStream {
         }
         let inner = Arc::clone(&self.inner);
         let max_len = buf.len();
-        let chunk = dotrs_async::Task::run(move || -> IoResult<Vec<u8>> {
+        let chunk = Task::run(move || -> IoResult<Vec<u8>> {
             let mut temp = vec![0u8; max_len];
             let n = inner.peek(&mut temp).map_err(IoError::from_os_error)?;
             temp.truncate(n);
@@ -161,6 +323,57 @@ impl TcpStream {
         Ok(chunk.len())
     }
 
+    /// キャンセルトークン監視付きでデータを非同期受信します。
+    pub async fn read_with_token_async(
+        &self,
+        buf: &mut [u8],
+        token: &CancellationToken,
+    ) -> IoResult<usize> {
+        if token.is_cancellation_requested() {
+            return Err(canceled_io_error());
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let inner = Arc::clone(&self.inner);
+        let max_len = buf.len();
+        let chunk = run_cancellable(token, move |cancel| {
+            let mut temp = vec![0u8; max_len];
+            let n = inner.read_cancellable(&mut temp, None, cancel)?;
+            temp.truncate(n);
+            Ok(temp)
+        })
+        .await?;
+        let Some(dst) = buf.get_mut(..chunk.len()) else {
+            return Err(IoError::new(
+                IoErrorKind::InvalidData,
+                "TCP 受信サイズがバッファ長を超えました",
+            ));
+        };
+        dst.copy_from_slice(&chunk);
+        Ok(chunk.len())
+    }
+
+    /// キャンセルトークン監視付きでデータを非同期送信します。
+    pub async fn write_with_token_async(
+        &self,
+        buf: &[u8],
+        token: &CancellationToken,
+    ) -> IoResult<usize> {
+        if token.is_cancellation_requested() {
+            return Err(canceled_io_error());
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let inner = Arc::clone(&self.inner);
+        let owned = buf.to_vec();
+        run_cancellable(token, move |cancel| {
+            inner.write_cancellable(&owned, None, cancel)
+        })
+        .await
+    }
+
     /// Nagle アルゴリズムの無効化（低遅延送信）を設定します。
     pub fn set_nodelay(&self, nodelay: bool) -> IoResult<()> {
         self.inner
@@ -170,6 +383,43 @@ impl TcpStream {
 
     pub fn nodelay(&self) -> IoResult<bool> {
         self.inner.nodelay().map_err(IoError::from_os_error)
+    }
+
+    /// IP パケットの TTL（IPv6 の場合はホップリミット）を設定します。
+    pub fn set_ttl(&self, ttl: u32) -> IoResult<()> {
+        self.inner.set_ttl(ttl).map_err(IoError::from_os_error)
+    }
+
+    /// 現在の TTL（IPv6 の場合はホップリミット）を取得します。
+    pub fn ttl(&self) -> IoResult<u32> {
+        self.inner.ttl().map_err(IoError::from_os_error)
+    }
+
+    /// TCP Keep-Alive の有効／無効を設定します。
+    pub fn set_keepalive(&self, keepalive: bool) -> IoResult<()> {
+        self.inner
+            .set_keepalive(keepalive)
+            .map_err(IoError::from_os_error)
+    }
+
+    /// TCP Keep-Alive の現在設定を取得します。
+    pub fn keepalive(&self) -> IoResult<bool> {
+        self.inner.keepalive().map_err(IoError::from_os_error)
+    }
+
+    /// TCP Keep-Alive を有効化し、初回送信までのアイドル時間を設定します。
+    pub fn set_keepalive_time(&self, idle: Duration) -> IoResult<()> {
+        if idle.is_zero() {
+            return Err(IoError::new(
+                IoErrorKind::InvalidInput,
+                "Keep-Alive 待機時間に 0 は指定できません",
+            ));
+        }
+        let idle_ms = idle.as_millis().max(1).min(u32::MAX as u128) as u32;
+        let interval_ms = idle_ms.min(1_000).max(1);
+        self.inner
+            .set_keepalive_time(idle_ms, interval_ms)
+            .map_err(IoError::from_os_error)
     }
 
     pub fn set_nonblocking(&self, nonblocking: bool) -> IoResult<()> {
@@ -221,7 +471,7 @@ impl AsyncRead for TcpStream {
         }
         let inner = Arc::clone(&self.inner);
         let max_len = buf.len();
-        let chunk = dotrs_async::Task::run(move || -> IoResult<Vec<u8>> {
+        let chunk = Task::run(move || -> IoResult<Vec<u8>> {
             let mut temp = vec![0u8; max_len];
             let n = inner.read(&mut temp).map_err(IoError::from_os_error)?;
             temp.truncate(n);
@@ -246,7 +496,7 @@ impl AsyncWrite for TcpStream {
         }
         let inner = Arc::clone(&self.inner);
         let owned = buf.to_vec();
-        dotrs_async::Task::run(move || inner.write(&owned).map_err(IoError::from_os_error)).await
+        Task::run(move || inner.write(&owned).map_err(IoError::from_os_error)).await
     }
 
     async fn flush_async(&mut self) -> IoResult<()> {
@@ -268,10 +518,14 @@ impl fmt::Debug for TcpListener {
 }
 
 impl TcpListener {
-    fn bind_addrs(addrs: &[SocketAddr]) -> IoResult<Self> {
+    fn bind_addrs_internal(addrs: &[SocketAddr], reuse_addr: Option<bool>) -> IoResult<Self> {
         let mut last_err = None;
         for addr in addrs {
-            match RawSocket::bind_listener(addr, DEFAULT_BACKLOG) {
+            let res = match reuse_addr {
+                None => RawSocket::bind_listener(addr, DEFAULT_BACKLOG),
+                Some(reuse) => RawSocket::bind_listener_with_options(addr, DEFAULT_BACKLOG, reuse),
+            };
+            match res {
                 Ok(raw) => {
                     return Ok(Self {
                         inner: Arc::new(raw),
@@ -291,15 +545,21 @@ impl TcpListener {
     /// 指定アドレスで待受を開始します（ポート 0 を指定すると空きポートが自動割当されます）。
     pub fn bind(addrs: impl ToSocketAddrs) -> IoResult<Self> {
         let list = addrs.to_socket_addrs()?;
-        Self::bind_addrs(&list)
+        Self::bind_addrs_internal(&list, None)
+    }
+
+    /// `SO_REUSEADDR` オプションを明示指定して待受を開始します。
+    pub fn bind_with_reuse_addr(addrs: impl ToSocketAddrs, reuse_addr: bool) -> IoResult<Self> {
+        let list = addrs.to_socket_addrs()?;
+        Self::bind_addrs_internal(&list, Some(reuse_addr))
     }
 
     /// 非同期で待受ソケットを作成・バインドします。
     pub async fn bind_async(addrs: impl ToSocketAddrs) -> IoResult<Self> {
         let target = addrs.to_addr_target()?;
-        dotrs_async::Task::run(move || {
+        Task::run(move || {
             let list = resolve_target(target)?;
-            Self::bind_addrs(&list)
+            Self::bind_addrs_internal(&list, None)
         })
         .await
     }
@@ -318,8 +578,23 @@ impl TcpListener {
     /// クライアントからの接続を 1 件非同期で受け入れます。
     pub async fn accept_async(&self) -> IoResult<(TcpStream, SocketAddr)> {
         let inner = Arc::clone(&self.inner);
+        let (raw, peer) = Task::run(move || inner.accept().map_err(IoError::from_os_error)).await?;
+        Ok((
+            TcpStream {
+                inner: Arc::new(raw),
+            },
+            peer,
+        ))
+    }
+
+    /// キャンセルトークン監視付きでクライアントからの接続を 1 件非同期で受け入れます。
+    pub async fn accept_with_token_async(
+        &self,
+        token: &CancellationToken,
+    ) -> IoResult<(TcpStream, SocketAddr)> {
+        let inner = Arc::clone(&self.inner);
         let (raw, peer) =
-            dotrs_async::Task::run(move || inner.accept().map_err(IoError::from_os_error)).await?;
+            run_cancellable(token, move |cancel| inner.accept_cancellable(None, cancel)).await?;
         Ok((
             TcpStream {
                 inner: Arc::new(raw),
@@ -330,6 +605,16 @@ impl TcpListener {
 
     pub fn local_addr(&self) -> IoResult<SocketAddr> {
         self.inner.local_addr().map_err(IoError::from_os_error)
+    }
+
+    /// リスナーソケットの TTL（IPv6 の場合はホップリミット）を設定します。
+    pub fn set_ttl(&self, ttl: u32) -> IoResult<()> {
+        self.inner.set_ttl(ttl).map_err(IoError::from_os_error)
+    }
+
+    /// リスナーソケットの TTL（IPv6 の場合はホップリミット）を取得します。
+    pub fn ttl(&self) -> IoResult<u32> {
+        self.inner.ttl().map_err(IoError::from_os_error)
     }
 
     pub fn set_nonblocking(&self, nonblocking: bool) -> IoResult<()> {
