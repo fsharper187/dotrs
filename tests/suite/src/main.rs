@@ -5,6 +5,7 @@
 
 extern crate alloc;
 mod collections_ext_test;
+mod console_diag_test;
 mod core_tests;
 mod decimal_test;
 mod encoding_test;
@@ -439,6 +440,7 @@ fn suite_main() -> u32 {
     threading_async_test::run();
     facade_test::run();
     process_test::run();
+    console_diag_test::run();
     0
 }
 

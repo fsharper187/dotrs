@@ -9,11 +9,11 @@ pub use dotrs_core::{impl_json_enum, impl_json_struct, json};
 
 pub mod System {
     pub use dotrs_core::System::{
-        Buffers, Collections, Console, Convert, ConvertError, DateOnly, DayOfWeek, Decimal,
-        DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, Math, MathF,
-        MidpointRounding, OffsetDateTime, Random, SemVer, Stderr, Stdin, Stdout, Text, Threading,
-        TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
-        local_utc_offset_minutes,
+        Buffers, Collections, Console, ConsoleColor, Convert, ConvertError, DateOnly, DayOfWeek,
+        Decimal, DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, KeyCode,
+        KeyEvent, KeyModifiers, Math, MathF, MidpointRounding, OffsetDateTime, Random,
+        RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading, TimeOnly, TimeSpan,
+        UtcDateTime, Version, VersionParseError, local_utc_offset, local_utc_offset_minutes,
     };
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Net, Uri, UriError};

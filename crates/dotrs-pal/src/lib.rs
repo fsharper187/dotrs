@@ -63,6 +63,7 @@ mod rt;
 pub use rt::*;
 pub use sync::*;
 
+pub mod console;
 pub mod env;
 #[cfg(feature = "fs")]
 pub mod fs;

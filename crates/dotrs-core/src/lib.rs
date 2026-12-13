@@ -29,7 +29,9 @@ pub mod __json_private {
 }
 
 pub mod System {
-    pub use crate::console::Console;
+    pub use crate::console::{
+        Console, ConsoleColor, KeyCode, KeyEvent, KeyModifiers, RawModeGuard,
+    };
     pub use crate::convert::{Convert, ConvertError};
     pub use crate::decimal::{Decimal, DecimalParseError};
     pub use crate::env::{Environment, Stderr, Stdin, Stdout};

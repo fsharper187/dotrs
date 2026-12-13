@@ -108,6 +108,59 @@ pub fn run_child_mode(args: &[String]) -> u32 {
             dotrs_pal::sleep_ms(millis);
             0
         }
+        "read-password" => {
+            let sub = args.get(1).map(String::as_str).unwrap_or("normal");
+            match sub {
+                "eof" => match Console::read_password(None) {
+                    Err(e) if e.kind() == IoErrorKind::UnexpectedEof => 0,
+                    _ => 10,
+                },
+                "invalid-utf8" => match Console::read_password(None) {
+                    Err(e) if e.kind() == IoErrorKind::InvalidUtf8 => 0,
+                    _ => 11,
+                },
+                "ansi-out" => {
+                    Console::set_foreground_color(dotrs::System::ConsoleColor::BrightCyan);
+                    Console::set_background_color(dotrs::System::ConsoleColor::Rgb(12, 34, 56));
+                    Console::reset_color();
+                    Console::set_cursor_position(4, 2);
+                    Console::move_cursor_up(2);
+                    Console::move_cursor_down(3);
+                    Console::move_cursor_right(4);
+                    Console::move_cursor_left(1);
+                    Console::move_cursor_up(0);
+                    Console::set_cursor_visible(false);
+                    Console::set_cursor_visible(true);
+                    Console::clear_line();
+                    Console::clear_screen();
+                    Console::enter_alternate_screen();
+                    Console::leave_alternate_screen();
+                    let _ = Console::flush();
+                    0
+                }
+                _ => {
+                    let pipe_checks_ok = !Console::is_stdin_terminal()
+                        && !Console::is_stdout_terminal()
+                        && !Console::is_stderr_terminal()
+                        && !Console::is_terminal()
+                        && Console::enable_raw_mode().err().map(|e| e.kind())
+                            == Some(IoErrorKind::InvalidInput)
+                        && Console::enable_virtual_terminal() == Ok(false);
+                    if !pipe_checks_ok {
+                        return 12;
+                    }
+                    match Console::read_password(Some("PW: ")) {
+                        Ok(pw) => {
+                            let mut out = Console::stdout();
+                            let _ = out.write_str(&format!("\nOK:{pw}"));
+                            let _ = out.flush();
+                            0
+                        }
+                        Err(_) => 13,
+                    }
+                }
+            }
+        }
         _ => 99,
     }
 }
