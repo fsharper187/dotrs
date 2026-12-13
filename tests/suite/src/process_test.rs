@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput};
+use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput, ShutdownSignal};
 use dotrs::System::IO::MAIN_SEPARATOR;
 use dotrs::System::Text::Encoding;
 use dotrs::prelude::*;
@@ -160,6 +160,78 @@ pub fn run_child_mode(args: &[String]) -> u32 {
                     }
                 }
             }
+        }
+        "shutdown-trigger" => {
+            if ShutdownSignal::is_requested() {
+                return 20;
+            }
+            if ShutdownSignal::install().is_err() {
+                return 21;
+            }
+            let Ok(tok) = ShutdownSignal::cancellation_token() else {
+                return 22;
+            };
+            let linked = CancellationTokenSource::create_linked(&[tok.clone()]);
+            let linked_tok = linked.token();
+
+            let Some(trigger_thread) = dotrs_pal::spawn_thread(move || {
+                dotrs_pal::sleep_ms(20);
+                ShutdownSignal::trigger();
+            }) else {
+                return 23;
+            };
+
+            let wait_res = block_on(Task::with_timeout_ms(
+                3_000,
+                Task::when_all(ShutdownSignal::wait_async(), linked_tok.cancelled()),
+            ));
+            let _ = trigger_thread.join();
+
+            match wait_res {
+                Ok((Ok(()), ())) => {}
+                _ => return 24,
+            }
+            if !ShutdownSignal::is_requested()
+                || !tok.is_cancellation_requested()
+                || !linked_tok.is_cancellation_requested()
+                || ShutdownSignal::wait_timeout(TimeSpan::ZERO) != Ok(true)
+            {
+                return 25;
+            }
+            let mut out = Console::stdout();
+            let _ = out.write_str("SHUTDOWN_TRIGGER_OK");
+            let _ = out.flush();
+            0
+        }
+        "shutdown-sigterm" => {
+            if ShutdownSignal::is_requested() {
+                return 30;
+            }
+            if ShutdownSignal::install().is_err() {
+                return 31;
+            }
+            let Ok(tok) = ShutdownSignal::cancellation_token() else {
+                return 32;
+            };
+            let mut out = Console::stdout();
+            if out.write_str("READY\n").is_err() || out.flush().is_err() {
+                return 33;
+            }
+
+            let wait_res = block_on(Task::with_timeout_ms(
+                5_000,
+                Task::when_all(ShutdownSignal::wait_async(), tok.cancelled()),
+            ));
+            match wait_res {
+                Ok((Ok(()), ())) => {}
+                _ => return 34,
+            }
+            if !ShutdownSignal::is_requested() || !tok.is_cancellation_requested() {
+                return 35;
+            }
+            let _ = out.write_str("GRACEFUL_SIGTERM_OK");
+            let _ = out.flush();
+            0
         }
         _ => 99,
     }

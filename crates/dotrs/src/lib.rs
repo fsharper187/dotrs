@@ -11,7 +11,7 @@ pub mod System {
     pub use dotrs_core::System::{
         Buffers, Collections, Console, ConsoleColor, Convert, ConvertError, DateOnly, DayOfWeek,
         Decimal, DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, KeyCode,
-        KeyEvent, KeyModifiers, Math, MathF, MidpointRounding, OffsetDateTime, Random,
+        KeyEvent, KeyModifiers, Logging, Math, MathF, MidpointRounding, OffsetDateTime, Random,
         RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading, TimeOnly, TimeSpan,
         UtcDateTime, Version, VersionParseError, local_utc_offset, local_utc_offset_minutes,
     };

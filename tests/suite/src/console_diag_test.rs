@@ -1,8 +1,17 @@
-use alloc::string::String;
-use dotrs::System::Diagnostics::{ProcessStartInfo, Stdio};
-use dotrs::System::IO::{IoErrorKind, IoResult, Write};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use dotrs::System::Diagnostics::Logging as DiagLogging;
+use dotrs::System::Diagnostics::{ProcessStartInfo, ShutdownSignal, Stdio, Stopwatch};
+use dotrs::System::IO::{IoErrorKind, IoResult, Read, Write};
+use dotrs::System::Logging::{
+    self, ColorChoice, ConsoleLogger, LogLevel, LogRecord, Logger, NULL_LOGGER, NullLogger,
+};
+use dotrs::System::Threading::{CancellationToken, CancellationTokenSource, Mutex, Task, block_on};
 use dotrs::System::{
-    Console, ConsoleColor, Environment, KeyCode, KeyEvent, KeyModifiers, RawModeGuard,
+    Console, ConsoleColor, Environment, KeyCode, KeyEvent, KeyModifiers, RawModeGuard, TimeSpan,
+    UtcDateTime,
 };
 
 fn check(condition: bool, name: &str) {
@@ -297,9 +306,310 @@ fn test_read_password_subprocess() {
     );
 }
 
+fn test_stopwatch_timestamps() {
+    let freq_ok = Stopwatch::FREQUENCY == 1_000_000_000;
+    let t1 = Stopwatch::get_timestamp();
+    dotrs_pal::sleep_ms(12);
+    let t2 = Stopwatch::get_timestamp();
+    let elapsed = Stopwatch::get_elapsed_time(t1);
+    let between = Stopwatch::get_elapsed_time_between(t1, t2);
+    let same = Stopwatch::get_elapsed_time_between(t2, t2);
+    let rev = Stopwatch::get_elapsed_time_between(t2, t1);
+
+    check(
+        freq_ok
+            && t2 > t1
+            && between.total_millis() >= 5
+            && elapsed >= between
+            && same == TimeSpan::ZERO
+            && rev.is_negative(),
+        "System::Diagnostics::Stopwatch (FREQUENCY / get_timestamp / get_elapsed_time)",
+    );
+}
+
+fn test_shutdown_signal() {
+    // 親テストプロセスでは trigger() や自プロセスシグナル送信を絶対に呼ばないこと
+    let initial_ok = !ShutdownSignal::is_requested()
+        && ShutdownSignal::install().is_ok()
+        && ShutdownSignal::install().is_ok();
+    let neg_err_ok = ShutdownSignal::wait_timeout(TimeSpan::from_millis(-1))
+        .err()
+        .map(|e| e.kind())
+        == Some(IoErrorKind::InvalidInput);
+    let timeout_ok = ShutdownSignal::wait_timeout(TimeSpan::ZERO) == Ok(false)
+        && ShutdownSignal::wait_timeout(TimeSpan::from_millis(10)) == Ok(false);
+
+    let async_cancel_ok = block_on(async {
+        let pre_cts = CancellationTokenSource::new();
+        pre_cts.cancel();
+        let pre_err = ShutdownSignal::wait_with_token_async(&pre_cts.token())
+            .await
+            .err()
+            .map(|e| e.kind());
+
+        let start = Stopwatch::get_timestamp();
+        let cts1 = CancellationTokenSource::new();
+        cts1.cancel_after_ms(15);
+        let err1 = ShutdownSignal::wait_with_token_async(&cts1.token())
+            .await
+            .err()
+            .map(|e| e.kind());
+
+        let cts2 = CancellationTokenSource::new();
+        cts2.cancel_after_ms(15);
+        let err2 = ShutdownSignal::wait_with_token_async(&cts2.token())
+            .await
+            .err()
+            .map(|e| e.kind());
+
+        let drop_res = Task::with_timeout_ms(15, ShutdownSignal::wait_async()).await;
+        let _ = CancellationToken::none();
+        let elapsed_ms = Stopwatch::get_elapsed_time(start).total_millis();
+
+        pre_err == Some(IoErrorKind::OperationCanceled)
+            && err1 == Some(IoErrorKind::OperationCanceled)
+            && err2 == Some(IoErrorKind::OperationCanceled)
+            && drop_res.is_err()
+            && elapsed_ms < 2_000
+            && !ShutdownSignal::is_requested()
+    });
+
+    let self_exe = Environment::current_exe().expect("実行中バイナリパスの取得失敗");
+    let trigger_out = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "shutdown-trigger"])
+        .stdin(Stdio::Null)
+        .output()
+        .expect("shutdown-trigger 子プロセスの起動失敗");
+    let trigger_ok =
+        trigger_out.success() && trigger_out.stdout_str() == Ok("SHUTDOWN_TRIGGER_OK");
+
+    let sigterm_ok = if Environment::is_linux() {
+        let mut child = ProcessStartInfo::new(self_exe.as_str())
+            .args(["--dotrs-child-mode", "shutdown-sigterm"])
+            .stdin(Stdio::Null)
+            .stdout(Stdio::Piped)
+            .stderr(Stdio::Piped)
+            .kill_on_parent_exit(true)
+            .start()
+            .expect("shutdown-sigterm 子プロセスの起動失敗");
+        let mut child_out = child.stdout.take().expect("子プロセス stdout 取得失敗");
+        let mut ready_buf = [0u8; 6];
+        let ready_ok = child_out.read_exact(&mut ready_buf).is_ok() && &ready_buf == b"READY\n";
+        let kill_cmd = format!("kill -TERM {}", child.id());
+        let kill_status = ProcessStartInfo::new("sh")
+            .args(["-c", &kill_cmd])
+            .stdin(Stdio::Null)
+            .stdout(Stdio::Null)
+            .stderr(Stdio::Null)
+            .run()
+            .expect("SIGTERM 送信コマンドの起動失敗");
+        let mut rest = Vec::new();
+        let read_rest_ok = child_out.read_to_end(&mut rest).is_ok();
+        let exit_status = child.wait().expect("shutdown-sigterm 子プロセス待機失敗");
+        ready_ok
+            && kill_status.success()
+            && read_rest_ok
+            && exit_status.success()
+            && rest == b"GRACEFUL_SIGTERM_OK"
+    } else {
+        true
+    };
+
+    check(
+        initial_ok && neg_err_ok && timeout_ok && async_cancel_ok && trigger_ok && sigterm_ok,
+        "System::Diagnostics::ShutdownSignal (べき等登録・非同期キャンセル・trigger・Linux SIGTERM 優雅停止)",
+    );
+}
+
+struct CapturedEntry {
+    level: LogLevel,
+    target: String,
+    message: String,
+    key_values: Vec<(String, String)>,
+}
+
+struct MemoryLogger {
+    min_level: LogLevel,
+    entries: Mutex<Vec<CapturedEntry>>,
+}
+
+impl MemoryLogger {
+    const fn new(min_level: LogLevel) -> Self {
+        Self {
+            min_level,
+            entries: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn take_all(&self) -> Vec<CapturedEntry> {
+        core::mem::take(&mut *self.entries.lock())
+    }
+}
+
+impl Logger for MemoryLogger {
+    fn is_enabled(&self, level: LogLevel) -> bool {
+        level != LogLevel::None && level >= self.min_level
+    }
+
+    fn log(&self, record: &LogRecord<'_>) {
+        if !self.is_enabled(record.level) {
+            return;
+        }
+        let message = format!("{}", record.message);
+        let mut kvs = Vec::with_capacity(record.key_values.len());
+        for &(k, v) in record.key_values {
+            kvs.push((k.to_string(), v.to_string()));
+        }
+        self.entries.lock().push(CapturedEntry {
+            level: record.level,
+            target: record.target.to_string(),
+            message,
+            key_values: kvs,
+        });
+    }
+}
+
+fn log_via_dyn_trait(logger: &dyn Logger, level: LogLevel, target: &str, text: &str) {
+    let kvs = [("req_id", "42"), ("note", "ok item")];
+    if logger.is_enabled(level) {
+        logger.log(&LogRecord::new(level, target, format_args!("{text}")).with_key_values(&kvs));
+    }
+}
+
+fn test_logger_infrastructure() {
+    // 4 経路の名前空間整列確認 (dotrs / dotrs_core × System::Logging / System::Diagnostics::Logging)
+    let _: fn(LogLevel) -> ConsoleLogger = Logging::ConsoleLogger::new;
+    let _: fn(LogLevel) -> DiagLogging::ConsoleLogger = DiagLogging::ConsoleLogger::new;
+    let _: fn(LogLevel) -> dotrs_core::System::Logging::ConsoleLogger =
+        dotrs_core::System::Logging::ConsoleLogger::new;
+    let _: fn(LogLevel) -> dotrs_core::System::Diagnostics::Logging::ConsoleLogger =
+        dotrs_core::System::Diagnostics::Logging::ConsoleLogger::new;
+
+    let levels_ok = LogLevel::Trace < LogLevel::Debug
+        && LogLevel::Debug < LogLevel::Information
+        && LogLevel::Information < LogLevel::Warning
+        && LogLevel::Warning < LogLevel::Error
+        && LogLevel::Error < LogLevel::Critical
+        && LogLevel::Critical < LogLevel::None
+        && LogLevel::Trace.as_str() == "Trace"
+        && LogLevel::Trace.short_label() == "TRC"
+        && LogLevel::Debug.short_label() == "DBG"
+        && LogLevel::Information.short_label() == "INF"
+        && LogLevel::Warning.short_label() == "WRN"
+        && LogLevel::Error.short_label() == "ERR"
+        && LogLevel::Critical.short_label() == "CRT"
+        && LogLevel::None.short_label() == "NON";
+
+    let null_ref: &dyn Logger = &NULL_LOGGER;
+    null_ref.log(&LogRecord::new(
+        LogLevel::Critical,
+        "null",
+        format_args!("ignored"),
+    ));
+    let null_ok = !NULL_LOGGER.is_enabled(LogLevel::Trace)
+        && !NULL_LOGGER.is_enabled(LogLevel::Critical)
+        && !NULL_LOGGER.is_enabled(LogLevel::None);
+
+    let mem = Arc::new(MemoryLogger::new(LogLevel::Information));
+    log_via_dyn_trait(&*mem, LogLevel::Debug, "app.boot", "skip");
+    log_via_dyn_trait(&*mem, LogLevel::Information, "app.boot", "started");
+    log_via_dyn_trait(&*mem, LogLevel::None, "app.boot", "skip-none");
+    let mem_entries = mem.take_all();
+    let dyn_ok = mem_entries.len() == 1
+        && mem_entries.first().is_some_and(|e| {
+            e.level == LogLevel::Information
+                && e.target == "app.boot"
+                && e.message == "started"
+                && e.key_values == [(String::from("req_id"), String::from("42")), (String::from("note"), String::from("ok item"))]
+        });
+
+    let fixed_ts = UtcDateTime::from_ymd_hms_nano(2026, 12, 13, 1, 2, 3, 45_000_000)
+        .expect("固定日時の生成失敗");
+    let kvs = [("retry", "3"), ("msg", "hello world")];
+    let rec_utc = LogRecord::new(
+        LogLevel::Warning,
+        "http.server",
+        format_args!("接続タイムアウト"),
+    )
+    .with_timestamp(fixed_ts)
+    .with_key_values(&kvs);
+    let plain_logger = ConsoleLogger::new(LogLevel::Information).with_color(ColorChoice::Never);
+    let formatted_utc = plain_logger.format_record(&rec_utc);
+
+    let jst_color_logger = ConsoleLogger::new(LogLevel::Error)
+        .with_stderr(true)
+        .with_color(ColorChoice::Always)
+        .with_jst(true);
+    let rec_jst = LogRecord::new(LogLevel::Error, "db", format_args!("障害発生"))
+        .with_timestamp(fixed_ts);
+    let formatted_jst_color = jst_color_logger.format_record(&rec_jst);
+    // 非出力レベル呼び出しおよび安全な 1 行出力（"FAIL:" 始まりを避ける）
+    jst_color_logger.log(&rec_utc);
+    let console_fmt_ok = formatted_utc
+        == "2026-12-13T01:02:03.045Z [WRN] [http.server] 接続タイムアウト retry=3 msg=\"hello world\""
+        && formatted_jst_color
+            == "2026-12-13T10:02:03.045+09:00 [\x1b[31mERR\x1b[0m] [db] 障害発生"
+        && plain_logger.is_enabled(LogLevel::Warning)
+        && !plain_logger.is_enabled(LogLevel::Debug)
+        && !plain_logger.is_enabled(LogLevel::None);
+
+    // グローバルロガー設定・レベルフィルタ・各ヘルパ関数検証
+    let g_first = Arc::new(MemoryLogger::new(LogLevel::Trace));
+    let g_second = Arc::new(MemoryLogger::new(LogLevel::Debug));
+    let try_first_ok = Logging::try_set_global_logger(Arc::clone(&g_first) as Arc<dyn Logger>).is_ok();
+    let try_second_err =
+        Logging::try_set_global_logger(Arc::clone(&g_second) as Arc<dyn Logger>).is_err();
+    let sync_level_ok = Logging::max_log_level() == LogLevel::Trace;
+
+    Logging::log_trace("g", format_args!("t1"));
+    Logging::set_max_log_level(LogLevel::Warning);
+    Logging::log_debug("g", format_args!("d-skip"));
+    Logging::log_info("g", format_args!("i-skip"));
+    Logging::log_warn("g", format_args!("w1"));
+    Logging::log_error("g", format_args!("e1"));
+    Logging::log_critical("g", format_args!("c1"));
+    Logging::log(LogLevel::None, "g", format_args!("n-skip"));
+
+    let g1_entries = g_first.take_all();
+    let global_1_ok = g1_entries.len() == 4
+        && g1_entries.first().is_some_and(|e| e.level == LogLevel::Trace && e.message == "t1")
+        && g1_entries.get(1).is_some_and(|e| e.level == LogLevel::Warning && e.message == "w1")
+        && g1_entries.get(2).is_some_and(|e| e.level == LogLevel::Error && e.message == "e1")
+        && g1_entries.get(3).is_some_and(|e| e.level == LogLevel::Critical && e.message == "c1");
+
+    DiagLogging::set_global_logger(Arc::clone(&g_second) as Arc<dyn Logger>);
+    let replaced_level_ok = Logging::max_log_level() == LogLevel::Debug;
+    DiagLogging::log_info("g2", format_args!("info-ok"));
+    let _holder = Logging::global_logger();
+    let g2_entries = g_second.take_all();
+    let global_2_ok = g2_entries.len() == 1
+        && g2_entries
+            .first()
+            .is_some_and(|e| e.level == LogLevel::Information && e.message == "info-ok");
+
+    Logging::set_global_logger(Arc::new(NullLogger));
+
+    check(
+        levels_ok
+            && null_ok
+            && dyn_ok
+            && console_fmt_ok
+            && try_first_ok
+            && try_second_err
+            && sync_level_ok
+            && global_1_ok
+            && replaced_level_ok
+            && global_2_ok,
+        "System::Logging (LogLevel / &dyn Logger / ConsoleLogger / グローバルロガー・二重名前空間)",
+    );
+}
+
 pub fn run() {
     test_terminal_pipe_safety();
     test_console_color_and_ansi_controls();
     test_key_event_ansi_parser();
     test_read_password_subprocess();
+    test_stopwatch_timestamps();
+    test_shutdown_signal();
+    test_logger_infrastructure();
 }

@@ -71,6 +71,7 @@ pub mod fs;
 pub mod net;
 #[cfg(feature = "process")]
 pub mod process;
+pub mod signal;
 pub mod sync;
 #[cfg(feature = "tls")]
 pub mod tls;

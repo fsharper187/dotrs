@@ -13,6 +13,7 @@ mod diagnostics;
 mod env;
 mod guid;
 mod io;
+mod logging;
 mod math;
 #[cfg(feature = "process")]
 mod process;
@@ -53,16 +54,24 @@ pub mod System {
     }
 
     pub mod Diagnostics {
-        pub use crate::diagnostics::Stopwatch;
+        pub use crate::diagnostics::{ShutdownSignal, Stopwatch};
         #[cfg(feature = "process")]
         pub use crate::process::{
             ChildStderr, ChildStdin, ChildStdout, ExitStatus, Process, ProcessEncoding,
             ProcessOutput, ProcessStartInfo, Stdio,
         };
+
+        pub mod Logging {
+            pub use crate::logging::*;
+        }
     }
 
     pub mod IO {
         pub use crate::io::*;
+    }
+
+    pub mod Logging {
+        pub use crate::logging::*;
     }
 
     pub mod Text {
