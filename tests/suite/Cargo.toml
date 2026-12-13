@@ -12,5 +12,6 @@ test = false
 dotrs-pal = { path = "../../crates/dotrs-pal" }
 dotrs-async = { path = "../../crates/dotrs-async" }
 dotrs-core = { path = "../../crates/dotrs-core" }
+dotrs-crypto = { path = "../../crates/dotrs-crypto" }
 dotrs-net = { path = "../../crates/dotrs-net" }
 dotrs = { path = "../../crates/dotrs" }

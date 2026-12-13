@@ -27,6 +27,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotrs-crypto"
+version = "0.1.0"
+dependencies = [
+ "dotrs-pal",
+]
+
+[[package]]
 name = "dotrs-gen-tables"
 version = "0.1.0"
 dependencies = [
@@ -64,6 +71,7 @@ dependencies = [
  "dotrs",
  "dotrs-async",
  "dotrs-core",
+ "dotrs-crypto",
  "dotrs-net",
  "dotrs-pal",
 ]

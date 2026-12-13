@@ -9,6 +9,7 @@ const LIB_PACKAGES: &[&str] = &[
     "dotrs-pal",
     "dotrs-async",
     "dotrs-core",
+    "dotrs-crypto",
     "dotrs-net",
     "dotrs",
 ];

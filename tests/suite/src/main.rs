@@ -7,6 +7,7 @@ extern crate alloc;
 mod collections_ext_test;
 mod console_diag_test;
 mod core_tests;
+mod crypto_hash_mac_test;
 mod decimal_test;
 mod encoding_ebcdic_test;
 mod encoding_test;
@@ -444,6 +445,7 @@ fn suite_main() -> u32 {
     facade_test::run();
     process_test::run();
     console_diag_test::run();
+    crypto_hash_mac_test::run();
     0
 }
 

@@ -1,0 +1,10 @@
+[package]
+name = "dotrs-crypto"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+
+[dependencies]
+dotrs-pal = { path = "../dotrs-pal", default-features = false }
