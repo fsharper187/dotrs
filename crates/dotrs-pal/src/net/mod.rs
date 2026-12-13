@@ -45,6 +45,20 @@ pub(super) struct SockAddrStorage {
     pub(super) bytes: [u8; 128],
 }
 
+#[repr(C, align(4))]
+#[derive(Clone, Copy)]
+pub(super) struct IpMreq {
+    pub(super) imr_multiaddr: [u8; 4],
+    pub(super) imr_interface: [u8; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct Ipv6Mreq {
+    pub(super) ipv6mr_multiaddr: [u8; 16],
+    pub(super) ipv6mr_interface: u32,
+}
+
 pub(super) fn run_once_init(
     state: &AtomicU8,
     init: impl FnOnce() -> Result<(), u32>,
@@ -186,12 +200,12 @@ mod linux;
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    RawSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
+    RawSocket, RawUdpSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
     primary_local_ipv4, primary_local_ipv6, resolve_host,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    RawSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
+    RawSocket, RawUdpSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
     primary_local_ipv4, primary_local_ipv6, resolve_host,
 };

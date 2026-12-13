@@ -29,6 +29,7 @@ mod regex_test;
 mod text_formats_test;
 mod threading_async_test;
 mod tls_test;
+mod udp_test;
 
 use alloc::format;
 use alloc::sync::Arc;
@@ -439,6 +440,7 @@ fn suite_main() -> u32 {
     io_ext_test::run();
     env_test::run();
     net_test::run();
+    udp_test::run();
     tls_test::run();
     http_test::run();
     http_client_test::run();

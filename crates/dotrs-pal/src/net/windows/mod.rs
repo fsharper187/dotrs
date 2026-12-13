@@ -786,4 +786,4 @@ impl RawSocket {
 }
 
 mod udp;
-pub use udp::{local_ip_for, primary_local_ip, primary_local_ipv4, primary_local_ipv6};
+pub use udp::*;

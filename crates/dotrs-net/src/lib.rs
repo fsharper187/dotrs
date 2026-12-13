@@ -11,6 +11,7 @@ mod ip_network;
 mod tcp;
 #[cfg(feature = "tls")]
 mod tls;
+mod udp;
 mod uri;
 
 pub mod System {
@@ -46,6 +47,7 @@ pub mod System {
                 Incoming, Shutdown, TcpListener, TcpStream, local_ip_for, primary_local_ip,
                 primary_local_ipv4, primary_local_ipv6,
             };
+            pub use crate::udp::UdpSocket;
         }
     }
 }
