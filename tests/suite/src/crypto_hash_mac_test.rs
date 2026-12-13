@@ -3,10 +3,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use dotrs_core::System::Console;
+use dotrs_core::System::{Console, Convert};
 use dotrs_crypto::System::Security::Cryptography::{
-    CryptoError, CryptoErrorKind, CryptoResult, RandomNumberGenerator, Zeroize, Zeroizing,
-    fixed_time_eq, zeroize_bytes,
+    CryptoError, CryptoErrorKind, CryptoResult, RandomNumberGenerator, Ripemd160, Sha1, Sha256,
+    Sha384, Sha512, Zeroize, Zeroizing, fixed_time_eq, zeroize_bytes,
 };
 
 fn check(condition: bool, name: &str) {
@@ -218,9 +218,299 @@ fn test_random_number_generator() {
     );
 }
 
+fn feed_chunked<F>(data: &[u8], mut update_fn: F)
+where
+    F: FnMut(&[u8]),
+{
+    const CHUNK_PATTERN: [usize; 4] = [1, 7, 19, 64];
+    let mut offset = 0usize;
+    let mut step = 0usize;
+    while offset < data.len() {
+        let chunk_len = CHUNK_PATTERN[step % CHUNK_PATTERN.len()];
+        let end = (offset + chunk_len).min(data.len());
+        update_fn(&data[offset..end]);
+        offset = end;
+        step += 1;
+    }
+}
+
+fn test_sha2_vectors() {
+    let one_million_chunk = [b'a'; 1000];
+    let two_block_512 = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+    // SHA-256 (FIPS 180-4)
+    let s256_empty = Convert::to_hex_string_lower(&Sha256::hash(b""));
+    let s256_abc = Convert::to_hex_string_lower(&Sha256::hash(b"abc"));
+    let s256_2blk = Convert::to_hex_string_lower(&Sha256::hash(
+        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+    ));
+    let mut h256 = Sha256::new();
+    for _ in 0..1000 {
+        h256.update(&one_million_chunk);
+    }
+    let s256_1m = Convert::to_hex_string_lower(&h256.finalize());
+
+    check(
+        s256_empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            && s256_abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            && s256_2blk == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+            && s256_1m == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+        "System::Security::Cryptography::Sha256 (FIPS 180-4 公式ベクタ・100万文字)",
+    );
+
+    // SHA-384 (FIPS 180-4)
+    let s384_empty = Convert::to_hex_string_lower(&Sha384::hash(b""));
+    let s384_abc = Convert::to_hex_string_lower(&Sha384::hash(b"abc"));
+    let s384_2blk = Convert::to_hex_string_lower(&Sha384::hash(two_block_512));
+    let mut h384 = Sha384::new();
+    for _ in 0..1000 {
+        h384.update(&one_million_chunk);
+    }
+    let s384_1m = Convert::to_hex_string_lower(&h384.finalize());
+
+    check(
+        s384_empty
+            == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+            && s384_abc
+                == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+            && s384_2blk
+                == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+            && s384_1m
+                == "9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985",
+        "System::Security::Cryptography::Sha384 (FIPS 180-4 公式ベクタ・896bit・100万文字)",
+    );
+
+    // SHA-512 (FIPS 180-4)
+    let s512_empty = Convert::to_hex_string_lower(&Sha512::hash(b""));
+    let s512_abc = Convert::to_hex_string_lower(&Sha512::hash(b"abc"));
+    let s512_2blk = Convert::to_hex_string_lower(&Sha512::hash(two_block_512));
+    let mut h512 = Sha512::new();
+    for _ in 0..1000 {
+        h512.update(&one_million_chunk);
+    }
+    let s512_1m = Convert::to_hex_string_lower(&h512.finalize());
+
+    check(
+        s512_empty
+            == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+            && s512_abc
+                == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+            && s512_2blk
+                == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
+            && s512_1m
+                == "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b",
+        "System::Security::Cryptography::Sha512 (FIPS 180-4 公式ベクタ・896bit・100万文字)",
+    );
+}
+
+fn test_sha1_and_ripemd160_vectors() {
+    let one_million_chunk = [b'a'; 1000];
+
+    // SHA-1 (FIPS 180-4, 互換限定)
+    let s1_empty = Convert::to_hex_string_lower(&Sha1::hash(b""));
+    let s1_abc = Convert::to_hex_string_lower(&Sha1::hash(b"abc"));
+    let s1_2blk = Convert::to_hex_string_lower(&Sha1::hash(
+        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+    ));
+    let mut h1 = Sha1::new();
+    for _ in 0..1000 {
+        h1.update(&one_million_chunk);
+    }
+    let s1_1m = Convert::to_hex_string_lower(&h1.finalize());
+
+    check(
+        s1_empty == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+            && s1_abc == "a9993e364706816aba3e25717850c26c9cd0d89d"
+            && s1_2blk == "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+            && s1_1m == "34aa973cd4c4daa4f61eeb2bdbad27316534016f",
+        "System::Security::Cryptography::Sha1 (FIPS 180-4 公式ベクタ・互換限定)",
+    );
+
+    // RIPEMD-160 (ISO/IEC 10118-3)
+    let r_empty = Convert::to_hex_string_lower(&Ripemd160::hash(b""));
+    let r_a = Convert::to_hex_string_lower(&Ripemd160::hash(b"a"));
+    let r_abc = Convert::to_hex_string_lower(&Ripemd160::hash(b"abc"));
+    let r_msg = Convert::to_hex_string_lower(&Ripemd160::hash(b"message digest"));
+    let r_az = Convert::to_hex_string_lower(&Ripemd160::hash(b"abcdefghijklmnopqrstuvwxyz"));
+    let mut digits80 = Vec::with_capacity(80);
+    for _ in 0..8 {
+        digits80.extend_from_slice(b"1234567890");
+    }
+    let r_digits = Convert::to_hex_string_lower(&Ripemd160::hash(&digits80));
+    let mut hr = Ripemd160::new();
+    for _ in 0..1000 {
+        hr.update(&one_million_chunk);
+    }
+    let r_1m = Convert::to_hex_string_lower(&hr.finalize());
+
+    check(
+        r_empty == "9c1185a5c5e9fc54612808977ee8f548b2258d31"
+            && r_a == "0bdc9d2d256b3ee9daae347be6f4dc835a467ffe"
+            && r_abc == "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"
+            && r_msg == "5d0689ef49d2fae572b881b123a85ffa21595f36"
+            && r_az == "f71c27109c692c1b56bbdceb5b9d2865b3708dbc"
+            && r_digits == "9b752e45573d4b39f4dbd3323cab82bf63326bfb"
+            && r_1m == "52783243c1697bdbe16d37f97f68f08325dc1528",
+        "System::Security::Cryptography::Ripemd160 (ISO/IEC 10118-3 公式ベクタ)",
+    );
+
+    // HASH160 = Ripemd160(Sha256(pubkey))
+    let compressed_pub =
+        Convert::from_hex("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+            .unwrap();
+    let compressed_h160 =
+        Convert::to_hex_string_lower(&Ripemd160::hash(&Sha256::hash(&compressed_pub)));
+
+    let genesis_pub = Convert::from_hex(
+        "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f",
+    )
+    .unwrap();
+    let genesis_h160 = Convert::to_hex_string_lower(&Ripemd160::hash(&Sha256::hash(&genesis_pub)));
+
+    let dummy_uncompressed = [0x04u8; 65];
+    let dummy_oneshot = Ripemd160::hash(&Sha256::hash(&dummy_uncompressed));
+    let mut sha_stream = Sha256::new();
+    feed_chunked(&dummy_uncompressed, |c| sha_stream.update(c));
+    let sha_out = sha_stream.finalize();
+    let mut ripemd_stream = Ripemd160::new();
+    feed_chunked(&sha_out, |c| ripemd_stream.update(c));
+    let dummy_streamed = ripemd_stream.finalize();
+
+    check(
+        compressed_h160 == "751e76e8199196d454941c45d1b3a323f1433bd6"
+            && genesis_h160 == "62e907b15cbf27d5425399ebf6f0fb50ebb88f18"
+            && dummy_oneshot == dummy_streamed
+            && dummy_oneshot.len() == 20,
+        "System::Security::Cryptography::HASH160 (Ripemd160(Sha256(pubkey)))",
+    );
+}
+
+fn test_hash_streaming_boundaries_and_traits() {
+    const BOUNDARY_LENGTHS: [usize; 17] = [
+        0, 1, 55, 56, 57, 63, 64, 65, 111, 112, 113, 127, 128, 129, 255, 256, 257,
+    ];
+
+    let mut reusable_256 = Sha256::default();
+    let mut reusable_384 = Sha384::default();
+    let mut reusable_512 = Sha512::default();
+    let mut reusable_1 = Sha1::default();
+    let mut reusable_r160 = Ripemd160::default();
+
+    let mut boundaries_ok = true;
+    for &len in &BOUNDARY_LENGTHS {
+        let mut data = Vec::with_capacity(len);
+        for i in 0..len {
+            data.push(((i * 37 + 13) & 0xFF) as u8);
+        }
+
+        // Sha256
+        let exp256 = Sha256::hash(&data);
+        let mut h256 = Sha256::new();
+        feed_chunked(&data, |c| h256.update(c));
+        let got256 = h256.finalize();
+        feed_chunked(&data, |c| reusable_256.update(c));
+        let reset256 = reusable_256.finalize_reset();
+        if exp256 != got256 || exp256 != reset256 {
+            boundaries_ok = false;
+        }
+
+        // Sha384
+        let exp384 = Sha384::hash(&data);
+        let mut h384 = Sha384::new();
+        feed_chunked(&data, |c| h384.update(c));
+        let got384 = h384.finalize();
+        feed_chunked(&data, |c| reusable_384.update(c));
+        let reset384 = reusable_384.finalize_reset();
+        if exp384 != got384 || exp384 != reset384 {
+            boundaries_ok = false;
+        }
+
+        // Sha512
+        let exp512 = Sha512::hash(&data);
+        let mut h512 = Sha512::new();
+        feed_chunked(&data, |c| h512.update(c));
+        let got512 = h512.finalize();
+        feed_chunked(&data, |c| reusable_512.update(c));
+        let reset512 = reusable_512.finalize_reset();
+        if exp512 != got512 || exp512 != reset512 {
+            boundaries_ok = false;
+        }
+
+        // Sha1
+        let exp1 = Sha1::hash(&data);
+        let mut h1 = Sha1::new();
+        feed_chunked(&data, |c| h1.update(c));
+        let got1 = h1.finalize();
+        feed_chunked(&data, |c| reusable_1.update(c));
+        let reset1 = reusable_1.finalize_reset();
+        if exp1 != got1 || exp1 != reset1 {
+            boundaries_ok = false;
+        }
+
+        // Ripemd160
+        let expr = Ripemd160::hash(&data);
+        let mut hr = Ripemd160::new();
+        feed_chunked(&data, |c| hr.update(c));
+        let gotr = hr.finalize();
+        feed_chunked(&data, |c| reusable_r160.update(c));
+        let resetr = reusable_r160.finalize_reset();
+        if expr != gotr || expr != resetr {
+            boundaries_ok = false;
+        }
+    }
+
+    // 途中 reset() および clone() 分岐の整合性
+    reusable_256.update(b"dirty-prefix-that-should-be-cleared");
+    reusable_256.reset();
+    reusable_256.update(b"abc");
+    let after_reset_256 = reusable_256.finalize_reset();
+
+    reusable_512.update(b"dirty-prefix-that-should-be-cleared");
+    reusable_512.reset();
+    reusable_512.update(b"abc");
+    let after_reset_512 = reusable_512.finalize_reset();
+
+    let mut base_clone = Sha256::new();
+    base_clone.update(b"ab");
+    let mut branch = base_clone.clone();
+    base_clone.update(b"c");
+    branch.update(b"d");
+    let clone_ok =
+        base_clone.finalize() == Sha256::hash(b"abc") && branch.finalize() == Sha256::hash(b"abd");
+
+    // 定数と Debug REDACTED 表記
+    let meta_ok = Sha256::BLOCK_SIZE == 64
+        && Sha256::OUTPUT_SIZE == 32
+        && Sha384::BLOCK_SIZE == 128
+        && Sha384::OUTPUT_SIZE == 48
+        && Sha512::BLOCK_SIZE == 128
+        && Sha512::OUTPUT_SIZE == 64
+        && Sha1::BLOCK_SIZE == 64
+        && Sha1::OUTPUT_SIZE == 20
+        && Ripemd160::BLOCK_SIZE == 64
+        && Ripemd160::OUTPUT_SIZE == 20
+        && format!("{:?}", Sha256::new()) == "Sha256([REDACTED])"
+        && format!("{:?}", Sha384::new()) == "Sha384([REDACTED])"
+        && format!("{:?}", Sha512::new()) == "Sha512([REDACTED])"
+        && format!("{:?}", Sha1::new()) == "Sha1([REDACTED])"
+        && format!("{:?}", Ripemd160::new()) == "Ripemd160([REDACTED])";
+
+    check(
+        boundaries_ok
+            && after_reset_256 == Sha256::hash(b"abc")
+            && after_reset_512 == Sha512::hash(b"abc")
+            && clone_ok
+            && meta_ok,
+        "System::Security::Cryptography::Hash (パディング境界・分割update・finalize_reset・clone・Debug)",
+    );
+}
+
 pub fn run() {
     test_crypto_error();
     test_fixed_time_eq();
     test_zeroize_and_zeroizing();
     test_random_number_generator();
+    test_sha2_vectors();
+    test_sha1_and_ripemd160_vectors();
+    test_hash_streaming_boundaries_and_traits();
 }
