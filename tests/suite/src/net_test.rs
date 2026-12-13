@@ -1,9 +1,12 @@
+use alloc::format;
 use alloc::string::String;
 use core::time::Duration;
 use dotrs_core::System::Console;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoErrorKind, IoResult, Read, Write};
 use dotrs_net::System::Net::Sockets::{Shutdown, TcpListener, TcpStream};
-use dotrs_net::System::Net::{Dns, Ipv4Addr, SocketAddr};
+use dotrs_net::System::Net::{
+    Dns, IPNetwork, IpAddr, IpNetworkError, Ipv4Addr, Ipv6Addr, SocketAddr,
+};
 
 fn check(condition: bool, name: &str) {
     if !condition {
@@ -156,4 +159,71 @@ pub fn run() {
             "System::Net::Sockets 非同期通信 (connect_async / accept_async / AsyncRead・Write)",
         );
     });
+
+    // 5. System::Net::IPNetwork (CIDR 解析・正規化・境界・包含・異常系) 検証
+    let v4_all = IPNetwork::parse("192.168.1.45/0").expect("v4 /0 解析失敗");
+    let v4_24 = IPNetwork::parse("192.168.1.45/24").expect("v4 /24 解析失敗");
+    let v4_32 = "10.0.0.7/32".parse::<IPNetwork>().expect("v4 /32 解析失敗");
+    let v4_16 = IPNetwork::parse("192.168.99.1/16").expect("v4 /16 解析失敗");
+
+    let v6_all = IPNetwork::parse("2001:db8::1/0").expect("v6 /0 解析失敗");
+    let v6_32 = IPNetwork::parse("2001:db8:abcd::1/32").expect("v6 /32 解析失敗");
+    let v6_64 = IPNetwork::parse("2001:db8:0:0:1234::5/64").expect("v6 /64 解析失敗");
+    let v6_128 = IPNetwork::parse("::1/128").expect("v6 /128 解析失敗");
+
+    let v4_ok = v4_all.is_ipv4()
+        && !v4_all.is_ipv6()
+        && v4_all.network_address() == IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
+        && v4_all.netmask_v4() == Some(Ipv4Addr::new(0, 0, 0, 0))
+        && v4_all.broadcast_v4() == Some(Ipv4Addr::new(255, 255, 255, 255))
+        && v4_all.last_address() == IpAddr::V4(Ipv4Addr::new(255, 255, 255, 255))
+        && format!("{v4_24}") == "192.168.1.0/24"
+        && v4_24.base_address() == IpAddr::V4(Ipv4Addr::new(192, 168, 1, 0))
+        && v4_24.prefix_length() == 24
+        && v4_24.netmask_v4() == Some(Ipv4Addr::new(255, 255, 255, 0))
+        && v4_24.broadcast_v4() == Some(Ipv4Addr::new(192, 168, 1, 255))
+        && v4_32.last_address() == IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7));
+
+    let v6_ok = v6_all.is_ipv6()
+        && !v6_all.is_ipv4()
+        && v6_all.network_address() == IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        && v6_all.netmask_v4().is_none()
+        && v6_all.broadcast_v4().is_none()
+        && v6_all.last_address()
+            == IpAddr::V6("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff".parse().unwrap())
+        && format!("{v6_32}") == "2001:db8::/32"
+        && format!("{v6_64}") == "2001:db8::/64"
+        && v6_128.last_address() == IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+    let contains_ok = v4_all.contains(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)))
+        && !v4_all.contains(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        && v4_24.contains(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 0)))
+        && v4_24.contains(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 255)))
+        && !v4_24.contains(IpAddr::V4(Ipv4Addr::new(192, 168, 2, 1)))
+        && v4_32.contains(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7)))
+        && !v4_32.contains(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 8)))
+        && v6_32.contains(IpAddr::V6("2001:db8:ffff::1".parse().unwrap()))
+        && !v6_32.contains(IpAddr::V6("2001:db9::1".parse().unwrap()))
+        && !v6_32.contains(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        && v4_all.contains_network(&v4_16)
+        && v4_16.contains_network(&v4_24)
+        && v4_24.contains_network(&v4_24)
+        && !v4_24.contains_network(&v4_16)
+        && !v4_24.contains_network(&v4_32)
+        && !v4_all.contains_network(&v6_32)
+        && v6_all.contains_network(&v6_32)
+        && v6_32.contains_network(&v6_64);
+
+    let err_ok = IPNetwork::parse("") == Err(IpNetworkError::Empty)
+        && IPNetwork::parse("192.168.1.0") == Err(IpNetworkError::MissingPrefixLength)
+        && IPNetwork::parse("999.1.1.1/24") == Err(IpNetworkError::InvalidAddress)
+        && IPNetwork::parse("192.168.1.0/33") == Err(IpNetworkError::InvalidPrefixLength)
+        && IPNetwork::parse("2001:db8::/129") == Err(IpNetworkError::InvalidPrefixLength)
+        && IPNetwork::parse("192.168.1.0/") == Err(IpNetworkError::InvalidPrefixLength)
+        && !format!("{}", IpNetworkError::InvalidPrefixLength).is_empty();
+
+    check(
+        v4_ok && v6_ok && contains_ok && err_ok,
+        "System::Net::IPNetwork (IPv4/IPv6 CIDR 正規化・包含判定・異常系)",
+    );
 }

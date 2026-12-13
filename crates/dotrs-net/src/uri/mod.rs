@@ -1,8 +1,15 @@
+mod builder;
+
+pub use builder::{QueryParams, UriBuilder};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 use core::net::Ipv6Addr;
 use core::str::FromStr;
+
+use dotrs_core::System::IO::{AsPath, PathBuf};
+use dotrs_pal::MAIN_SEPARATOR;
 
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
@@ -18,6 +25,7 @@ pub enum UriError {
     InvalidCharacter,
     InvalidPercentEncoding,
     InvalidUtf8,
+    InvalidFilePath,
 }
 
 impl fmt::Display for UriError {
@@ -32,10 +40,13 @@ impl fmt::Display for UriError {
             Self::InvalidCharacter => "URI に使用できない制御文字または空白が含まれています",
             Self::InvalidPercentEncoding => "パーセントエンコーディング ('%XX') が不正です",
             Self::InvalidUtf8 => "パーセントデコード結果が有効な UTF-8 ではありません",
+            Self::InvalidFilePath => "ファイルパスと file:// URI の相互変換に失敗しました",
         };
         f.write_str(msg)
     }
 }
+
+impl core::error::Error for UriError {}
 
 /// 正規化された絶対 URI を保持する構造体（.NET の System.Uri に相当）
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -73,6 +84,7 @@ impl Uri {
             return Err(UriError::MissingScheme);
         };
         validate_scheme(scheme_part)?;
+        let is_file_scheme = scheme_part.eq_ignore_ascii_case("file");
 
         let (before_frag, frag_opt) = match rest.split_once('#') {
             Some((before, frag)) => (before, Some(frag)),
@@ -90,56 +102,60 @@ impl Uri {
             None => (authority_and_path, ""),
         };
 
-        if authority_part.is_empty() {
-            return Err(UriError::EmptyHost);
-        }
-
-        let (user_info_opt, host_port_part) = match authority_part.rsplit_once('@') {
-            Some((ui, hp)) => (Some(ui), hp),
-            None => (None, authority_part),
-        };
-
-        let (is_ipv6, host_clean, port) = if let Some(after_open) = host_port_part.strip_prefix('[')
-        {
-            let Some((ipv6_inner, after_bracket)) = after_open.split_once(']') else {
-                return Err(UriError::InvalidHost);
-            };
-            if ipv6_inner.parse::<Ipv6Addr>().is_err() {
-                return Err(UriError::InvalidHost);
-            }
-            let parsed_port = if after_bracket.is_empty() {
-                None
-            } else if let Some(port_str) = after_bracket.strip_prefix(':') {
-                if port_str.is_empty() {
-                    return Err(UriError::InvalidPort);
-                }
-                Some(port_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?)
-            } else {
-                return Err(UriError::InvalidHost);
-            };
-            (true, ipv6_inner, parsed_port)
-        } else {
-            let (host_str, parsed_port) = match host_port_part.split_once(':') {
-                Some((h, p_str)) => {
-                    // ブラケットなしの IPv6 表記 (例: http://::1/) は不正とする
-                    if p_str.contains(':') {
-                        return Err(UriError::InvalidHost);
-                    }
-                    if p_str.is_empty() {
-                        return Err(UriError::InvalidPort);
-                    }
-                    let p = p_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?;
-                    (h, Some(p))
-                }
-                None => (host_port_part, None),
-            };
-            if host_str.is_empty() {
+        let (user_info_opt, is_ipv6, host_clean, port) = if authority_part.is_empty() {
+            if !is_file_scheme {
                 return Err(UriError::EmptyHost);
             }
-            if host_str.contains('[') || host_str.contains(']') {
-                return Err(UriError::InvalidHost);
-            }
-            (false, host_str, parsed_port)
+            (None, false, "", None)
+        } else {
+            let (user_info_opt, host_port_part) = match authority_part.rsplit_once('@') {
+                Some((ui, hp)) => (Some(ui), hp),
+                None => (None, authority_part),
+            };
+
+            let (is_ipv6, host_clean, port) =
+                if let Some(after_open) = host_port_part.strip_prefix('[') {
+                    let Some((ipv6_inner, after_bracket)) = after_open.split_once(']') else {
+                        return Err(UriError::InvalidHost);
+                    };
+                    if ipv6_inner.parse::<Ipv6Addr>().is_err() {
+                        return Err(UriError::InvalidHost);
+                    }
+                    let parsed_port = if after_bracket.is_empty() {
+                        None
+                    } else if let Some(port_str) = after_bracket.strip_prefix(':') {
+                        if port_str.is_empty() {
+                            return Err(UriError::InvalidPort);
+                        }
+                        Some(port_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?)
+                    } else {
+                        return Err(UriError::InvalidHost);
+                    };
+                    (true, ipv6_inner, parsed_port)
+                } else {
+                    let (host_str, parsed_port) = match host_port_part.split_once(':') {
+                        Some((h, p_str)) => {
+                            // ブラケットなしの IPv6 表記 (例: http://::1/) は不正とする
+                            if p_str.contains(':') {
+                                return Err(UriError::InvalidHost);
+                            }
+                            if p_str.is_empty() {
+                                return Err(UriError::InvalidPort);
+                            }
+                            let p = p_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?;
+                            (h, Some(p))
+                        }
+                        None => (host_port_part, None),
+                    };
+                    if host_str.is_empty() {
+                        return Err(UriError::EmptyHost);
+                    }
+                    if host_str.contains('[') || host_str.contains(']') {
+                        return Err(UriError::InvalidHost);
+                    }
+                    (false, host_str, parsed_port)
+                };
+            (user_info_opt, is_ipv6, host_clean, port)
         };
 
         let mut raw = String::with_capacity(input.len() + 1);
@@ -222,6 +238,31 @@ impl Uri {
             query_end,
             fragment_range,
         })
+    }
+
+    /// 絶対ファイルパス（Windows ドライブ・UNC・POSIX 絶対パス）から `file://` URI を構築します。
+    pub fn from_file_path(path: impl AsPath) -> Result<Self, UriError> {
+        from_file_path_str(path.as_path().as_str())
+    }
+
+    /// `file://` URI を現在の OS 形式の絶対ファイルパスへ変換します。
+    pub fn to_file_path(&self) -> Result<PathBuf, UriError> {
+        if !self.is_file() || self.port.is_some() || self.user_info().is_some() {
+            return Err(UriError::InvalidFilePath);
+        }
+
+        let host = self.host();
+        if MAIN_SEPARATOR == '\\' {
+            if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+                return decode_windows_drive_uri_path(self.path());
+            }
+            return decode_windows_unc_uri_path(host, self.path());
+        }
+
+        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+            return Err(UriError::InvalidFilePath);
+        }
+        decode_posix_uri_path(self.path())
     }
 
     /// この URI を基準として相対 URI（または絶対 URI）を解決します（.NET の `new Uri(baseUri, relativeUri)` に相当）。
@@ -317,7 +358,7 @@ impl Uri {
         &self.raw
     }
 
-    /// スキーム名（例: `"http"`, `"https"`）を小文字で返します。
+    /// スキーム名（例: `"http"`, `"https"`, `"file"`, `"ws"`, `"wss"`）を小文字で返します。
     pub fn scheme(&self) -> &str {
         self.raw.get(..self.scheme_end).unwrap_or("")
     }
@@ -328,6 +369,18 @@ impl Uri {
 
     pub fn is_https(&self) -> bool {
         self.scheme() == "https"
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.scheme() == "file"
+    }
+
+    pub fn is_ws(&self) -> bool {
+        self.scheme() == "ws"
+    }
+
+    pub fn is_wss(&self) -> bool {
+        self.scheme() == "wss"
     }
 
     /// ユーザー情報（`user:pass` 部分）が存在する場合に返します。
@@ -352,7 +405,7 @@ impl Uri {
         self.port
     }
 
-    /// 明示指定ポート、またはスキーム既定ポート（`http` = 80, `https` = 443 等）を返します。
+    /// 明示指定ポート、またはスキーム既定ポート（`http`/`ws` = 80, `https`/`wss` = 443 等）を返します。
     pub fn port_or_default(&self) -> Option<u16> {
         self.port.or_else(|| default_port_for_scheme(self.scheme()))
     }
@@ -376,6 +429,14 @@ impl Uri {
     /// 先頭の `'?'` を除いたクエリ文字列を返します。
     pub fn query(&self) -> Option<&str> {
         self.query_range.and_then(|(s, e)| self.raw.get(s..e))
+    }
+
+    /// クエリ文字列をデコード済みの `QueryParams` として返します（クエリ不在時は空）。
+    pub fn query_params(&self) -> Result<QueryParams, UriError> {
+        match self.query() {
+            Some(q) => QueryParams::parse(q),
+            None => Ok(QueryParams::new()),
+        }
     }
 
     /// HTTP リクエストラインにそのまま使える `path[?query]` をゼロコピーで返します（.NET の `PathAndQuery` に相当）。
@@ -445,6 +506,176 @@ impl FromStr for Uri {
     }
 }
 
+fn from_file_path_str(raw_path: &str) -> Result<Uri, UriError> {
+    if raw_path.is_empty() || raw_path.chars().any(char::is_control) {
+        return Err(UriError::InvalidFilePath);
+    }
+
+    if MAIN_SEPARATOR == '\\' {
+        if let Some(after_unc) = raw_path.strip_prefix("\\\\") {
+            return build_unc_file_uri(after_unc);
+        }
+        if let [drive, b':', sep, ..] = raw_path.as_bytes()
+            && drive.is_ascii_alphabetic()
+            && (*sep == b'\\' || *sep == b'/')
+        {
+            let tail = raw_path.get(3..).unwrap_or("");
+            let mut uri_str = String::with_capacity(11 + tail.len());
+            uri_str.push_str("file:///");
+            uri_str.push(*drive as char);
+            uri_str.push_str(":/");
+            append_encoded_segments(&mut uri_str, tail, true);
+            return Uri::parse(&uri_str).map_err(|_| UriError::InvalidFilePath);
+        }
+        return Err(UriError::InvalidFilePath);
+    }
+
+    let Some(tail) = raw_path.strip_prefix('/') else {
+        return Err(UriError::InvalidFilePath);
+    };
+    let mut uri_str = String::with_capacity(8 + tail.len());
+    uri_str.push_str("file:///");
+    append_encoded_segments(&mut uri_str, tail, false);
+    Uri::parse(&uri_str).map_err(|_| UriError::InvalidFilePath)
+}
+
+fn build_unc_file_uri(after_unc: &str) -> Result<Uri, UriError> {
+    if after_unc.starts_with('\\') || after_unc.starts_with('/') {
+        return Err(UriError::InvalidFilePath);
+    }
+    let Some(sep_idx) = after_unc.find(|c| c == '\\' || c == '/') else {
+        return Err(UriError::InvalidFilePath);
+    };
+    let host = after_unc.get(..sep_idx).unwrap_or("");
+    let after_host = after_unc.get(sep_idx.saturating_add(1)..).unwrap_or("");
+    if host.is_empty()
+        || host == "."
+        || host == "?"
+        || after_host.is_empty()
+        || after_host.starts_with('\\')
+        || after_host.starts_with('/')
+    {
+        return Err(UriError::InvalidFilePath);
+    }
+
+    let mut uri_str = String::with_capacity(8 + host.len() + after_host.len());
+    uri_str.push_str("file://");
+    uri_str.push_str(host);
+    uri_str.push('/');
+    append_encoded_segments(&mut uri_str, after_host, true);
+    Uri::parse(&uri_str).map_err(|_| UriError::InvalidFilePath)
+}
+
+fn append_encoded_segments(out: &mut String, tail: &str, split_backslash: bool) {
+    if tail.is_empty() {
+        return;
+    }
+    for (i, seg) in tail
+        .split(|c| c == '/' || (split_backslash && c == '\\'))
+        .enumerate()
+    {
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(&Uri::encode_component(seg));
+    }
+}
+
+fn validate_decoded_segment(seg: &str, reject_backslash: bool) -> Result<(), UriError> {
+    if seg
+        .chars()
+        .any(|c| c.is_control() || c == '/' || (reject_backslash && c == '\\'))
+    {
+        return Err(UriError::InvalidFilePath);
+    }
+    Ok(())
+}
+
+fn decode_windows_drive_uri_path(uri_path: &str) -> Result<PathBuf, UriError> {
+    let after_root = uri_path
+        .strip_prefix('/')
+        .ok_or(UriError::InvalidFilePath)?;
+    let (first_seg, rest_opt) = match after_root.split_once('/') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (after_root, None),
+    };
+    let first_decoded = Uri::decode_component(first_seg)?;
+    let [drive, b':'] = first_decoded.as_bytes() else {
+        return Err(UriError::InvalidFilePath);
+    };
+    if !drive.is_ascii_alphabetic() {
+        return Err(UriError::InvalidFilePath);
+    }
+    let Some(tail) = rest_opt else {
+        return Ok(PathBuf::from(first_decoded));
+    };
+
+    let mut out = String::with_capacity(uri_path.len());
+    out.push_str(&first_decoded);
+    out.push('\\');
+    if !tail.is_empty() {
+        for (i, seg) in tail.split('/').enumerate() {
+            let dec = Uri::decode_component(seg)?;
+            validate_decoded_segment(&dec, true)?;
+            if i > 0 {
+                out.push('\\');
+            }
+            out.push_str(&dec);
+        }
+    }
+    Ok(PathBuf::from(out))
+}
+
+fn decode_windows_unc_uri_path(host: &str, uri_path: &str) -> Result<PathBuf, UriError> {
+    if host
+        .chars()
+        .any(|c| c.is_control() || matches!(c, ':' | '/' | '\\'))
+    {
+        return Err(UriError::InvalidFilePath);
+    }
+    let after_root = uri_path
+        .strip_prefix('/')
+        .ok_or(UriError::InvalidFilePath)?;
+    if after_root.is_empty() {
+        return Err(UriError::InvalidFilePath);
+    }
+
+    let mut out = String::with_capacity(2 + host.len() + uri_path.len());
+    out.push_str("\\\\");
+    out.push_str(host);
+    for (i, seg) in after_root.split('/').enumerate() {
+        if i == 0 && seg.is_empty() {
+            return Err(UriError::InvalidFilePath);
+        }
+        let dec = Uri::decode_component(seg)?;
+        validate_decoded_segment(&dec, true)?;
+        out.push('\\');
+        out.push_str(&dec);
+    }
+    Ok(PathBuf::from(out))
+}
+
+fn decode_posix_uri_path(uri_path: &str) -> Result<PathBuf, UriError> {
+    let after_root = uri_path
+        .strip_prefix('/')
+        .ok_or(UriError::InvalidFilePath)?;
+    if after_root.is_empty() {
+        return Ok(PathBuf::from("/"));
+    }
+
+    let mut out = String::with_capacity(uri_path.len());
+    out.push('/');
+    for (i, seg) in after_root.split('/').enumerate() {
+        let dec = Uri::decode_component(seg)?;
+        validate_decoded_segment(&dec, false)?;
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(&dec);
+    }
+    Ok(PathBuf::from(out))
+}
+
 fn default_port_for_scheme(scheme: &str) -> Option<u16> {
     match scheme {
         "http" | "ws" => Some(80),
@@ -462,7 +693,7 @@ fn is_scheme_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')
 }
 
-fn validate_scheme(s: &str) -> Result<(), UriError> {
+pub(super) fn validate_scheme(s: &str) -> Result<(), UriError> {
     let Some((&first, rest)) = s.as_bytes().split_first() else {
         return Err(UriError::InvalidScheme);
     };

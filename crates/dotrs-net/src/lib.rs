@@ -7,17 +7,19 @@ extern crate alloc;
 mod addr;
 mod dns;
 mod http;
+mod ip_network;
 mod tcp;
 #[cfg(feature = "tls")]
 mod tls;
 mod uri;
 
 pub mod System {
-    pub use crate::uri::{Uri, UriError};
+    pub use crate::uri::{QueryParams, Uri, UriBuilder, UriError};
 
     pub mod Net {
         pub use crate::addr::{AddrTarget, ToSocketAddrs};
         pub use crate::dns::Dns;
+        pub use crate::ip_network::{IPNetwork, IpNetworkError};
         pub use core::net::{
             AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6,
         };

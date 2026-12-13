@@ -3,14 +3,16 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use dotrs_core::System::Console;
-use dotrs_core::System::IO::{AsyncRead, AsyncWrite, Read, Write};
+use dotrs_core::System::IO::{
+    AsyncRead, AsyncWrite, Directory, File, MAIN_SEPARATOR, PathBuf, Read, TempDirectory, Write,
+};
 use dotrs_net::System::Net::Http::{
     Http1Options, HttpContent, HttpHeaders, HttpMethod, HttpRequestMessage, HttpStatusCode,
     HttpVersion, read_response, read_response_async, write_request, write_request_async,
 };
 use dotrs_net::System::Net::Security::{TlsClientConfig, TlsServerConfig, TlsStream};
 use dotrs_net::System::Net::Sockets::{TcpListener, TcpStream};
-use dotrs_net::System::Uri;
+use dotrs_net::System::{QueryParams, Uri, UriBuilder, UriError};
 
 fn check(condition: bool, name: &str) {
     if !condition {
@@ -76,6 +78,116 @@ pub fn run() {
             && decoded_param == raw_param
             && crlf_uri_rejected,
         "System::Uri (正規化・IPv6・相対解決・パーセント変換・CRLF遮断)",
+    );
+
+    // 1-2. UriBuilder / QueryParams / ws://・wss:// / file:// パス相互変換検証
+    let mut builder = UriBuilder::new();
+    builder
+        .scheme("HTTPS")
+        .host("2001:db8::1")
+        .port(Some(8443))
+        .clear_path_segments()
+        .append_path_segment("api")
+        .append_path_segment("a/b")
+        .append_path_segment("日本語 パス")
+        .add_query_param("q", "Rust 標準 & a=b")
+        .add_query_param("tag", "old")
+        .add_query_param("tag", "dup")
+        .set_query_param("tag", "new+v1")
+        .fragment(Some("sec-1"));
+    let built_uri = builder.build().expect("UriBuilder::build 失敗");
+    let parsed_qp = built_uri.query_params().expect("query_params 失敗");
+
+    let form_qp = QueryParams::parse_form_urlencoded(
+        "msg=hello+world%21&k=%E6%97%A5%E6%9C%AC%E8%AA%9E&plus=1%2B1",
+    )
+    .expect("parse_form_urlencoded 失敗");
+    let url_qp = QueryParams::parse("?msg=hello+world%21&flag").expect("QueryParams::parse 失敗");
+    let ws_uri = Uri::parse("ws://localhost/stream").expect("ws_uri 失敗");
+    let wss_uri = Uri::parse("wss://localhost/stream").expect("wss_uri 失敗");
+    let crlf_builder_rejected = UriBuilder::new().host("example.com\r\n").build().is_err();
+
+    check(
+        built_uri.scheme() == "https"
+            && built_uri.host() == "2001:db8::1"
+            && built_uri.port() == Some(8443)
+            && built_uri.host_header() == "[2001:db8::1]:8443"
+            && built_uri.path() == "/api/a%2Fb/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%91%E3%82%B9"
+            && built_uri.fragment() == Some("sec-1")
+            && parsed_qp.get("q") == Some("Rust 標準 & a=b")
+            && parsed_qp.get_all("tag") == ["new+v1"]
+            && form_qp.get("msg") == Some("hello world!")
+            && form_qp.get("k") == Some("日本語")
+            && form_qp.get("plus") == Some("1+1")
+            && url_qp.get("msg") == Some("hello+world!")
+            && url_qp.get("flag") == Some("")
+            && ws_uri.is_ws()
+            && !ws_uri.is_wss()
+            && ws_uri.port_or_default() == Some(80)
+            && wss_uri.is_wss()
+            && wss_uri.port_or_default() == Some(443)
+            && crlf_builder_rejected,
+        "System::UriBuilder / QueryParams / ws://・wss:// (組み立て・フォームデコード・IPv6)",
+    );
+
+    let temp_dir = TempDirectory::create().expect("TempDirectory::create 失敗");
+    let sub_dir = temp_dir.path().join("日本語 フォルダ");
+    Directory::create_all(&sub_dir).expect("日本語サブディレクトリ作成失敗");
+    let target_file = sub_dir.join("サンプル 100% ファイル.txt");
+    File::write_all_text(&target_file, "file URI 往復テストOK").expect("テストファイル書込失敗");
+
+    let file_uri = Uri::from_file_path(&target_file).expect("from_file_path 失敗");
+    let restored_path = file_uri.to_file_path().expect("to_file_path 失敗");
+    let restored_text = File::read_all_text(&restored_path).expect("復元パスからの読込失敗");
+
+    let mut file_builder = UriBuilder::from_uri(&file_uri);
+    file_builder.fragment(Some("line10"));
+    let rebuilt_file_uri = file_builder
+        .build()
+        .expect("file:// UriBuilder::build 失敗");
+    let rebuilt_path = rebuilt_file_uri
+        .to_file_path()
+        .expect("rebuilt to_file_path 失敗");
+
+    let platform_file_ok = if MAIN_SEPARATOR == '\\' {
+        let slash_drive = PathBuf::from("C:/dir/日本語 100%.txt");
+        let slash_uri = Uri::from_file_path(&slash_drive).expect("C:/ from_file_path 失敗");
+        let slash_back = slash_uri.to_file_path().expect("C:/ to_file_path 失敗");
+        let unc_path = PathBuf::from(r"\\fileserver\share\日本語 100%.txt");
+        let unc_uri = Uri::from_file_path(&unc_path).expect("UNC from_file_path 失敗");
+        let unc_back = unc_uri.to_file_path().expect("UNC to_file_path 失敗");
+        let unc_no_share_err = Uri::from_file_path(r"\\fileserver\").err()
+            == Some(UriError::InvalidFilePath)
+            && Uri::from_file_path(r"\\fileserver").err() == Some(UriError::InvalidFilePath);
+        slash_back.as_str() == r"C:\dir\日本語 100%.txt"
+            && unc_uri.host() == "fileserver"
+            && unc_back == unc_path
+            && unc_no_share_err
+    } else {
+        let remote_file_uri =
+            Uri::parse("file://fileserver/share/a.txt").expect("remote file URI 解析失敗");
+        remote_file_uri.to_file_path().err() == Some(UriError::InvalidFilePath)
+    };
+
+    let file_err_ok = Uri::from_file_path("relative/sample.txt").err()
+        == Some(UriError::InvalidFilePath)
+        && Uri::from_file_path("").err() == Some(UriError::InvalidFilePath)
+        && Uri::from_file_path("/tmp/bad\0name").err() == Some(UriError::InvalidFilePath)
+        && Uri::parse("file:///tmp/bad%00name")
+            .and_then(|u| u.to_file_path())
+            .err()
+            == Some(UriError::InvalidFilePath)
+        && uri.to_file_path().err() == Some(UriError::InvalidFilePath)
+        && Uri::parse("http:///tmp/a.txt").err() == Some(UriError::EmptyHost);
+
+    check(
+        file_uri.is_file()
+            && restored_path == target_file
+            && rebuilt_path == target_file
+            && restored_text == "file URI 往復テストOK"
+            && platform_file_ok
+            && file_err_ok,
+        "System::Uri::from_file_path / to_file_path (空白・日本語・%往復・異常系拒否)",
     );
 
     // 2. HttpHeaders・HttpContent・CRLF ヘッダーインジェクション遮断の検証
