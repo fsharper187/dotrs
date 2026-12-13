@@ -623,15 +623,15 @@ pub const fn classify_os_error(code: u32) -> crate::PalErrorKind {
     use crate::PalErrorKind;
     match code {
         2 | 3 => PalErrorKind::NotFound,
-        5 | 10013 => PalErrorKind::PermissionDenied,
+        5 | 1314 | 10013 => PalErrorKind::PermissionDenied,
+        33 | 10035 => PalErrorKind::WouldBlock,
         80 | 183 => PalErrorKind::AlreadyExists,
-        87 | 10022 => PalErrorKind::InvalidInput,
+        87 | 4390 | 10022 => PalErrorKind::InvalidInput,
         109 | 232 => PalErrorKind::BrokenPipe,
         145 => PalErrorKind::DirectoryNotEmpty,
         258 | 10060 => PalErrorKind::TimedOut,
         1113 => PalErrorKind::InvalidData,
         10004 => PalErrorKind::Interrupted,
-        10035 => PalErrorKind::WouldBlock,
         10048 => PalErrorKind::AddrInUse,
         10049 => PalErrorKind::AddrNotAvailable,
         10053 => PalErrorKind::ConnectionAborted,

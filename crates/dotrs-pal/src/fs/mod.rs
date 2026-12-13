@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 pub use crate::MAIN_SEPARATOR;
 
 /// ファイルを開く際のモード指定
@@ -10,6 +12,36 @@ pub enum FileOpenMode {
     Append,
 }
 
+/// OS 非依存のファイル種別
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PalFileKind {
+    File,
+    Directory,
+    Symlink,
+    Other,
+}
+
+/// OS 非依存のファイルメタデータ情報
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PalMetadata {
+    pub kind: PalFileKind,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub readonly: bool,
+    pub modified_unix_nanos: Option<i128>,
+    pub created_unix_nanos: Option<i128>,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// OS 非依存のディレクトリエントリ情報
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PalDirEntry {
+    pub name: String,
+    pub kind: PalFileKind,
+    pub is_symlink: bool,
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -18,12 +50,14 @@ mod linux;
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    RawFile, copy_file, create_dir, delete_file, exists, is_dir, is_file, remove_dir, rename,
-    temp_dir,
+    RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
+    exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
+    set_modified, set_readonly, symlink_metadata, temp_dir,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    RawFile, copy_file, create_dir, delete_file, exists, is_dir, is_file, remove_dir, rename,
-    temp_dir,
+    RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
+    exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
+    set_modified, set_readonly, symlink_metadata, temp_dir,
 };

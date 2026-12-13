@@ -37,15 +37,7 @@ fn trim_trailing_seps(s: &str) -> &str {
 }
 
 fn trim_all_trailing_seps(s: &str) -> &str {
-    let b = s.as_bytes();
-    let mut end = b.len();
-    while end > 0
-        && let Some(&prev) = b.get(end - 1)
-        && is_sep_byte(prev)
-    {
-        end -= 1;
-    }
-    s.get(..end).unwrap_or("")
+    s.trim_end_matches(|c| c == '\\' || c == '/')
 }
 
 fn is_drive_prefix(prefix: &str) -> bool {
@@ -84,7 +76,10 @@ fn parse_unc_prefix(s: &str) -> Option<(&str, &str)> {
     let share_end = after_srv
         .find(|c| c == '\\' || c == '/')
         .unwrap_or(after_srv.len());
-    let total = 2usize.saturating_add(srv_end).saturating_add(1).saturating_add(share_end);
+    let total = 2usize
+        .saturating_add(srv_end)
+        .saturating_add(1)
+        .saturating_add(share_end);
     let prefix = s.get(..total)?;
     let rest = s.get(total..)?;
     Some((prefix, rest))
@@ -186,8 +181,7 @@ impl<'a> PathComponents<'a> {
             self.state = ComponentsState::Body;
             return Some(PathComponent::RootDir);
         }
-        if self.rest == "."
-            || matches!(self.rest.as_bytes(), [b'.', sep, ..] if is_sep_byte(*sep))
+        if self.rest == "." || matches!(self.rest.as_bytes(), [b'.', sep, ..] if is_sep_byte(*sep))
         {
             self.rest = skip_body_seps_and_dots(self.rest.get(1..).unwrap_or(""));
             self.state = ComponentsState::Body;
@@ -565,6 +559,14 @@ impl<'a> Path<'a> {
     pub fn is_dir(self) -> bool {
         fs::is_dir(self.0)
     }
+
+    /// シンボリックリンクと `.` / `..` を解決した正規の絶対パスを返します。
+    #[cfg(feature = "fs")]
+    pub fn canonicalize(self) -> IoResult<PathBuf> {
+        fs::canonicalize(self.0)
+            .map(PathBuf::from)
+            .map_err(IoError::from_os_error)
+    }
 }
 
 impl Path<'static> {
@@ -725,6 +727,12 @@ impl PathBuf {
     pub fn is_dir(&self) -> bool {
         self.as_path().is_dir()
     }
+
+    /// シンボリックリンクと `.` / `..` を解決した正規の絶対パスを返します。
+    #[cfg(feature = "fs")]
+    pub fn canonicalize(&self) -> IoResult<PathBuf> {
+        self.as_path().canonicalize()
+    }
 }
 
 impl From<&str> for PathBuf {
@@ -747,29 +755,19 @@ impl fmt::Display for PathBuf {
     }
 }
 
-impl AsPath for str {
-    fn as_path(&self) -> Path<'_> {
-        Path::new(self)
-    }
+macro_rules! impl_as_path_str {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl AsPath for $ty {
+                fn as_path(&self) -> Path<'_> {
+                    Path::new(self)
+                }
+            }
+        )*
+    };
 }
 
-impl AsPath for &str {
-    fn as_path(&self) -> Path<'_> {
-        Path::new(self)
-    }
-}
-
-impl AsPath for String {
-    fn as_path(&self) -> Path<'_> {
-        Path::new(self.as_str())
-    }
-}
-
-impl AsPath for &String {
-    fn as_path(&self) -> Path<'_> {
-        Path::new(self.as_str())
-    }
-}
+impl_as_path_str!(str, &str, String, &String);
 
 impl AsPath for Path<'_> {
     fn as_path(&self) -> Path<'_> {

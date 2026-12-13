@@ -3,36 +3,39 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{c_long, c_void};
 
-const AT_FDCWD: i32 = -100;
+mod ext;
+pub use ext::*;
+
+pub(super) const AT_FDCWD: i32 = -100;
 const AT_STATX_SYNC_AS_STAT: i32 = 0x0000;
 const AT_EMPTY_PATH: i32 = 0x1000;
-const STATX_TYPE: u32 = 0x0000_0001;
-const STATX_INO: u32 = 0x0000_0100;
-const STATX_SIZE: u32 = 0x0000_0200;
+pub(super) const STATX_TYPE: u32 = 0x0000_0001;
+pub(super) const STATX_INO: u32 = 0x0000_0100;
+pub(super) const STATX_SIZE: u32 = 0x0000_0200;
 
-const S_IFMT: u16 = 0o170000;
-const S_IFREG: u16 = 0o100000;
-const S_IFDIR: u16 = 0o040000;
+pub(super) const S_IFMT: u16 = 0o170000;
+pub(super) const S_IFREG: u16 = 0o100000;
+pub(super) const S_IFDIR: u16 = 0o040000;
 
-const O_RDONLY: i32 = 0;
+pub(super) const O_RDONLY: i32 = 0;
 const O_WRONLY: i32 = 1;
 const O_RDWR: i32 = 2;
 const O_CREAT: i32 = 0o100;
 const O_EXCL: i32 = 0o200;
 const O_TRUNC: i32 = 0o1000;
 const O_APPEND: i32 = 0o2000;
-const O_CLOEXEC: i32 = 0o2000000;
+pub(super) const O_CLOEXEC: i32 = 0o2000000;
 
 const SEEK_SET: i32 = 0;
 const SEEK_CUR: i32 = 1;
 const SEEK_END: i32 = 2;
 
-const EINTR: i32 = 4;
-const EIO: u32 = 5;
+pub(super) const EINTR: i32 = 4;
+pub(super) const EIO: u32 = 5;
 const EEXIST: u32 = 17;
 const EXDEV: u32 = 18;
 const EISDIR: u32 = 21;
-const EINVAL: u32 = 22;
+pub(super) const EINVAL: u32 = 22;
 const EROFS: i32 = 30;
 const ENOTEMPTY: u32 = 39;
 
@@ -46,34 +49,34 @@ const SYS_STATX: c_long = 291;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct StatxTimestamp {
-    _tv_sec: i64,
-    _tv_nsec: u32,
+pub(super) struct StatxTimestamp {
+    pub(super) tv_sec: i64,
+    pub(super) tv_nsec: u32,
     _reserved: i32,
 }
 
 #[repr(C)]
-struct Statx {
-    _stx_mask: u32,
+pub(super) struct Statx {
+    pub(super) stx_mask: u32,
     _stx_blksize: u32,
     _stx_attributes: u64,
     _stx_nlink: u32,
     _stx_uid: u32,
     _stx_gid: u32,
-    stx_mode: u16,
+    pub(super) stx_mode: u16,
     _spare0: [u16; 1],
-    stx_ino: u64,
-    stx_size: u64,
+    pub(super) stx_ino: u64,
+    pub(super) stx_size: u64,
     _stx_blocks: u64,
     _stx_attributes_mask: u64,
     _stx_atime: StatxTimestamp,
-    _stx_btime: StatxTimestamp,
+    pub(super) stx_btime: StatxTimestamp,
     _stx_ctime: StatxTimestamp,
-    _stx_mtime: StatxTimestamp,
+    pub(super) stx_mtime: StatxTimestamp,
     _stx_rdev_major: u32,
     _stx_rdev_minor: u32,
-    stx_dev_major: u32,
-    stx_dev_minor: u32,
+    pub(super) stx_dev_major: u32,
+    pub(super) stx_dev_minor: u32,
     _stx_mnt_id: u64,
     _stx_dio_mem_align: u32,
     _stx_dio_offset_align: u32,
@@ -82,7 +85,7 @@ struct Statx {
 
 const _: [(); 256] = [(); core::mem::size_of::<Statx>()];
 
-mod ffi {
+pub(super) mod ffi {
     use core::ffi::{c_long, c_void};
 
     #[link(name = "c")]
@@ -93,6 +96,7 @@ mod ffi {
         pub fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
         pub fn fsync(fd: i32) -> i32;
         pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+        pub fn ftruncate(fd: i32, length: i64) -> i32;
         pub fn close(fd: i32) -> i32;
         pub fn unlink(pathname: *const u8) -> i32;
         pub fn mkdir(pathname: *const u8, mode: u32) -> i32;
@@ -103,17 +107,17 @@ mod ffi {
     }
 }
 
-fn last_errno() -> i32 {
+pub(super) fn last_errno() -> i32 {
     let ptr = unsafe { ffi::__errno_location() };
     if ptr.is_null() { 0 } else { unsafe { *ptr } }
 }
 
-fn last_error() -> u32 {
+pub(super) fn last_error() -> u32 {
     let err = last_errno();
     if err > 0 { err as u32 } else { EIO }
 }
 
-fn to_c_path(path: &str) -> Result<Vec<u8>, u32> {
+pub(super) fn to_c_path(path: &str) -> Result<Vec<u8>, u32> {
     if path.is_empty() || path.as_bytes().contains(&0) {
         return Err(EINVAL);
     }
@@ -123,7 +127,12 @@ fn to_c_path(path: &str) -> Result<Vec<u8>, u32> {
     Ok(buf)
 }
 
-fn statx_raw(dirfd: i32, c_path: *const u8, flags: i32, mask: u32) -> Result<Statx, u32> {
+pub(super) fn statx_raw(
+    dirfd: i32,
+    c_path: *const u8,
+    flags: i32,
+    mask: u32,
+) -> Result<Statx, u32> {
     let mut stx = core::mem::MaybeUninit::<Statx>::zeroed();
     loop {
         let rc = unsafe {
@@ -154,7 +163,7 @@ fn statx_fd(fd: i32, mask: u32) -> Result<Statx, u32> {
     statx_raw(fd, b"\0".as_ptr(), AT_EMPTY_PATH, mask)
 }
 
-fn open_fd(c_path: &[u8], flags: i32, mode: u32) -> Result<i32, u32> {
+pub(super) fn open_fd(c_path: &[u8], flags: i32, mode: u32) -> Result<i32, u32> {
     loop {
         let fd = unsafe { ffi::open(c_path.as_ptr(), flags, mode) };
         if fd >= 0 {
@@ -257,6 +266,20 @@ impl RawFile {
 
     pub fn len(&self) -> Result<u64, u32> {
         Ok(statx_fd(self.fd, STATX_SIZE)?.stx_size)
+    }
+
+    /// ファイルポインタ位置を移動せずにファイル長を指定サイズへトランケート／拡張します。
+    pub fn set_len(&self, size: u64) -> Result<(), u32> {
+        let len = i64::try_from(size).map_err(|_| EINVAL)?;
+        loop {
+            let rc = unsafe { ffi::ftruncate(self.fd, len) };
+            if rc == 0 {
+                return Ok(());
+            }
+            if last_errno() != EINTR {
+                return Err(last_error());
+            }
+        }
     }
 }
 

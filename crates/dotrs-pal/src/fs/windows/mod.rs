@@ -1,37 +1,49 @@
-use super::FileOpenMode;
+use super::{FileOpenMode, PalFileKind};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 
-type Handle = *mut c_void;
+mod ext;
+pub use ext::*;
 
-const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
-const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
-const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
-const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+pub(super) type Handle = *mut c_void;
+
+pub(super) const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+pub(super) const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+pub(super) const FILE_ATTRIBUTE_READONLY: u32 = 0x0000_0001;
+pub(super) const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+pub(super) const FILE_ATTRIBUTE_DEVICE: u32 = 0x0000_0040;
+pub(super) const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
+pub(super) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const FILE_APPEND_DATA: u32 = 0x0000_0004;
 
-const FILE_SHARE_READ: u32 = 0x0000_0001;
-const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+pub(super) const FILE_SHARE_READ: u32 = 0x0000_0001;
+pub(super) const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+pub(super) const FILE_SHARE_DELETE: u32 = 0x0000_0004;
 
 const CREATE_NEW: u32 = 1;
 const CREATE_ALWAYS: u32 = 2;
-const OPEN_EXISTING: u32 = 3;
+pub(super) const OPEN_EXISTING: u32 = 3;
 const OPEN_ALWAYS: u32 = 4;
 
 const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
 const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
 
-const ERROR_INVALID_PARAMETER: u32 = 87;
+const FILE_END_OF_FILE_INFO_CLASS: i32 = 6;
+pub(super) const ERROR_INVALID_PARAMETER: u32 = 87;
 const MAX_IO_CHUNK: usize = 0x7FFF_FFFF;
+
+#[repr(C)]
+struct FILE_END_OF_FILE_INFO {
+    EndOfFile: i64,
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CreateFileW(
+    pub(super) fn CreateFileW(
         lpFileName: *const u16,
         dwDesiredAccess: u32,
         dwShareMode: u32,
@@ -62,8 +74,14 @@ unsafe extern "system" {
         dwMoveMethod: u32,
     ) -> i32;
     fn GetFileSizeEx(hFile: Handle, lpFileSize: *mut i64) -> i32;
-    fn CloseHandle(hObject: Handle) -> i32;
-    fn GetFileAttributesW(lpFileName: *const u16) -> u32;
+    fn SetFileInformationByHandle(
+        hFile: Handle,
+        FileInformationClass: i32,
+        lpFileInformation: *const c_void,
+        dwBufferSize: u32,
+    ) -> i32;
+    pub(super) fn CloseHandle(hObject: Handle) -> i32;
+    pub(super) fn GetFileAttributesW(lpFileName: *const u16) -> u32;
     fn DeleteFileW(lpFileName: *const u16) -> i32;
     fn CreateDirectoryW(lpPathName: *const u16, lpSecurityAttributes: *mut c_void) -> i32;
     fn RemoveDirectoryW(lpPathName: *const u16) -> i32;
@@ -74,14 +92,14 @@ unsafe extern "system" {
         bFailIfExists: i32,
     ) -> i32;
     fn GetTempPathW(nBufferLength: u32, lpBuffer: *mut u16) -> u32;
-    fn GetLastError() -> u32;
+    pub(super) fn GetLastError() -> u32;
 }
 
-fn last_error() -> u32 {
+pub(super) fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-fn to_wide_null(path: &str) -> Result<Vec<u16>, u32> {
+pub(super) fn to_wide_null(path: &str) -> Result<Vec<u16>, u32> {
     if path.is_empty() || path.as_bytes().contains(&0) {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -199,6 +217,21 @@ impl RawFile {
             Ok(size as u64)
         }
     }
+
+    /// ファイルポインタ位置を移動せずにファイル長を指定サイズへトランケート／拡張します。
+    pub fn set_len(&self, size: u64) -> Result<(), u32> {
+        let eof = i64::try_from(size).map_err(|_| ERROR_INVALID_PARAMETER)?;
+        let info = FILE_END_OF_FILE_INFO { EndOfFile: eof };
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                self.handle,
+                FILE_END_OF_FILE_INFO_CLASS,
+                &info as *const FILE_END_OF_FILE_INFO as *const c_void,
+                core::mem::size_of::<FILE_END_OF_FILE_INFO>() as u32,
+            )
+        };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
 }
 
 impl Drop for RawFile {
@@ -212,7 +245,7 @@ impl Drop for RawFile {
     }
 }
 
-fn file_attributes(path: &str) -> Option<u32> {
+pub(super) fn file_attributes(path: &str) -> Option<u32> {
     let wide = to_wide_null(path).ok()?;
     let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
     if attrs == INVALID_FILE_ATTRIBUTES {
@@ -223,18 +256,28 @@ fn file_attributes(path: &str) -> Option<u32> {
 }
 
 pub fn exists(path: &str) -> bool {
-    file_attributes(path).is_some()
+    match file_attributes(path) {
+        Some(attrs) if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 => ext::metadata(path).is_ok(),
+        Some(_) => true,
+        None => false,
+    }
 }
 
 pub fn is_file(path: &str) -> bool {
     match file_attributes(path) {
-        Some(attrs) => (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0,
+        Some(attrs) if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 => {
+            matches!(ext::metadata(path), Ok(meta) if meta.kind == PalFileKind::File)
+        }
+        Some(attrs) => (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0,
         None => false,
     }
 }
 
 pub fn is_dir(path: &str) -> bool {
     match file_attributes(path) {
+        Some(attrs) if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 => {
+            matches!(ext::metadata(path), Ok(meta) if meta.kind == PalFileKind::Directory)
+        }
         Some(attrs) => (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0,
         None => false,
     }

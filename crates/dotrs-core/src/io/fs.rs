@@ -2,25 +2,86 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::future::Future;
 
 use dotrs_pal::Mutex;
-use dotrs_pal::fs::{self, FileOpenMode, RawFile};
+use dotrs_pal::fs::{self, FileOpenMode, PalFileKind, RawFile};
 
+use super::buffered::{BufReader, Lines};
 use super::error::{IoError, IoErrorKind, IoResult};
-use super::path::AsPath;
-use super::traits::{AsyncRead, AsyncWrite, Read, Seek, SeekFrom, Write};
+use super::metadata::{
+    DirEntry, FileMetadata, WalkEntry, WalkOptions, metadata_str, read_dir_str,
+    symlink_metadata_str, walk_dir_str,
+};
+use super::path::{AsPath, Path, PathBuf};
+use super::traits::{AsyncRead, AsyncWrite, BufRead, Read, Seek, SeekFrom, Write};
+use crate::time::UtcDateTime;
 
 /// 同期・非同期の両方に対応したファイル型（スコープを抜けると自動でクローズ）
 pub struct File {
     inner: Arc<Mutex<RawFile>>,
 }
 
+fn open_str(path: &str, mode: FileOpenMode) -> IoResult<File> {
+    let raw = RawFile::open(path, mode).map_err(IoError::from_os_error)?;
+    Ok(File {
+        inner: Arc::new(Mutex::new(raw)),
+    })
+}
+
+fn write_all_bytes_str(path: &str, bytes: &[u8]) -> IoResult<()> {
+    let mut file = open_str(path, FileOpenMode::Create)?;
+    file.write_all(bytes)
+}
+
+fn append_all_bytes_str(path: &str, bytes: &[u8]) -> IoResult<()> {
+    let mut file = open_str(path, FileOpenMode::Append)?;
+    file.write_all(bytes)
+}
+
+fn read_all_lines_str(path: &str) -> IoResult<Vec<String>> {
+    let file = open_str(path, FileOpenMode::Read)?;
+    let mut lines = Vec::new();
+    for item in BufReader::new(file).lines() {
+        lines.push(item?);
+    }
+    Ok(lines)
+}
+
+fn encode_lines_bytes<I, S>(lines: I) -> Vec<u8>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let nl = dotrs_pal::env::NEW_LINE.as_bytes();
+    let mut out = Vec::new();
+    for line in lines {
+        out.extend_from_slice(line.as_ref().as_bytes());
+        out.extend_from_slice(nl);
+    }
+    out
+}
+
+async fn write_all_bytes_owned_async(path: PathBuf, bytes: Vec<u8>) -> IoResult<()> {
+    dotrs_async::Task::run(move || write_all_bytes_str(path.as_str(), &bytes)).await
+}
+
+fn create_file_symlink_str(target: &str, link: &str) -> IoResult<()> {
+    let is_dir = if Path::new(target).is_absolute() {
+        fs::is_dir(target)
+    } else if let Some(parent) = Path::new(link).parent()
+        && !parent.as_str().is_empty()
+    {
+        fs::is_dir(parent.join(target).as_str())
+    } else {
+        fs::is_dir(target)
+    };
+    fs::create_symlink(target, link, is_dir).map_err(IoError::from_os_error)
+}
+
 impl File {
     fn open_with_mode(path: impl AsPath, mode: FileOpenMode) -> IoResult<Self> {
-        let raw = RawFile::open(path.as_path().as_str(), mode).map_err(IoError::from_os_error)?;
-        Ok(Self {
-            inner: Arc::new(Mutex::new(raw)),
-        })
+        open_str(path.as_path().as_str(), mode)
     }
 
     /// 既存ファイルを読み取り専用で開きます。
@@ -56,14 +117,38 @@ impl File {
         Ok(self.len()? == 0)
     }
 
+    /// ファイルポインタ位置を変えずにファイル長を指定サイズへ切り詰め／拡張します。
+    pub fn set_len(&self, size: u64) -> IoResult<()> {
+        self.inner
+            .lock()
+            .set_len(size)
+            .map_err(IoError::from_os_error)
+    }
+
     pub fn sync_all(&self) -> IoResult<()> {
         self.inner.lock().flush().map_err(IoError::from_os_error)
     }
 
-    // --- .NET ライクな一括操作メソッド（同期） ---
+    // --- .NET ライクな一括操作・メタデータ・リンクメソッド（同期） ---
 
     pub fn exists(path: impl AsPath) -> bool {
         fs::is_file(path.as_path().as_str())
+    }
+
+    pub fn metadata(path: impl AsPath) -> IoResult<FileMetadata> {
+        metadata_str(path.as_path().as_str())
+    }
+
+    pub fn symlink_metadata(path: impl AsPath) -> IoResult<FileMetadata> {
+        symlink_metadata_str(path.as_path().as_str())
+    }
+
+    pub fn set_modified(path: impl AsPath, time: UtcDateTime) -> IoResult<()> {
+        fs::set_modified(path.as_path().as_str(), time.unix_nanos()).map_err(IoError::from_os_error)
+    }
+
+    pub fn set_readonly(path: impl AsPath, readonly: bool) -> IoResult<()> {
+        fs::set_readonly(path.as_path().as_str(), readonly).map_err(IoError::from_os_error)
     }
 
     pub fn read_all_bytes(path: impl AsPath) -> IoResult<Vec<u8>> {
@@ -85,17 +170,36 @@ impl File {
     }
 
     pub fn write_all_bytes(path: impl AsPath, bytes: &[u8]) -> IoResult<()> {
-        let mut file = Self::create(path)?;
-        file.write_all(bytes)
+        write_all_bytes_str(path.as_path().as_str(), bytes)
     }
 
     pub fn write_all_text(path: impl AsPath, text: &str) -> IoResult<()> {
-        Self::write_all_bytes(path, text.as_bytes())
+        write_all_bytes_str(path.as_path().as_str(), text.as_bytes())
+    }
+
+    pub fn append_all_bytes(path: impl AsPath, bytes: &[u8]) -> IoResult<()> {
+        append_all_bytes_str(path.as_path().as_str(), bytes)
     }
 
     pub fn append_all_text(path: impl AsPath, text: &str) -> IoResult<()> {
-        let mut file = Self::append(path)?;
-        file.write_all(text.as_bytes())
+        append_all_bytes_str(path.as_path().as_str(), text.as_bytes())
+    }
+
+    pub fn read_lines(path: impl AsPath) -> IoResult<Lines<BufReader<File>>> {
+        Ok(BufReader::new(Self::open(path)?).lines())
+    }
+
+    pub fn read_all_lines(path: impl AsPath) -> IoResult<Vec<String>> {
+        read_all_lines_str(path.as_path().as_str())
+    }
+
+    pub fn write_all_lines<I, S>(path: impl AsPath, lines: I) -> IoResult<()>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let bytes = encode_lines_bytes(lines);
+        write_all_bytes_str(path.as_path().as_str(), &bytes)
     }
 
     pub fn copy(from: impl AsPath, to: impl AsPath, overwrite: bool) -> IoResult<()> {
@@ -111,16 +215,31 @@ impl File {
         fs::delete_file(path.as_path().as_str()).map_err(IoError::from_os_error)
     }
 
+    pub fn create_hard_link(original: impl AsPath, link: impl AsPath) -> IoResult<()> {
+        fs::create_hard_link(original.as_path().as_str(), link.as_path().as_str())
+            .map_err(IoError::from_os_error)
+    }
+
+    pub fn create_symlink(target: impl AsPath, link: impl AsPath) -> IoResult<()> {
+        create_file_symlink_str(target.as_path().as_str(), link.as_path().as_str())
+    }
+
+    pub fn read_link(path: impl AsPath) -> IoResult<PathBuf> {
+        fs::read_link(path.as_path().as_str())
+            .map(PathBuf::from)
+            .map_err(IoError::from_os_error)
+    }
+
     // --- Task::run を活用した非同期ファイル操作メソッド ---
 
     pub async fn open_async(path: impl AsPath) -> IoResult<Self> {
         let owned = path.as_path().to_path_buf();
-        dotrs_async::Task::run(move || Self::open(&owned)).await
+        dotrs_async::Task::run(move || open_str(owned.as_str(), FileOpenMode::Read)).await
     }
 
     pub async fn create_async(path: impl AsPath) -> IoResult<Self> {
         let owned = path.as_path().to_path_buf();
-        dotrs_async::Task::run(move || Self::create(&owned)).await
+        dotrs_async::Task::run(move || open_str(owned.as_str(), FileOpenMode::Create)).await
     }
 
     pub async fn read_all_bytes_async(path: impl AsPath) -> IoResult<Vec<u8>> {
@@ -134,19 +253,40 @@ impl File {
     }
 
     pub async fn write_all_bytes_async(path: impl AsPath, bytes: &[u8]) -> IoResult<()> {
-        let owned_path = path.as_path().to_path_buf();
-        let owned_bytes = bytes.to_vec();
-        dotrs_async::Task::run(move || Self::write_all_bytes(&owned_path, &owned_bytes)).await
+        write_all_bytes_owned_async(path.as_path().to_path_buf(), bytes.to_vec()).await
     }
 
     pub async fn write_all_text_async(path: impl AsPath, text: &str) -> IoResult<()> {
-        Self::write_all_bytes_async(path, text.as_bytes()).await
+        write_all_bytes_owned_async(path.as_path().to_path_buf(), text.as_bytes().to_vec()).await
+    }
+
+    pub async fn append_all_bytes_async(path: impl AsPath, bytes: &[u8]) -> IoResult<()> {
+        let owned_path = path.as_path().to_path_buf();
+        let owned_bytes = bytes.to_vec();
+        dotrs_async::Task::run(move || append_all_bytes_str(owned_path.as_str(), &owned_bytes))
+            .await
     }
 
     pub async fn append_all_text_async(path: impl AsPath, text: &str) -> IoResult<()> {
+        Self::append_all_bytes_async(path, text.as_bytes()).await
+    }
+
+    pub async fn read_all_lines_async(path: impl AsPath) -> IoResult<Vec<String>> {
+        let owned = path.as_path().to_path_buf();
+        dotrs_async::Task::run(move || read_all_lines_str(owned.as_str())).await
+    }
+
+    pub fn write_all_lines_async<I, S>(
+        path: impl AsPath,
+        lines: I,
+    ) -> impl Future<Output = IoResult<()>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
         let owned_path = path.as_path().to_path_buf();
-        let owned_text = String::from(text);
-        dotrs_async::Task::run(move || Self::append_all_text(&owned_path, &owned_text)).await
+        let owned_bytes = encode_lines_bytes(lines);
+        write_all_bytes_owned_async(owned_path, owned_bytes)
     }
 }
 
@@ -230,6 +370,155 @@ impl AsyncWrite for File {
     }
 }
 
+fn create_dir_all_str(path: &str) -> IoResult<()> {
+    let p = Path::new(path);
+    if p.as_str().is_empty() || fs::is_dir(p.as_str()) {
+        return Ok(());
+    }
+    let mut missing = Vec::new();
+    let mut cur = p;
+    loop {
+        if cur.as_str().is_empty() || fs::is_dir(cur.as_str()) {
+            break;
+        }
+        missing.push(cur.to_path_buf());
+        match cur.parent() {
+            Some(parent) if !parent.as_str().is_empty() && parent != cur => cur = parent,
+            _ => break,
+        }
+    }
+    for dir in missing.into_iter().rev() {
+        match fs::create_dir(dir.as_str()) {
+            Ok(()) => {}
+            Err(_) if fs::is_dir(dir.as_str()) => {}
+            Err(code) => return Err(IoError::from_os_error(code)),
+        }
+    }
+    Ok(())
+}
+
+enum DeleteStep {
+    Enter(PathBuf),
+    RemoveDir(PathBuf),
+}
+
+fn delete_all_str(root: &str) -> IoResult<()> {
+    let meta = fs::symlink_metadata(root).map_err(IoError::from_os_error)?;
+    if meta.is_symlink || meta.kind == PalFileKind::Symlink {
+        return fs::remove_symlink(root).map_err(IoError::from_os_error);
+    }
+    if meta.kind != PalFileKind::Directory {
+        return fs::remove_dir(root).map_err(IoError::from_os_error);
+    }
+
+    let mut stack = vec![DeleteStep::Enter(PathBuf::from(root))];
+    while let Some(step) = stack.pop() {
+        match step {
+            DeleteStep::Enter(dir) => {
+                let entries = fs::read_dir(dir.as_str()).map_err(IoError::from_os_error)?;
+                stack.push(DeleteStep::RemoveDir(dir.clone()));
+                for entry in entries {
+                    let child = dir.as_path().join(&entry.name);
+                    if entry.is_symlink || entry.kind == PalFileKind::Symlink {
+                        fs::remove_symlink(child.as_str()).map_err(IoError::from_os_error)?;
+                    } else if entry.kind == PalFileKind::Directory {
+                        stack.push(DeleteStep::Enter(child));
+                    } else {
+                        fs::delete_file(child.as_str()).map_err(IoError::from_os_error)?;
+                    }
+                }
+            }
+            DeleteStep::RemoveDir(dir) => {
+                fs::remove_dir(dir.as_str()).map_err(IoError::from_os_error)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_target_for_cycle_check(to: &str) -> IoResult<PathBuf> {
+    let to_path = Path::new(to);
+    if to_path.as_str().is_empty() {
+        return Err(IoError::new(
+            IoErrorKind::InvalidInput,
+            "コピー先パスが空です",
+        ));
+    }
+    let abs = if to_path.is_absolute() {
+        to_path.to_path_buf()
+    } else {
+        let cwd = dotrs_pal::env::current_dir().map_err(IoError::from_os_error)?;
+        Path::new(&cwd).join(to_path)
+    };
+    let normalized = abs.normalize();
+    let mut cur = normalized.as_path();
+    let mut tail: Vec<String> = Vec::new();
+    loop {
+        if let Ok(canon) = fs::canonicalize(cur.as_str()) {
+            let mut resolved = PathBuf::from(canon);
+            for seg in tail.iter().rev() {
+                resolved.push(seg.as_str());
+            }
+            return Ok(resolved);
+        }
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(String::from(name));
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if parent.as_str().is_empty() || parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    Ok(normalized)
+}
+
+fn copy_all_str(from: &str, to: &str, overwrite: bool) -> IoResult<()> {
+    let src_meta = fs::metadata(from).map_err(IoError::from_os_error)?;
+    if src_meta.kind != PalFileKind::Directory {
+        return Err(IoError::new(
+            IoErrorKind::InvalidInput,
+            "コピー元がディレクトリではありません",
+        ));
+    }
+    let src_canon = Path::new(from).canonicalize()?;
+    let dst_resolved = resolve_target_for_cycle_check(to)?;
+    if dst_resolved.starts_with(&src_canon) {
+        return Err(IoError::new(
+            IoErrorKind::InvalidInput,
+            "コピー先ディレクトリにコピー元自身またはそのサブディレクトリは指定できません",
+        ));
+    }
+
+    let mut stack = vec![(PathBuf::from(from), PathBuf::from(to))];
+    while let Some((src_dir, dst_dir)) = stack.pop() {
+        create_dir_all_str(dst_dir.as_str())?;
+        let entries = fs::read_dir(src_dir.as_str()).map_err(IoError::from_os_error)?;
+        for entry in entries {
+            let src_child = src_dir.as_path().join(&entry.name);
+            let dst_child = dst_dir.as_path().join(&entry.name);
+            if entry.is_symlink || entry.kind == PalFileKind::Symlink {
+                let target = fs::read_link(src_child.as_str()).map_err(IoError::from_os_error)?;
+                let target_is_dir = fs::is_dir(src_child.as_str());
+                if overwrite && fs::symlink_metadata(dst_child.as_str()).is_ok() {
+                    let _ = fs::remove_symlink(dst_child.as_str());
+                }
+                fs::create_symlink(&target, dst_child.as_str(), target_is_dir)
+                    .map_err(IoError::from_os_error)?;
+            } else if entry.kind == PalFileKind::Directory {
+                stack.push((src_child, dst_child));
+            } else {
+                fs::copy_file(src_child.as_str(), dst_child.as_str(), overwrite)
+                    .map_err(IoError::from_os_error)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// ディレクトリ操作（.NET の System.IO.Directory に相当）
 pub struct Directory;
 
@@ -244,24 +533,44 @@ impl Directory {
 
     /// 親ディレクトリも含めて再帰的に作成します（既に存在する場合は正常終了）。
     pub fn create_all(path: impl AsPath) -> IoResult<()> {
-        let p = path.as_path();
-        if p.as_str().is_empty() || Self::exists(p) {
-            return Ok(());
-        }
-        if let Some(parent) = p.parent()
-            && !parent.as_str().is_empty()
-            && !Self::exists(parent)
-        {
-            Self::create_all(parent)?;
-        }
-        match fs::create_dir(p.as_str()) {
-            Ok(()) => Ok(()),
-            Err(_) if Self::exists(p) => Ok(()),
-            Err(code) => Err(IoError::from_os_error(code)),
-        }
+        create_dir_all_str(path.as_path().as_str())
     }
 
     pub fn delete(path: impl AsPath) -> IoResult<()> {
         fs::remove_dir(path.as_path().as_str()).map_err(IoError::from_os_error)
+    }
+
+    /// 指定ディレクトリ直下のエントリ一覧を取得します。
+    pub fn read_dir(path: impl AsPath) -> IoResult<Vec<DirEntry>> {
+        read_dir_str(path.as_path().as_str())
+    }
+
+    /// 既定オプション（非追従・最大深さ 256）でディレクトリ配下を非再帰走査します。
+    pub fn walk_dir(path: impl AsPath) -> IoResult<Vec<WalkEntry>> {
+        walk_dir_str(path.as_path().as_str(), WalkOptions::default())
+    }
+
+    /// 指定オプションでディレクトリ配下を非再帰走査します。
+    pub fn walk_dir_with_options(
+        path: impl AsPath,
+        options: WalkOptions,
+    ) -> IoResult<Vec<WalkEntry>> {
+        walk_dir_str(path.as_path().as_str(), options)
+    }
+
+    /// 非空ディレクトリを非再帰で削除します（リンク先本体は保護しリンク自体のみ削除）。
+    pub fn delete_all(path: impl AsPath) -> IoResult<()> {
+        delete_all_str(path.as_path().as_str())
+    }
+
+    /// ディレクトリ階層を非再帰でコピーします（自己サブディレクトリへの複製は拒否）。
+    pub fn copy_all(from: impl AsPath, to: impl AsPath, overwrite: bool) -> IoResult<()> {
+        copy_all_str(from.as_path().as_str(), to.as_path().as_str(), overwrite)
+    }
+
+    /// ディレクトリ向けシンボリックリンクを作成します。
+    pub fn create_symlink(target: impl AsPath, link: impl AsPath) -> IoResult<()> {
+        fs::create_symlink(target.as_path().as_str(), link.as_path().as_str(), true)
+            .map_err(IoError::from_os_error)
     }
 }
