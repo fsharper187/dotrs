@@ -69,9 +69,8 @@ fn parse_ucm_uni(token: &str, name: &str, line_no: usize) -> Result<u16, String>
             "{name} {line_no} 行目の Unicode 列が <UXXXX> 形式ではありません: {token}"
         ));
     };
-    let val = u32::from_str_radix(inner, 16).map_err(|_| {
-        format!("{name} {line_no} 行目の Unicode 16進数が不正です: {token}")
-    })?;
+    let val = u32::from_str_radix(inner, 16)
+        .map_err(|_| format!("{name} {line_no} 行目の Unicode 16進数が不正です: {token}"))?;
     if val > 0xFFFF || (0xD800..=0xDFFF).contains(&val) {
         return Err(format!(
             "{name} {line_no} 行目に BMP 外またはサロゲートの文字があります: {token}"
@@ -85,7 +84,10 @@ fn parse_ucm_bytes(token: &str, name: &str, line_no: usize) -> Result<UcmBytes, 
     let mut buf = [0u8; 4];
     let mut count = 0usize;
     while !rest.is_empty() {
-        let Some(after_prefix) = rest.strip_prefix("\\x").or_else(|| rest.strip_prefix("\\X")) else {
+        let Some(after_prefix) = rest
+            .strip_prefix("\\x")
+            .or_else(|| rest.strip_prefix("\\X"))
+        else {
             return Err(format!(
                 "{name} {line_no} 行目のバイト列形式が不正です: {token}"
             ));
@@ -95,9 +97,8 @@ fn parse_ucm_bytes(token: &str, name: &str, line_no: usize) -> Result<UcmBytes, 
                 "{name} {line_no} 行目のバイト列が短すぎます: {token}"
             ));
         };
-        let b = u8::from_str_radix(hex, 16).map_err(|_| {
-            format!("{name} {line_no} 行目のバイト 16進数が不正です: {token}")
-        })?;
+        let b = u8::from_str_radix(hex, 16)
+            .map_err(|_| format!("{name} {line_no} 行目のバイト 16進数が不正です: {token}"))?;
         let Some(slot) = buf.get_mut(count) else {
             return Err(format!(
                 "{name} {line_no} 行目に 3 バイト以上のシーケンスがあります: {token}"
@@ -140,7 +141,9 @@ fn parse_ucm(text: &str, name: &str) -> Result<(Vec<UcmEntry>, Vec<UcmEntry>), S
         }
 
         let Some(bar_pos) = line.rfind('|') else {
-            return Err(format!("{name} {line_no} 行目に精度タグ (|0..|3) がありません: {line}"));
+            return Err(format!(
+                "{name} {line_no} 行目に精度タグ (|0..|3) がありません: {line}"
+            ));
         };
         let left = line.get(..bar_pos).unwrap_or("").trim();
         let prec_str = line.get(bar_pos + 1..).unwrap_or("").trim();
@@ -158,7 +161,9 @@ fn parse_ucm(text: &str, name: &str) -> Result<(Vec<UcmEntry>, Vec<UcmEntry>), S
 
         let mut cols = left.split_whitespace();
         let Some(uni_tok) = cols.next() else {
-            return Err(format!("{name} {line_no} 行目の Unicode 列が欠落しています"));
+            return Err(format!(
+                "{name} {line_no} 行目の Unicode 列が欠落しています"
+            ));
         };
         let Some(bytes_tok) = cols.next() else {
             return Err(format!("{name} {line_no} 行目のバイト列が欠落しています"));
@@ -175,7 +180,9 @@ fn parse_ucm(text: &str, name: &str) -> Result<(Vec<UcmEntry>, Vec<UcmEntry>), S
             }
             UcmBytes::Dbcs(b1, b2) => {
                 if uni == 0 {
-                    return Err(format!("{name} {line_no} 行目の DBCS が U+0000 へマップされています"));
+                    return Err(format!(
+                        "{name} {line_no} 行目の DBCS が U+0000 へマップされています"
+                    ));
                 }
                 let valid = (b1 == 0x40 && b2 == 0x40)
                     || ((0x41..=0xFE).contains(&b1) && (0x41..=0xFE).contains(&b2));
@@ -200,7 +207,9 @@ fn parse_ucm(text: &str, name: &str) -> Result<(Vec<UcmEntry>, Vec<UcmEntry>), S
     }
 
     if entries.is_empty() {
-        return Err(format!("{name} から有効な CHARMAP エントリが読み込めませんでした"));
+        return Err(format!(
+            "{name} から有効な CHARMAP エントリが読み込めませんでした"
+        ));
     }
     Ok((entries, subchars))
 }
@@ -367,7 +376,11 @@ fn lookup_page(l1: &[u8; 256], pages: &[EncPage], u: u16) -> u16 {
 }
 
 fn sim_decode_sbcs(t: &EbcdicTables, is_cp939: bool, b: u8) -> Option<u16> {
-    let dec = if is_cp939 { &t.cp1027_dec } else { &t.cp290_dec };
+    let dec = if is_cp939 {
+        &t.cp1027_dec
+    } else {
+        &t.cp290_dec
+    };
     let v = dec.get(b as usize).copied().unwrap_or(SBCS_UNDEF);
     if v == SBCS_UNDEF { None } else { Some(v) }
 }
@@ -468,7 +481,10 @@ fn verify_variant_entries(
                         if sim_decode_sbcs(t, is_cp939, b) != Some(e.uni)
                             || sim_encode_sbcs(t, is_cp939, e.uni, false) != Some(b)
                         {
-                            return Err(format!("{name}: SBCS |0 往復不一致 0x{b:02X} <-> U+{:04X}", e.uni));
+                            return Err(format!(
+                                "{name}: SBCS |0 往復不一致 0x{b:02X} <-> U+{:04X}",
+                                e.uni
+                            ));
                         }
                     }
                     UcmBytes::Dbcs(b1, b2) => {
@@ -488,7 +504,9 @@ fn verify_variant_entries(
                 let got = sim_encode_any(t, is_cp939, e.uni, true);
                 let ok_first = match (got, e.bytes) {
                     (Some(UcmBytes::Sbcs(gb)), UcmBytes::Sbcs(eb)) => gb == eb,
-                    (Some(UcmBytes::Dbcs(gb1, gb2)), UcmBytes::Dbcs(eb1, eb2)) => gb1 == eb1 && gb2 == eb2,
+                    (Some(UcmBytes::Dbcs(gb1, gb2)), UcmBytes::Dbcs(eb1, eb2)) => {
+                        gb1 == eb1 && gb2 == eb2
+                    }
                     _ => true, // 既に |0 等でエンコード済みの場合も許容し、下で冪等性検査
                 };
                 if !ok_first && raw.sbcs_enc.get(e.uni as usize).copied().unwrap_or(0) == 0 {
@@ -502,7 +520,10 @@ fn verify_variant_entries(
                     }
                 }
                 let Some(enc_bytes) = got else {
-                    return Err(format!("{name}: |1 文字 U+{:04X} がエンコード不能です", e.uni));
+                    return Err(format!(
+                        "{name}: |1 文字 U+{:04X} がエンコード不能です",
+                        e.uni
+                    ));
                 };
                 let dec_u = match enc_bytes {
                     UcmBytes::Sbcs(b) => sim_decode_sbcs(t, is_cp939, b),
@@ -518,7 +539,10 @@ fn verify_variant_entries(
                     _ => false,
                 };
                 if !idem {
-                    return Err(format!("{name}: |1 冪等性検証に失敗しました U+{:04X}", e.uni));
+                    return Err(format!(
+                        "{name}: |1 冪等性検証に失敗しました U+{:04X}",
+                        e.uni
+                    ));
                 }
             }
             3 => {
@@ -547,8 +571,12 @@ fn verify_variant_entries(
     // 3. |2 (Subchar) 除外検証
     for &s in subchars {
         let has_rt_dec = match s.bytes {
-            UcmBytes::Sbcs(b) => entries.iter().any(|e| matches!(e.bytes, UcmBytes::Sbcs(eb) if eb == b)),
-            UcmBytes::Dbcs(b1, b2) => entries.iter().any(|e| matches!(e.bytes, UcmBytes::Dbcs(eb1, eb2) if eb1 == b1 && eb2 == b2)),
+            UcmBytes::Sbcs(b) => entries
+                .iter()
+                .any(|e| matches!(e.bytes, UcmBytes::Sbcs(eb) if eb == b)),
+            UcmBytes::Dbcs(b1, b2) => entries
+                .iter()
+                .any(|e| matches!(e.bytes, UcmBytes::Dbcs(eb1, eb2) if eb1 == b1 && eb2 == b2)),
         };
         if !has_rt_dec {
             let dec = match s.bytes {
@@ -559,8 +587,13 @@ fn verify_variant_entries(
                 return Err(format!("{name}: |2 専用コードが誤登録されています"));
             }
         }
-        if !entries.iter().any(|e| e.uni == s.uni) && sim_encode_any(t, is_cp939, s.uni, true).is_some() {
-            return Err(format!("{name}: |2 専用文字 U+{:04X} が誤登録されています", s.uni));
+        if !entries.iter().any(|e| e.uni == s.uni)
+            && sim_encode_any(t, is_cp939, s.uni, true).is_some()
+        {
+            return Err(format!(
+                "{name}: |2 専用文字 U+{:04X} が誤登録されています",
+                s.uni
+            ));
         }
     }
 
@@ -649,19 +682,25 @@ fn verify_os_ebcdic(t: &EbcdicTables) -> Result<(), String> {
         run_linux_iconv("IBM930", "UTF-8", &bytes_930),
         run_linux_iconv("IBM939", "UTF-8", &bytes_939),
     ) {
-        if dec_930.as_slice() != sample.as_bytes()
-            || dec_939.as_slice() != sample.as_bytes()
-        {
-            return Err(String::from("Linux iconv (IBM930/IBM939 -> UTF-8) 突合が不一致です"));
+        if dec_930.as_slice() != sample.as_bytes() || dec_939.as_slice() != sample.as_bytes() {
+            return Err(String::from(
+                "Linux iconv (IBM930/IBM939 -> UTF-8) 突合が不一致です",
+            ));
         }
         let Some(enc_930) = run_linux_iconv("UTF-8", "IBM930", sample.as_bytes()) else {
-            return Err(String::from("Linux iconv (UTF-8 -> IBM930) の実行に失敗しました"));
+            return Err(String::from(
+                "Linux iconv (UTF-8 -> IBM930) の実行に失敗しました",
+            ));
         };
         let Some(enc_939) = run_linux_iconv("UTF-8", "IBM939", sample.as_bytes()) else {
-            return Err(String::from("Linux iconv (UTF-8 -> IBM939) の実行に失敗しました"));
+            return Err(String::from(
+                "Linux iconv (UTF-8 -> IBM939) の実行に失敗しました",
+            ));
         };
         if enc_930 != bytes_930 || enc_939 != bytes_939 {
-            return Err(String::from("Linux iconv (UTF-8 -> IBM930/IBM939) バイト列突合が不一致です"));
+            return Err(String::from(
+                "Linux iconv (UTF-8 -> IBM930/IBM939) バイト列突合が不一致です",
+            ));
         }
         Console::write_line("OS 突合完了: Linux iconv (IBM930/IBM939) 双方向と 100% 一致しました");
     } else {

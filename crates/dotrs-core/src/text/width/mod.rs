@@ -102,11 +102,7 @@ pub fn display_width_with(text: &str, ambiguous: AmbiguousWidth) -> usize {
 ///
 /// 全角文字の途中分断を防ぎ、既に出力された文字の直後に続くゼロ幅結合文字・
 /// 異体字セレクタは切り離さずに含めます。
-pub fn truncate_by_width(
-    text: &str,
-    max_columns: usize,
-    ambiguous: AmbiguousWidth,
-) -> &str {
+pub fn truncate_by_width(text: &str, max_columns: usize, ambiguous: AmbiguousWidth) -> &str {
     if max_columns == 0 || text.is_empty() {
         return "";
     }

@@ -63,11 +63,7 @@ impl fmt::Display for CsvError {
             CsvErrorKind::Io(err) => write!(f, "CSV I/O エラー: {err}"),
         }?;
         if self.record_number > 0 || self.line > 0 {
-            write!(
-                f,
-                " (record {}, line {})",
-                self.record_number, self.line
-            )?;
+            write!(f, " (record {}, line {})", self.record_number, self.line)?;
         }
         Ok(())
     }
@@ -346,7 +342,9 @@ impl CsvReaderCore {
         record_num: usize,
     ) -> Result<(), CsvError> {
         self.pos = self.pos.saturating_add(1);
-        if b == b'\r' && self.fill_buf(reader, record_num)? && self.buf.get(self.pos) == Some(&b'\n')
+        if b == b'\r'
+            && self.fill_buf(reader, record_num)?
+            && self.buf.get(self.pos) == Some(&b'\n')
         {
             self.pos = self.pos.saturating_add(1);
         }
@@ -609,8 +607,7 @@ impl<R: Read> CsvReader<R> {
     /// 既存 `CsvRecord` バッファを再利用して 1 レコード読み取ります（省アロケーション）。
     pub fn read_record_into(&mut self, record: &mut CsvRecord) -> Result<bool, CsvError> {
         self.core.ensure_headers_loaded(&mut self.reader)?;
-        self.core
-            .read_raw_record(&mut self.reader, record, false)
+        self.core.read_raw_record(&mut self.reader, record, false)
     }
 
     /// 残りのすべてのレコードを読み取ります。

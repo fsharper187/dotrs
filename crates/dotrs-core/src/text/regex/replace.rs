@@ -165,12 +165,7 @@ pub(super) fn split_impl<'t>(regex: &Regex, input: &'t str, max_parts: usize) ->
     parts
 }
 
-fn append_template(
-    out: &mut String,
-    parts: &[ReplPart<'_>],
-    input: &str,
-    m: &RegexMatch<'_>,
-) {
+fn append_template(out: &mut String, parts: &[ReplPart<'_>], input: &str, m: &RegexMatch<'_>) {
     for part in parts {
         match part {
             ReplPart::Literal(lit) => out.push_str(lit),

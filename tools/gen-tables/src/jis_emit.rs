@@ -54,13 +54,17 @@ fn emit_jis_dec(t: &JisTables) -> String {
     push_u16_grid(&mut out, &t.nec_row13_dec, 16, "    ");
     out.push_str("];\n\n");
 
-    out.push_str("/// CP932 89〜92区 (NEC 選定 IBM 拡張: 0xED40..=0xEEFC, ptr 8272..=8647) デコード表\n");
+    out.push_str(
+        "/// CP932 89〜92区 (NEC 選定 IBM 拡張: 0xED40..=0xEEFC, ptr 8272..=8647) デコード表\n",
+    );
     out.push_str("#[rustfmt::skip]\n");
     out.push_str("pub(super) static CP932_NEC_IBM_DEC: [u16; 376] = [\n");
     push_u16_grid(&mut out, &t.nec_ibm_dec, 24, "    ");
     out.push_str("];\n\n");
 
-    out.push_str("/// CP932 115〜119区 (IBM 拡張: 0xFA40..=0xFC4B, ptr 10716..=11103) デコード表\n");
+    out.push_str(
+        "/// CP932 115〜119区 (IBM 拡張: 0xFA40..=0xFC4B, ptr 10716..=11103) デコード表\n",
+    );
     out.push_str("#[rustfmt::skip]\n");
     out.push_str("pub(super) static CP932_IBM_EXT_DEC: [u16; 388] = [\n");
     push_u16_grid(&mut out, &t.ibm_ext_dec, 24, "    ");
@@ -73,7 +77,10 @@ fn emit_jis_dec(t: &JisTables) -> String {
     out.push_str("];\n\n");
 
     let row_count = t.jis0212_rows.len();
-    let _ = writeln!(out, "/// JIS X 0212 有効区 ({row_count} 区 x 94 点) デコード表");
+    let _ = writeln!(
+        out,
+        "/// JIS X 0212 有効区 ({row_count} 区 x 94 点) デコード表"
+    );
     out.push_str("#[rustfmt::skip]\n");
     let _ = writeln!(
         out,
@@ -100,7 +107,10 @@ fn emit_jis_enc_lo(t: &JisTables) -> String {
     out.push_str("];\n\n");
 
     let lo_count = t.lo_pages.len();
-    let _ = writeln!(out, "pub(super) const JIS_ENC_LO_COUNT: usize = {lo_count};\n");
+    let _ = writeln!(
+        out,
+        "pub(super) const JIS_ENC_LO_COUNT: usize = {lo_count};\n"
+    );
     let _ = writeln!(
         out,
         "/// Unicode BMP 前半有効ページ ({lo_count} ページ) → JIS/CP932 エンコード 2 段表"

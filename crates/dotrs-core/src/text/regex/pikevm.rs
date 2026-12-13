@@ -86,14 +86,19 @@ pub(super) fn is_match_at(
     search_start: usize,
 ) -> bool {
     let mut guard = ScratchGuard::acquire(pool);
-    search_slots(program, prefilter, &mut guard.scratch, input, search_start, false, true)
+    search_slots(
+        program,
+        prefilter,
+        &mut guard.scratch,
+        input,
+        search_start,
+        false,
+        true,
+    )
 }
 
 /// 最初の一致とその全キャプチャグループを取得します。
-pub(super) fn find_first_match<'t>(
-    regex: &Regex,
-    input: &'t str,
-) -> Option<RegexMatch<'t>> {
+pub(super) fn find_first_match<'t>(regex: &Regex, input: &'t str) -> Option<RegexMatch<'t>> {
     let mut guard = ScratchGuard::acquire(&regex.pool);
     if !search_slots(
         &regex.program,

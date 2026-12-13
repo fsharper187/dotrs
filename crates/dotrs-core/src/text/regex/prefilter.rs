@@ -71,7 +71,9 @@ fn is_anchored_start(expr: &Expr) -> bool {
         Expr::Anchor(AnchorKind::StartText) => true,
         Expr::Capture { inner, .. } => is_anchored_start(inner),
         Expr::Repeat { inner, min, .. } if *min >= 1 => is_anchored_start(inner),
-        Expr::Alternation(branches) => !branches.is_empty() && branches.iter().all(is_anchored_start),
+        Expr::Alternation(branches) => {
+            !branches.is_empty() && branches.iter().all(is_anchored_start)
+        }
         Expr::Concat(items) => {
             for item in items {
                 if is_anchored_start(item) {
@@ -93,10 +95,7 @@ fn is_zero_width_prefix(expr: &Expr) -> bool {
         Expr::Capture { inner, .. } => is_zero_width_prefix(inner),
         Expr::Concat(items) => items.iter().all(is_zero_width_prefix),
         Expr::Repeat {
-            inner,
-            min,
-            max,
-            ..
+            inner, min, max, ..
         } => (*min == 0 && *max == Some(0)) || is_zero_width_prefix(inner),
         _ => false,
     }

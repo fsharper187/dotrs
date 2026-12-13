@@ -1,7 +1,8 @@
-use super::tables::{
-    decode_cp932_pointer, decode_jis0208, decode_jis0212, encode_jis0208_kuten, sjis_pair_to_pointer,
-};
 use super::Encoding;
+use super::tables::{
+    decode_cp932_pointer, decode_jis0208, decode_jis0212, encode_jis0208_kuten,
+    sjis_pair_to_pointer,
+};
 
 /// 文字コード自動推定の詳細結果
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

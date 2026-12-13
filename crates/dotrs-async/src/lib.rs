@@ -4,12 +4,18 @@
 
 extern crate alloc;
 
+mod channels;
 mod combinators;
 mod periodic;
 mod pool;
 mod sync;
 mod timer;
 
+pub use channels::{
+    BoundedChannelFullMode, BoundedChannelOptions, CancellableRecvFuture, CancellableSendFuture,
+    Channel, ChannelReceiver, ChannelRecvError, ChannelSendError, ChannelSender, RecvFuture,
+    SendFuture,
+};
 pub use combinators::{
     Either2, TimeoutError, TimeoutTask, WhenAllVec, WhenAny2, WhenAnyVec, YieldNow,
 };
@@ -19,6 +25,14 @@ pub use sync::{
     CancellableAcquireFuture, CancellableAsyncMutexLockFuture, CancellableOwnedAcquireFuture,
     OwnedAcquireFuture, OwnedSemaphorePermit, SemaphorePermit,
 };
+
+pub mod Channels {
+    pub use crate::channels::{
+        BoundedChannelFullMode, BoundedChannelOptions, CancellableRecvFuture,
+        CancellableSendFuture, Channel, ChannelReceiver, ChannelRecvError, ChannelSendError,
+        ChannelSender, RecvFuture, SendFuture,
+    };
+}
 
 use alloc::boxed::Box;
 use alloc::sync::{Arc, Weak};

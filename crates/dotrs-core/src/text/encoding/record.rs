@@ -58,7 +58,13 @@ const fn inv_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    EncodingError::new(EncodingErrorKind::InvalidByteSequence, encoding, offset, length, msg)
+    EncodingError::new(
+        EncodingErrorKind::InvalidByteSequence,
+        encoding,
+        offset,
+        length,
+        msg,
+    )
 }
 
 #[inline]
@@ -68,7 +74,13 @@ const fn eof_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    EncodingError::new(EncodingErrorKind::UnexpectedEof, encoding, offset, length, msg)
+    EncodingError::new(
+        EncodingErrorKind::UnexpectedEof,
+        encoding,
+        offset,
+        length,
+        msg,
+    )
 }
 
 #[inline]
@@ -78,13 +90,23 @@ const fn undef_err(
     length: usize,
     msg: &'static str,
 ) -> EncodingError {
-    EncodingError::new(EncodingErrorKind::UndefinedCode, encoding, offset, length, msg)
+    EncodingError::new(
+        EncodingErrorKind::UndefinedCode,
+        encoding,
+        offset,
+        length,
+        msg,
+    )
 }
 
 impl Encoding {
     /// 既にエンコード済みのバイト列から、`max_bytes` 以内で文字境界・シフト整合性を保った
     /// 最大の「そのまま切り取れるバイト長」を返します。
-    pub fn valid_truncate_len(&self, bytes: &[u8], max_bytes: usize) -> Result<usize, EncodingError> {
+    pub fn valid_truncate_len(
+        &self,
+        bytes: &[u8],
+        max_bytes: usize,
+    ) -> Result<usize, EncodingError> {
         Ok(scan_truncate(*self, bytes, max_bytes)?.valid_len)
     }
 
@@ -127,7 +149,9 @@ impl Encoding {
         let rem = byte_len.saturating_sub(body.len());
         let mut pad_bytes = Vec::with_capacity(rem);
         build_pad_bytes(*self, rem, pad, true, &mut pad_bytes)?;
-        Ok(combine_fixed_field(*self, &body, &pad_bytes, direction, byte_len))
+        Ok(combine_fixed_field(
+            *self, &body, &pad_bytes, direction, byte_len,
+        ))
     }
 
     /// `encode_fixed_field` の Lossy 版（マッピング不可文字は代替文字へフォールバック）。
@@ -235,7 +259,12 @@ fn scan_ascii(
     let limit = max_bytes.min(bytes.len());
     for (idx, &b) in bytes.get(..limit).unwrap_or(&[]).iter().enumerate() {
         if b > 0x7F {
-            return Err(inv_err(encoding, idx, 1, "ASCII 範囲外のバイトが含まれています"));
+            return Err(inv_err(
+                encoding,
+                idx,
+                1,
+                "ASCII 範囲外のバイトが含まれています",
+            ));
         }
     }
     Ok(TruncateScan::plain(limit))
@@ -309,33 +338,63 @@ fn scan_utf16(
     while cursor < even_max && cursor < bytes.len() {
         let rem = bytes.len().saturating_sub(cursor);
         if rem == 1 {
-            return Err(eof_err(encoding, cursor, 1, "UTF-16 バイト列が 1 バイト不足して終了しています"));
+            return Err(eof_err(
+                encoding,
+                cursor,
+                1,
+                "UTF-16 バイト列が 1 バイト不足して終了しています",
+            ));
         }
         let u1 = read_u16(bytes, cursor, little_endian).unwrap_or(0);
         if (0xD800..=0xDBFF).contains(&u1) {
             if rem == 2 {
-                return Err(eof_err(encoding, cursor, 2, "UTF-16 上位サロゲートの後続が不足しています"));
+                return Err(eof_err(
+                    encoding,
+                    cursor,
+                    2,
+                    "UTF-16 上位サロゲートの後続が不足しています",
+                ));
             }
             if rem == 3 {
-                return Err(inv_err(encoding, cursor, 2, "UTF-16 孤立した上位サロゲートが含まれています"));
+                return Err(inv_err(
+                    encoding,
+                    cursor,
+                    2,
+                    "UTF-16 孤立した上位サロゲートが含まれています",
+                ));
             }
             let u2 = read_u16(bytes, cursor.saturating_add(2), little_endian).unwrap_or(0);
             if !(0xDC00..=0xDFFF).contains(&u2) {
-                return Err(inv_err(encoding, cursor, 2, "UTF-16 孤立した上位サロゲートが含まれています"));
+                return Err(inv_err(
+                    encoding,
+                    cursor,
+                    2,
+                    "UTF-16 孤立した上位サロゲートが含まれています",
+                ));
             }
             if cursor.saturating_add(4) > even_max {
                 break;
             }
             cursor = cursor.saturating_add(4);
         } else if (0xDC00..=0xDFFF).contains(&u1) {
-            return Err(inv_err(encoding, cursor, 2, "UTF-16 孤立した下位サロゲートが含まれています"));
+            return Err(inv_err(
+                encoding,
+                cursor,
+                2,
+                "UTF-16 孤立した下位サロゲートが含まれています",
+            ));
         } else {
             cursor = cursor.saturating_add(2);
         }
     }
 
     if cursor == bytes.len().saturating_sub(1) && cursor < even_max {
-        return Err(eof_err(encoding, cursor, 1, "UTF-16 バイト列が 1 バイト不足して終了しています"));
+        return Err(eof_err(
+            encoding,
+            cursor,
+            1,
+            "UTF-16 バイト列が 1 バイト不足して終了しています",
+        ));
     }
 
     Ok(TruncateScan::plain(cursor))
@@ -352,7 +411,12 @@ fn scan_utf32(
     while cursor < aligned_max && cursor < bytes.len() {
         let rem = bytes.len().saturating_sub(cursor);
         if rem < 4 {
-            return Err(eof_err(encoding, cursor, rem, "UTF-32 バイト列が 4 バイト境界で終了していません"));
+            return Err(eof_err(
+                encoding,
+                cursor,
+                rem,
+                "UTF-32 バイト列が 4 バイト境界で終了していません",
+            ));
         }
         let next = cursor.saturating_add(4);
         let slice = bytes.get(cursor..next).unwrap_or(&[]);
@@ -366,14 +430,24 @@ fn scan_utf32(
             u32::MAX
         };
         if char::from_u32(cp).is_none() {
-            return Err(inv_err(encoding, cursor, 4, "UTF-32 スカラー値が有効範囲外またはサロゲートです"));
+            return Err(inv_err(
+                encoding,
+                cursor,
+                4,
+                "UTF-32 スカラー値が有効範囲外またはサロゲートです",
+            ));
         }
         cursor = next;
     }
 
     let rem = bytes.len().saturating_sub(cursor);
     if rem > 0 && rem < 4 && cursor < aligned_max {
-        return Err(eof_err(encoding, cursor, rem, "UTF-32 バイト列が 4 バイト境界で終了していません"));
+        return Err(eof_err(
+            encoding,
+            cursor,
+            rem,
+            "UTF-32 バイト列が 4 バイト境界で終了していません",
+        ));
     }
 
     Ok(TruncateScan::plain(cursor))
@@ -390,14 +464,29 @@ fn scan_shift_jis(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encodi
         }
         if (0x81..=0x9F).contains(&b1) || (0xE0..=0xFC).contains(&b1) {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                return Err(eof_err(enc, cursor, 1, "Shift_JIS (CP932) 2 バイト文字の後続バイトが不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    1,
+                    "Shift_JIS (CP932) 2 バイト文字の後続バイトが不足しています",
+                ));
             };
             let Some(ptr) = sjis_pair_to_pointer(b1, b2) else {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
-                return Err(inv_err(enc, cursor, bad_len, "Shift_JIS (CP932) の 2 バイト目として不正なバイトです"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "Shift_JIS (CP932) の 2 バイト目として不正なバイトです",
+                ));
             };
             if decode_cp932_pointer(ptr).is_none() {
-                return Err(undef_err(enc, cursor, 2, "Shift_JIS (CP932) の未定義コード領域です"));
+                return Err(undef_err(
+                    enc,
+                    cursor,
+                    2,
+                    "Shift_JIS (CP932) の未定義コード領域です",
+                ));
             }
             if cursor.saturating_add(2) > max_bytes {
                 break;
@@ -405,7 +494,12 @@ fn scan_shift_jis(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encodi
             cursor = cursor.saturating_add(2);
             continue;
         }
-        return Err(inv_err(enc, cursor, 1, "Shift_JIS (CP932) の先行バイトとして不正なバイトです"));
+        return Err(inv_err(
+            enc,
+            cursor,
+            1,
+            "Shift_JIS (CP932) の先行バイトとして不正なバイトです",
+        ));
     }
 
     Ok(TruncateScan::plain(cursor))
@@ -422,11 +516,21 @@ fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingE
         }
         if b1 == 0x8E {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                return Err(eof_err(enc, cursor, 1, "EUC-JP 半角カナ (0x8E) の後続バイトが不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    1,
+                    "EUC-JP 半角カナ (0x8E) の後続バイトが不足しています",
+                ));
             };
             if !(0xA1..=0xDF).contains(&b2) {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
-                return Err(inv_err(enc, cursor, bad_len, "EUC-JP 半角カナの後続バイトが不正です"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "EUC-JP 半角カナの後続バイトが不正です",
+                ));
             }
             if cursor.saturating_add(2) > max_bytes {
                 break;
@@ -436,21 +540,46 @@ fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingE
         }
         if b1 == 0x8F {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                return Err(eof_err(enc, cursor, 1, "EUC-JP 補助漢字 (0x8F) の後続バイトが不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    1,
+                    "EUC-JP 補助漢字 (0x8F) の後続バイトが不足しています",
+                ));
             };
             if !(0xA1..=0xFE).contains(&b2) {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
-                return Err(inv_err(enc, cursor, bad_len, "EUC-JP 補助漢字の 2 バイト目が不正です"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "EUC-JP 補助漢字の 2 バイト目が不正です",
+                ));
             }
             let Some(&b3) = bytes.get(cursor.saturating_add(2)) else {
-                return Err(eof_err(enc, cursor, 2, "EUC-JP 補助漢字 (0x8F) の 3 バイト目が不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    2,
+                    "EUC-JP 補助漢字 (0x8F) の 3 バイト目が不足しています",
+                ));
             };
             if !(0xA1..=0xFE).contains(&b3) {
                 let bad_len = if b3 <= 0x7F { 2 } else { 3 };
-                return Err(inv_err(enc, cursor, bad_len, "EUC-JP 補助漢字の 3 バイト目が不正です"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "EUC-JP 補助漢字の 3 バイト目が不正です",
+                ));
             }
             if decode_jis0212(b2 - 0xA0, b3 - 0xA0).is_none() {
-                return Err(undef_err(enc, cursor, 3, "EUC-JP (JIS X 0212) の未定義コード領域です"));
+                return Err(undef_err(
+                    enc,
+                    cursor,
+                    3,
+                    "EUC-JP (JIS X 0212) の未定義コード領域です",
+                ));
             }
             if cursor.saturating_add(3) > max_bytes {
                 break;
@@ -460,14 +589,29 @@ fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingE
         }
         if (0xA1..=0xFE).contains(&b1) {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                return Err(eof_err(enc, cursor, 1, "EUC-JP 2 バイト文字の後続バイトが不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    1,
+                    "EUC-JP 2 バイト文字の後続バイトが不足しています",
+                ));
             };
             if !(0xA1..=0xFE).contains(&b2) {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
-                return Err(inv_err(enc, cursor, bad_len, "EUC-JP 2 バイト目の範囲が不正です"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "EUC-JP 2 バイト目の範囲が不正です",
+                ));
             }
             if decode_jis0208(b1 - 0xA0, b2 - 0xA0).is_none() {
-                return Err(undef_err(enc, cursor, 2, "EUC-JP (JIS X 0208) の未定義コード領域です"));
+                return Err(undef_err(
+                    enc,
+                    cursor,
+                    2,
+                    "EUC-JP (JIS X 0208) の未定義コード領域です",
+                ));
             }
             if cursor.saturating_add(2) > max_bytes {
                 break;
@@ -475,7 +619,12 @@ fn scan_euc_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, EncodingE
             cursor = cursor.saturating_add(2);
             continue;
         }
-        return Err(inv_err(enc, cursor, 1, "EUC-JP の先行バイトとして不正なバイトです"));
+        return Err(inv_err(
+            enc,
+            cursor,
+            1,
+            "EUC-JP の先行バイトとして不正なバイトです",
+        ));
     }
 
     Ok(TruncateScan::plain(cursor))
@@ -491,20 +640,45 @@ fn scan_iso2022_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encod
     while cursor < max_bytes && cursor < bytes.len() {
         let b1 = *bytes.get(cursor).unwrap_or(&0);
         if b1 >= 0x80 {
-            return Err(inv_err(enc, cursor, 1, "ISO-2022-JP では 0x80 以上のバイトは許可されていません"));
+            return Err(inv_err(
+                enc,
+                cursor,
+                1,
+                "ISO-2022-JP では 0x80 以上のバイトは許可されていません",
+            ));
         }
         if b1 == 0x0E || b1 == 0x0F {
-            return Err(inv_err(enc, cursor, 1, "ISO-2022-JP で SO/SI シフト制御文字は許可されていません"));
+            return Err(inv_err(
+                enc,
+                cursor,
+                1,
+                "ISO-2022-JP で SO/SI シフト制御文字は許可されていません",
+            ));
         }
         if b1 == 0x1B {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                return Err(eof_err(enc, cursor, 1, "ISO-2022-JP エスケープシーケンスが途中で終了しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    1,
+                    "ISO-2022-JP エスケープシーケンスが途中で終了しています",
+                ));
             };
             if b2 != b'(' && b2 != b'$' {
-                return Err(inv_err(enc, cursor, 1, "ISO-2022-JP の不正なエスケープ開始バイトです"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    1,
+                    "ISO-2022-JP の不正なエスケープ開始バイトです",
+                ));
             }
             let Some(&b3) = bytes.get(cursor.saturating_add(2)) else {
-                return Err(eof_err(enc, cursor, 2, "ISO-2022-JP エスケープシーケンスの終端バイトが不足しています"));
+                return Err(eof_err(
+                    enc,
+                    cursor,
+                    2,
+                    "ISO-2022-JP エスケープシーケンスの終端バイトが不足しています",
+                ));
             };
             let next_state = match (b2, b3) {
                 (b'(', b'B') => Some(IsoState::Ascii),
@@ -515,7 +689,12 @@ fn scan_iso2022_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encod
             };
             let Some(st) = next_state else {
                 let bad_len = if b3 < 0x80 && b3 != 0x1B { 3 } else { 2 };
-                return Err(inv_err(enc, cursor, bad_len, "ISO-2022-JP の未知または不正なエスケープシーケンスです"));
+                return Err(inv_err(
+                    enc,
+                    cursor,
+                    bad_len,
+                    "ISO-2022-JP の未知または不正なエスケープシーケンスです",
+                ));
             };
             if cursor.saturating_add(3) > max_bytes {
                 break;
@@ -542,7 +721,12 @@ fn scan_iso2022_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encod
             }
             IsoState::HalfKana => {
                 if !(0x21..=0x5F).contains(&b1) {
-                    return Err(inv_err(enc, cursor, 1, "ISO-2022-JP 半角カナ状態 (ESC ( I) の範囲外バイトです"));
+                    return Err(inv_err(
+                        enc,
+                        cursor,
+                        1,
+                        "ISO-2022-JP 半角カナ状態 (ESC ( I) の範囲外バイトです",
+                    ));
                 }
                 cursor = cursor.saturating_add(1);
                 if cursor.saturating_add(3) <= max_bytes {
@@ -551,17 +735,37 @@ fn scan_iso2022_jp(bytes: &[u8], max_bytes: usize) -> Result<TruncateScan, Encod
             }
             IsoState::Jis0208 => {
                 if !(0x21..=0x7E).contains(&b1) {
-                    return Err(inv_err(enc, cursor, 1, "ISO-2022-JP 漢字状態 (ESC $ B) の 1 バイト目が範囲外です"));
+                    return Err(inv_err(
+                        enc,
+                        cursor,
+                        1,
+                        "ISO-2022-JP 漢字状態 (ESC $ B) の 1 バイト目が範囲外です",
+                    ));
                 }
                 let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-                    return Err(eof_err(enc, cursor, 1, "ISO-2022-JP 2 バイト文字の後続バイトが不足しています"));
+                    return Err(eof_err(
+                        enc,
+                        cursor,
+                        1,
+                        "ISO-2022-JP 2 バイト文字の後続バイトが不足しています",
+                    ));
                 };
                 if !(0x21..=0x7E).contains(&b2) {
                     let bad_len = if b2 < 0x20 || b2 >= 0x80 { 1 } else { 2 };
-                    return Err(inv_err(enc, cursor, bad_len, "ISO-2022-JP 漢字状態 (ESC $ B) の 2 バイト目が範囲外です"));
+                    return Err(inv_err(
+                        enc,
+                        cursor,
+                        bad_len,
+                        "ISO-2022-JP 漢字状態 (ESC $ B) の 2 バイト目が範囲外です",
+                    ));
                 }
                 if decode_jis0208(b1 - 0x20, b2 - 0x20).is_none() {
-                    return Err(undef_err(enc, cursor, 2, "ISO-2022-JP (JIS X 0208) の未定義コード領域です"));
+                    return Err(undef_err(
+                        enc,
+                        cursor,
+                        2,
+                        "ISO-2022-JP (JIS X 0208) の未定義コード領域です",
+                    ));
                 }
                 if cursor.saturating_add(2) > max_bytes {
                     break;
@@ -602,10 +806,20 @@ fn scan_ebcdic(
                 continue;
             }
             if b1 == EBCDIC_SI {
-                return Err(inv_err(encoding, cursor, 1, "EBCDIC シフト外で孤立した SI (0x0F) が検出されました"));
+                return Err(inv_err(
+                    encoding,
+                    cursor,
+                    1,
+                    "EBCDIC シフト外で孤立した SI (0x0F) が検出されました",
+                ));
             }
             if decode_ebcdic_sbcs(is_cp939, b1).is_none() {
-                return Err(undef_err(encoding, cursor, 1, "EBCDIC SBCS の未定義バイトです"));
+                return Err(undef_err(
+                    encoding,
+                    cursor,
+                    1,
+                    "EBCDIC SBCS の未定義バイトです",
+                ));
             }
             cursor = cursor.saturating_add(1);
             last_sbcs_pos = cursor;
@@ -620,20 +834,45 @@ fn scan_ebcdic(
             continue;
         }
         if b1 == EBCDIC_SO {
-            return Err(inv_err(encoding, cursor, 1, "EBCDIC DBCS シフト中に二重の SO (0x0E) が検出されました"));
+            return Err(inv_err(
+                encoding,
+                cursor,
+                1,
+                "EBCDIC DBCS シフト中に二重の SO (0x0E) が検出されました",
+            ));
         }
 
         let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
-            return Err(eof_err(encoding, cursor, 1, "EBCDIC DBCS 2 バイト文字の後続バイトが不足しています"));
+            return Err(eof_err(
+                encoding,
+                cursor,
+                1,
+                "EBCDIC DBCS 2 バイト文字の後続バイトが不足しています",
+            ));
         };
         if b2 == EBCDIC_SI {
-            return Err(inv_err(encoding, cursor, 1, "EBCDIC DBCS 2 バイト目の位置に SI (0x0F) が出現しました"));
+            return Err(inv_err(
+                encoding,
+                cursor,
+                1,
+                "EBCDIC DBCS 2 バイト目の位置に SI (0x0F) が出現しました",
+            ));
         }
         if b2 == EBCDIC_SO {
-            return Err(inv_err(encoding, cursor, 2, "EBCDIC DBCS 2 バイト目の位置に SO (0x0E) が出現しました"));
+            return Err(inv_err(
+                encoding,
+                cursor,
+                2,
+                "EBCDIC DBCS 2 バイト目の位置に SO (0x0E) が出現しました",
+            ));
         }
         if decode_ebcdic_dbcs(b1, b2).is_none() {
-            return Err(undef_err(encoding, cursor, 2, "EBCDIC DBCS (CCSID 300) の未定義コード領域です"));
+            return Err(undef_err(
+                encoding,
+                cursor,
+                2,
+                "EBCDIC DBCS (CCSID 300) の未定義コード領域です",
+            ));
         }
         if cursor.saturating_add(2) > max_bytes {
             break;

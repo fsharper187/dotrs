@@ -264,12 +264,10 @@ impl<T> OnceLock<T> {
 
         let mut f = Some(f);
         loop {
-            match self.state.compare_exchange(
-                UNINIT,
-                RUNNING,
-                Ordering::Acquire,
-                Ordering::Acquire,
-            ) {
+            match self
+                .state
+                .compare_exchange(UNINIT, RUNNING, Ordering::Acquire, Ordering::Acquire)
+            {
                 Ok(_) => {
                     let Some(init) = f.take() else {
                         let _guard = self.wait_lock.lock();

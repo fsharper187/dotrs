@@ -37,7 +37,11 @@ pub(super) fn to_jis_standard_symbol(ch: char) -> char {
     ch
 }
 
-pub(super) fn apply_decode_glyph_style(ch: char, is_cp932_default: bool, style: GlyphStyle) -> char {
+pub(super) fn apply_decode_glyph_style(
+    ch: char,
+    is_cp932_default: bool,
+    style: GlyphStyle,
+) -> char {
     match style {
         GlyphStyle::Standard => {
             if is_cp932_default {
@@ -109,7 +113,15 @@ fn eof_decode(
     out: &mut String,
 ) -> Result<(), EncodingError> {
     let bad = bytes.get(cursor..).unwrap_or(&[]);
-    apply_decode_fallback(encoding, fallback, cursor, bad, EncodingErrorKind::UnexpectedEof, message, out)
+    apply_decode_fallback(
+        encoding,
+        fallback,
+        cursor,
+        bad,
+        EncodingErrorKind::UnexpectedEof,
+        message,
+        out,
+    )
 }
 
 pub(super) fn decode_shift_jis(
@@ -142,8 +154,12 @@ pub(super) fn decode_shift_jis(
         if (0x81..=0x9F).contains(&b1) || (0xE0..=0xFC).contains(&b1) {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                 eof_decode(
-                    Encoding::ShiftJis, &mut fallback, bytes, cursor,
-                    "Shift_JIS (CP932) 2 バイト文字の後続バイトが不足しています", &mut out,
+                    Encoding::ShiftJis,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "Shift_JIS (CP932) 2 バイト文字の後続バイトが不足しています",
+                    &mut out,
                 )?;
                 break;
             };
@@ -159,11 +175,21 @@ pub(super) fn decode_shift_jis(
                     continue;
                 }
                 if let Some(raw) = decode_cp932_pointer(ptr) {
-                    out.push(apply_decode_glyph_style(raw, true, options.decode_glyph_style));
+                    out.push(apply_decode_glyph_style(
+                        raw,
+                        true,
+                        options.decode_glyph_style,
+                    ));
                 } else {
                     fail_decode(
-                        Encoding::ShiftJis, &mut fallback, bytes, cursor, 2,
-                        EncodingErrorKind::UndefinedCode, "Shift_JIS (CP932) の未定義コード領域です", &mut out,
+                        Encoding::ShiftJis,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        2,
+                        EncodingErrorKind::UndefinedCode,
+                        "Shift_JIS (CP932) の未定義コード領域です",
+                        &mut out,
                     )?;
                 }
                 cursor = pair_end;
@@ -171,8 +197,14 @@ pub(super) fn decode_shift_jis(
                 // WHATWG 準拠: b2 が ASCII 範囲 (<= 0x7F) なら先行 1 バイトのみ不正とし b2 を再解釈する
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
                 fail_decode(
-                    Encoding::ShiftJis, &mut fallback, bytes, cursor, bad_len,
-                    EncodingErrorKind::InvalidByteSequence, "Shift_JIS (CP932) の 2 バイト目として不正なバイトです", &mut out,
+                    Encoding::ShiftJis,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    bad_len,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "Shift_JIS (CP932) の 2 バイト目として不正なバイトです",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(bad_len);
             }
@@ -180,8 +212,14 @@ pub(super) fn decode_shift_jis(
         }
 
         fail_decode(
-            Encoding::ShiftJis, &mut fallback, bytes, cursor, 1,
-            EncodingErrorKind::InvalidByteSequence, "Shift_JIS (CP932) の先行バイトとして不正なバイトです", &mut out,
+            Encoding::ShiftJis,
+            &mut fallback,
+            bytes,
+            cursor,
+            1,
+            EncodingErrorKind::InvalidByteSequence,
+            "Shift_JIS (CP932) の先行バイトとして不正なバイトです",
+            &mut out,
         )?;
         cursor = cursor.saturating_add(1);
     }
@@ -225,7 +263,9 @@ pub(super) fn encode_shift_jis_into(
                 encode_strict_into(Encoding::ShiftJis, rep, options, offset, None, out)?;
                 continue;
             }
-            if let Some((b1, b2)) = pointer_to_sjis_pair(8836usize.saturating_add((cp - 0xE000) as usize)) {
+            if let Some((b1, b2)) =
+                pointer_to_sjis_pair(8836usize.saturating_add((cp - 0xE000) as usize))
+            {
                 out.push(b1);
                 out.push(b2);
                 continue;
@@ -272,8 +312,12 @@ pub(super) fn decode_euc_jp(
         if b1 == 0x8E {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                 eof_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor,
-                    "EUC-JP 半角カナ (0x8E) の後続バイトが不足しています", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "EUC-JP 半角カナ (0x8E) の後続バイトが不足しています",
+                    &mut out,
                 )?;
                 break;
             };
@@ -285,8 +329,14 @@ pub(super) fn decode_euc_jp(
             } else {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, bad_len,
-                    EncodingErrorKind::InvalidByteSequence, "EUC-JP 半角カナの後続バイトが不正です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    bad_len,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "EUC-JP 半角カナの後続バイトが不正です",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(bad_len);
             }
@@ -295,32 +345,52 @@ pub(super) fn decode_euc_jp(
         if b1 == 0x8F {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                 eof_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor,
-                    "EUC-JP 補助漢字 (0x8F) の後続バイトが不足しています", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "EUC-JP 補助漢字 (0x8F) の後続バイトが不足しています",
+                    &mut out,
                 )?;
                 break;
             };
             if !(0xA1..=0xFE).contains(&b2) {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, bad_len,
-                    EncodingErrorKind::InvalidByteSequence, "EUC-JP 補助漢字の 2 バイト目が不正です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    bad_len,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "EUC-JP 補助漢字の 2 バイト目が不正です",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(bad_len);
                 continue;
             }
             let Some(&b3) = bytes.get(cursor.saturating_add(2)) else {
                 eof_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor,
-                    "EUC-JP 補助漢字 (0x8F) の 3 バイト目が不足しています", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "EUC-JP 補助漢字 (0x8F) の 3 バイト目が不足しています",
+                    &mut out,
                 )?;
                 break;
             };
             if !(0xA1..=0xFE).contains(&b3) {
                 let bad_len = if b3 <= 0x7F { 2 } else { 3 };
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, bad_len,
-                    EncodingErrorKind::InvalidByteSequence, "EUC-JP 補助漢字の 3 バイト目が不正です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    bad_len,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "EUC-JP 補助漢字の 3 バイト目が不正です",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(bad_len);
                 continue;
@@ -329,8 +399,14 @@ pub(super) fn decode_euc_jp(
                 out.push(ch);
             } else {
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, 3,
-                    EncodingErrorKind::UndefinedCode, "EUC-JP (JIS X 0212) の未定義コード領域です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    3,
+                    EncodingErrorKind::UndefinedCode,
+                    "EUC-JP (JIS X 0212) の未定義コード領域です",
+                    &mut out,
                 )?;
             }
             cursor = cursor.saturating_add(3);
@@ -339,26 +415,46 @@ pub(super) fn decode_euc_jp(
         if (0xA1..=0xFE).contains(&b1) {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                 eof_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor,
-                    "EUC-JP 2 バイト文字の後続バイトが不足しています", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "EUC-JP 2 バイト文字の後続バイトが不足しています",
+                    &mut out,
                 )?;
                 break;
             };
             if !(0xA1..=0xFE).contains(&b2) {
                 let bad_len = if b2 <= 0x7F { 1 } else { 2 };
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, bad_len,
-                    EncodingErrorKind::InvalidByteSequence, "EUC-JP 2 バイト目の範囲が不正です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    bad_len,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "EUC-JP 2 バイト目の範囲が不正です",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(bad_len);
                 continue;
             }
             if let Some(raw) = decode_jis0208(b1 - 0xA0, b2 - 0xA0) {
-                out.push(apply_decode_glyph_style(raw, false, options.decode_glyph_style));
+                out.push(apply_decode_glyph_style(
+                    raw,
+                    false,
+                    options.decode_glyph_style,
+                ));
             } else {
                 fail_decode(
-                    Encoding::EucJp, &mut fallback, bytes, cursor, 2,
-                    EncodingErrorKind::UndefinedCode, "EUC-JP (JIS X 0208) の未定義コード領域です", &mut out,
+                    Encoding::EucJp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    2,
+                    EncodingErrorKind::UndefinedCode,
+                    "EUC-JP (JIS X 0208) の未定義コード領域です",
+                    &mut out,
                 )?;
             }
             cursor = cursor.saturating_add(2);
@@ -366,8 +462,14 @@ pub(super) fn decode_euc_jp(
         }
 
         fail_decode(
-            Encoding::EucJp, &mut fallback, bytes, cursor, 1,
-            EncodingErrorKind::InvalidByteSequence, "EUC-JP の先行バイトとして不正なバイトです", &mut out,
+            Encoding::EucJp,
+            &mut fallback,
+            bytes,
+            cursor,
+            1,
+            EncodingErrorKind::InvalidByteSequence,
+            "EUC-JP の先行バイトとして不正なバイトです",
+            &mut out,
         )?;
         cursor = cursor.saturating_add(1);
     }
@@ -407,7 +509,8 @@ pub(super) fn encode_euc_jp_into(
             out.push((cp - 0xFF61 + 0xA1) as u8);
             continue;
         }
-        if let Some((ku, ten)) = encode_jis0208_kuten(ch, options.accept_compat_variants_on_encode) {
+        if let Some((ku, ten)) = encode_jis0208_kuten(ch, options.accept_compat_variants_on_encode)
+        {
             out.push(0xA0u8.saturating_add(ku));
             out.push(0xA0u8.saturating_add(ten));
             continue;
@@ -438,8 +541,14 @@ pub(super) fn decode_iso2022_jp(
     while let Some(&b1) = bytes.get(cursor) {
         if b1 >= 0x80 {
             fail_decode(
-                Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 1,
-                EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP では 0x80 以上のバイトは許可されていません", &mut out,
+                Encoding::Iso2022Jp,
+                &mut fallback,
+                bytes,
+                cursor,
+                1,
+                EncodingErrorKind::InvalidByteSequence,
+                "ISO-2022-JP では 0x80 以上のバイトは許可されていません",
+                &mut out,
             )?;
             cursor = cursor.saturating_add(1);
             continue;
@@ -448,16 +557,24 @@ pub(super) fn decode_iso2022_jp(
         if b1 == 0x1B {
             let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                 eof_decode(
-                    Encoding::Iso2022Jp, &mut fallback, bytes, cursor,
-                    "ISO-2022-JP エスケープシーケンスが途中で終了しています", &mut out,
+                    Encoding::Iso2022Jp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    "ISO-2022-JP エスケープシーケンスが途中で終了しています",
+                    &mut out,
                 )?;
                 break;
             };
             if b2 == b'(' || b2 == b'$' {
                 let Some(&b3) = bytes.get(cursor.saturating_add(2)) else {
                     eof_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor,
-                        "ISO-2022-JP エスケープシーケンスの終端バイトが不足しています", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        "ISO-2022-JP エスケープシーケンスの終端バイトが不足しています",
+                        &mut out,
                     )?;
                     break;
                 };
@@ -474,15 +591,27 @@ pub(super) fn decode_iso2022_jp(
                 } else {
                     let bad_len = if b3 < 0x80 && b3 != 0x1B { 3 } else { 2 };
                     fail_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor, bad_len,
-                        EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP の未知または不正なエスケープシーケンスです", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        bad_len,
+                        EncodingErrorKind::InvalidByteSequence,
+                        "ISO-2022-JP の未知または不正なエスケープシーケンスです",
+                        &mut out,
                     )?;
                     cursor = cursor.saturating_add(bad_len);
                 }
             } else {
                 fail_decode(
-                    Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 1,
-                    EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP の不正なエスケープ開始バイトです", &mut out,
+                    Encoding::Iso2022Jp,
+                    &mut fallback,
+                    bytes,
+                    cursor,
+                    1,
+                    EncodingErrorKind::InvalidByteSequence,
+                    "ISO-2022-JP の不正なエスケープ開始バイトです",
+                    &mut out,
                 )?;
                 cursor = cursor.saturating_add(1);
             }
@@ -491,8 +620,14 @@ pub(super) fn decode_iso2022_jp(
 
         if b1 == 0x0E || b1 == 0x0F {
             fail_decode(
-                Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 1,
-                EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP で SO/SI シフト制御文字は許可されていません", &mut out,
+                Encoding::Iso2022Jp,
+                &mut fallback,
+                bytes,
+                cursor,
+                1,
+                EncodingErrorKind::InvalidByteSequence,
+                "ISO-2022-JP で SO/SI シフト制御文字は許可されていません",
+                &mut out,
             )?;
             cursor = cursor.saturating_add(1);
             continue;
@@ -518,8 +653,14 @@ pub(super) fn decode_iso2022_jp(
                     }
                 } else {
                     fail_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 1,
-                        EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP 半角カナ状態 (ESC ( I) の範囲外バイトです", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        1,
+                        EncodingErrorKind::InvalidByteSequence,
+                        "ISO-2022-JP 半角カナ状態 (ESC ( I) の範囲外バイトです",
+                        &mut out,
                     )?;
                 }
                 cursor = cursor.saturating_add(1);
@@ -527,34 +668,60 @@ pub(super) fn decode_iso2022_jp(
             IsoState::Jis0208 => {
                 if !(0x21..=0x7E).contains(&b1) {
                     fail_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 1,
-                        EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP 漢字状態 (ESC $ B) の 1 バイト目が範囲外です", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        1,
+                        EncodingErrorKind::InvalidByteSequence,
+                        "ISO-2022-JP 漢字状態 (ESC $ B) の 1 バイト目が範囲外です",
+                        &mut out,
                     )?;
                     cursor = cursor.saturating_add(1);
                     continue;
                 }
                 let Some(&b2) = bytes.get(cursor.saturating_add(1)) else {
                     eof_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor,
-                        "ISO-2022-JP 2 バイト文字の後続バイトが不足しています", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        "ISO-2022-JP 2 バイト文字の後続バイトが不足しています",
+                        &mut out,
                     )?;
                     break;
                 };
                 if !(0x21..=0x7E).contains(&b2) {
                     let bad_len = if b2 < 0x20 || b2 >= 0x80 { 1 } else { 2 };
                     fail_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor, bad_len,
-                        EncodingErrorKind::InvalidByteSequence, "ISO-2022-JP 漢字状態 (ESC $ B) の 2 バイト目が範囲外です", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        bad_len,
+                        EncodingErrorKind::InvalidByteSequence,
+                        "ISO-2022-JP 漢字状態 (ESC $ B) の 2 バイト目が範囲外です",
+                        &mut out,
                     )?;
                     cursor = cursor.saturating_add(bad_len);
                     continue;
                 }
                 if let Some(raw) = decode_jis0208(b1 - 0x20, b2 - 0x20) {
-                    out.push(apply_decode_glyph_style(raw, false, options.decode_glyph_style));
+                    out.push(apply_decode_glyph_style(
+                        raw,
+                        false,
+                        options.decode_glyph_style,
+                    ));
                 } else {
                     fail_decode(
-                        Encoding::Iso2022Jp, &mut fallback, bytes, cursor, 2,
-                        EncodingErrorKind::UndefinedCode, "ISO-2022-JP (JIS X 0208) の未定義コード領域です", &mut out,
+                        Encoding::Iso2022Jp,
+                        &mut fallback,
+                        bytes,
+                        cursor,
+                        2,
+                        EncodingErrorKind::UndefinedCode,
+                        "ISO-2022-JP (JIS X 0208) の未定義コード領域です",
+                        &mut out,
                     )?;
                 }
                 cursor = cursor.saturating_add(2);
@@ -572,7 +739,15 @@ pub(super) fn encode_iso2022_jp(
 ) -> Result<Vec<u8>, EncodingError> {
     let mut out = Vec::with_capacity(text.len().saturating_mul(2));
     let mut state = IsoState::Ascii;
-    encode_iso2022_jp_into(text, options, &mut fallback, &mut state, true, None, &mut out)?;
+    encode_iso2022_jp_into(
+        text,
+        options,
+        &mut fallback,
+        &mut state,
+        true,
+        None,
+        &mut out,
+    )?;
     Ok(out)
 }
 
@@ -631,7 +806,8 @@ pub(super) fn encode_iso2022_jp_into(
             out.push((cp - 0xFF61 + 0x21) as u8);
             continue;
         }
-        if let Some((ku, ten)) = encode_jis0208_kuten(ch, options.accept_compat_variants_on_encode) {
+        if let Some((ku, ten)) = encode_jis0208_kuten(ch, options.accept_compat_variants_on_encode)
+        {
             switch_iso_state(state, IsoState::Jis0208, out);
             out.push(0x20u8.saturating_add(ku));
             out.push(0x20u8.saturating_add(ten));
@@ -704,7 +880,9 @@ pub(super) fn encode_strict_into(
 ) -> Result<(), EncodingError> {
     let mut strict = EncodeFallback::Strict;
     match encoding {
-        Encoding::ShiftJis => encode_shift_jis_into(s, options, &mut strict, Some(source_offset), out),
+        Encoding::ShiftJis => {
+            encode_shift_jis_into(s, options, &mut strict, Some(source_offset), out)
+        }
         Encoding::EucJp => encode_euc_jp_into(s, options, &mut strict, Some(source_offset), out),
         Encoding::Iso2022Jp => {
             if let Some(st) = iso_state {

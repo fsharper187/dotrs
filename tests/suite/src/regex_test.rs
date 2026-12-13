@@ -101,7 +101,8 @@ fn test_escape_and_unescape() {
     };
 
     check(
-        escaped == "\\\\\\ \\*\\ \\+\\ \\?\\ \\|\\ \\{\\ \\[\\ \\(\\ \\)\\ \\^\\ \\$\\ \\.\\ \\#\\ \\t\\n\\r\\f\\ 日本語"
+        escaped
+            == "\\\\\\ \\*\\ \\+\\ \\?\\ \\|\\ \\{\\ \\[\\ \\(\\ \\)\\ \\^\\ \\$\\ \\.\\ \\#\\ \\t\\n\\r\\f\\ 日本語"
             && roundtrip.as_deref() == Ok(meta)
             && escapes_ok
             && err_eof.as_ref().err().map(|e| e.kind()) == Some(RegexErrorKind::InvalidEscape)
@@ -114,7 +115,8 @@ fn test_escape_and_unescape() {
                 == Some(RegexErrorKind::InvalidHexEscape)
             && err_u_range.as_ref().err().map(|e| e.kind())
                 == Some(RegexErrorKind::InvalidHexEscape)
-            && err_u_long.as_ref().err().map(|e| e.kind()) == Some(RegexErrorKind::InvalidHexEscape)
+            && err_u_long.as_ref().err().map(|e| e.kind())
+                == Some(RegexErrorKind::InvalidHexEscape)
             && err_u_unclosed.as_ref().err().map(|e| e.kind())
                 == Some(RegexErrorKind::InvalidHexEscape)
             && display_ok,
@@ -213,7 +215,11 @@ fn test_all_error_kinds() {
             RegexOptions::NONE,
             RegexErrorKind::InvalidGroupName,
         )
-        && check_err("(?<abc", RegexOptions::NONE, RegexErrorKind::InvalidGroupName)
+        && check_err(
+            "(?<abc",
+            RegexOptions::NONE,
+            RegexErrorKind::InvalidGroupName,
+        )
         && check_err(
             "(?<a>x)(?<a>y)",
             RegexOptions::NONE,
@@ -234,10 +240,18 @@ fn test_all_error_kinds() {
             RegexOptions::NONE,
             RegexErrorKind::UnmatchedClosingParenthesis,
         )
-        && check_err("[abc", RegexOptions::NONE, RegexErrorKind::UnclosedCharClass)
+        && check_err(
+            "[abc",
+            RegexOptions::NONE,
+            RegexErrorKind::UnclosedCharClass,
+        )
         && check_err("[]", RegexOptions::NONE, RegexErrorKind::UnclosedCharClass)
         && check_err("[^]", RegexOptions::NONE, RegexErrorKind::UnclosedCharClass)
-        && check_err("[z-a]", RegexOptions::NONE, RegexErrorKind::InvalidCharRange)
+        && check_err(
+            "[z-a]",
+            RegexOptions::NONE,
+            RegexErrorKind::InvalidCharRange,
+        )
         && check_err(
             "[ん-あ]",
             RegexOptions::NONE,
@@ -251,15 +265,27 @@ fn test_all_error_kinds() {
         && check_err("\\q", RegexOptions::NONE, RegexErrorKind::InvalidEscape)
         && check_err("abc\\", RegexOptions::NONE, RegexErrorKind::InvalidEscape)
         && check_err("[\\q]", RegexOptions::NONE, RegexErrorKind::InvalidEscape)
-        && check_err("\\x1G", RegexOptions::NONE, RegexErrorKind::InvalidHexEscape)
-        && check_err("\\uD800", RegexOptions::NONE, RegexErrorKind::InvalidHexEscape)
+        && check_err(
+            "\\x1G",
+            RegexOptions::NONE,
+            RegexErrorKind::InvalidHexEscape,
+        )
+        && check_err(
+            "\\uD800",
+            RegexOptions::NONE,
+            RegexErrorKind::InvalidHexEscape,
+        )
         && check_err(
             "\\u{110000}",
             RegexOptions::NONE,
             RegexErrorKind::InvalidHexEscape,
         )
         && check_err("a**", RegexOptions::NONE, RegexErrorKind::InvalidQuantifier)
-        && check_err("a*??", RegexOptions::NONE, RegexErrorKind::InvalidQuantifier)
+        && check_err(
+            "a*??",
+            RegexOptions::NONE,
+            RegexErrorKind::InvalidQuantifier,
+        )
         && check_err(
             "a{5,2}",
             RegexOptions::NONE,
@@ -305,7 +331,11 @@ fn test_all_error_kinds() {
             RegexOptions::NONE,
             RegexErrorKind::PatternTooLarge,
         )
-        && check_err("\\1", RegexOptions::NONE, RegexErrorKind::UnsupportedFeature)
+        && check_err(
+            "\\1",
+            RegexOptions::NONE,
+            RegexErrorKind::UnsupportedFeature,
+        )
         && check_err(
             "\\k<id>",
             RegexOptions::NONE,
@@ -368,19 +398,27 @@ fn test_nfa_limits_and_dos_guard() {
         && empty_nested.as_ref().is_ok_and(|r| r.is_match("x"))
         && empty_capture_nested.as_ref().is_ok_and(|r| r.is_match("x"));
 
-    let guard_ok = check_err("a{1001}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
-        && check_err("a{0,1001}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
-        && check_err("a{1001,}", RegexOptions::NONE, RegexErrorKind::PatternTooLarge)
-        && check_err(
-            "(a{100}){200}",
-            RegexOptions::NONE,
-            RegexErrorKind::PatternTooLarge,
-        )
-        && check_err(
-            "(((a{20}){20}){50})",
-            RegexOptions::NONE,
-            RegexErrorKind::PatternTooLarge,
-        );
+    let guard_ok = check_err(
+        "a{1001}",
+        RegexOptions::NONE,
+        RegexErrorKind::PatternTooLarge,
+    ) && check_err(
+        "a{0,1001}",
+        RegexOptions::NONE,
+        RegexErrorKind::PatternTooLarge,
+    ) && check_err(
+        "a{1001,}",
+        RegexOptions::NONE,
+        RegexErrorKind::PatternTooLarge,
+    ) && check_err(
+        "(a{100}){200}",
+        RegexOptions::NONE,
+        RegexErrorKind::PatternTooLarge,
+    ) && check_err(
+        "(((a{20}){20}){50})",
+        RegexOptions::NONE,
+        RegexErrorKind::PatternTooLarge,
+    );
 
     check(
         compile_ok && guard_ok,
@@ -417,15 +455,16 @@ fn test_utf8_options_anchors_and_lazy() {
     let jp_hira = Regex::create("[あ-ん]+");
     let jp_kata = Regex::create("[ア-ンー]+");
     let jp_kanji = Regex::create("[一-龠]+");
-    let jp_ok = jp_hira
-        .as_ref()
-        .is_ok_and(|r| r.match_first("123あいうXYZ").is_some_and(|m| m.value() == "あいう"))
-        && jp_kata
-            .as_ref()
-            .is_ok_and(|r| r.match_first("テスト・サーバー").is_some_and(|m| m.value() == "テスト"))
-        && jp_kanji
-            .as_ref()
-            .is_ok_and(|r| r.match_first("カタカナ漢字123").is_some_and(|m| m.value() == "漢字"));
+    let jp_ok = jp_hira.as_ref().is_ok_and(|r| {
+        r.match_first("123あいうXYZ")
+            .is_some_and(|m| m.value() == "あいう")
+    }) && jp_kata.as_ref().is_ok_and(|r| {
+        r.match_first("テスト・サーバー")
+            .is_some_and(|m| m.value() == "テスト")
+    }) && jp_kanji.as_ref().is_ok_and(|r| {
+        r.match_first("カタカナ漢字123")
+            .is_some_and(|m| m.value() == "漢字")
+    });
 
     let zero_utf8_ok = Regex::create("").is_ok_and(|r| {
         let starts: Vec<usize> = r.enumerate_matches("あいう").map(|m| m.start()).collect();
@@ -440,7 +479,10 @@ fn test_utf8_options_anchors_and_lazy() {
 
     let ml_crlf = Regex::create_with_options("^.*$", RegexOptions::MULTILINE);
     let ml_crlf_ok = ml_crlf.as_ref().is_ok_and(|r| {
-        let lines: Vec<&str> = r.enumerate_matches("one\r\ntwo\n\r\nthree").map(|m| m.as_str()).collect();
+        let lines: Vec<&str> = r
+            .enumerate_matches("one\r\ntwo\n\r\nthree")
+            .map(|m| m.as_str())
+            .collect();
         lines == ["one", "two", "", "three"]
     }) && Regex::create("(?m)^ERROR:").is_ok_and(|r| {
         r.match_first("xxERROR:1\nERROR:2")
@@ -508,22 +550,22 @@ fn test_captures_matches_and_count() {
     let opt_group_ok = Regex::create("(a)(b)?(c)").is_ok_and(|r| {
         r.match_first("ac").is_some_and(|m| {
             m.group(1).is_some_and(|g| g.success() && g.value() == "a")
-                && m.group(2).is_some_and(|g| !g.success() && g.value().is_empty())
+                && m.group(2)
+                    .is_some_and(|g| !g.success() && g.value().is_empty())
                 && m.group(3).is_some_and(|g| g.success() && g.value() == "c")
         })
     });
 
-    let explicit_cap_ok = Regex::create_with_options(
-        "(abc)-(?<id>\\d+)",
-        RegexOptions::EXPLICIT_CAPTURE,
-    )
-    .is_ok_and(|r| {
-        r.match_first("abc-42").is_some_and(|m| {
-            m.groups().len() == 2
-                && m.group(1).is_some_and(|g| g.value() == "42")
-                && m.named_group("id").is_some_and(|g| g.value() == "42")
-        })
-    });
+    let explicit_cap_ok =
+        Regex::create_with_options("(abc)-(?<id>\\d+)", RegexOptions::EXPLICIT_CAPTURE).is_ok_and(
+            |r| {
+                r.match_first("abc-42").is_some_and(|m| {
+                    m.groups().len() == 2
+                        && m.group(1).is_some_and(|g| g.value() == "42")
+                        && m.named_group("id").is_some_and(|g| g.value() == "42")
+                })
+            },
+        );
 
     check(
         cap_ok && opt_group_ok && explicit_cap_ok,
@@ -536,7 +578,10 @@ fn test_replace_and_split() {
     let repl_ok = date_re.as_ref().is_ok_and(|r| {
         let plain = r.replace("2026-12-01 / 2026-12-02", "DATE");
         let no_hit = r.replace("no match", "X");
-        let tmpl = r.replace("D=2026-12-01!", "$$[$&][$0][$1][${2}][${m}][${none}][$`][$'][$_]");
+        let tmpl = r.replace(
+            "D=2026-12-01!",
+            "$$[$&][$0][$1][${2}][${m}][${none}][$`][$'][$_]",
+        );
         let limited0 = r.replace_count("2026-12-01, 2026-12-02", "X", 0);
         let limited1 = r.replace_count("2026-12-01, 2026-12-02", "X", 1);
         let with_fn = r.replace_with("2026-12-01 & 2026-12-02", |m| {

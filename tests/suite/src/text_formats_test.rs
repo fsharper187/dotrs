@@ -2,12 +2,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Text as FacadeText;
-use dotrs::prelude::{AmbiguousWidth as PreludeAmbiguousWidth, WidthTargets as PreludeWidthTargets};
+use dotrs::prelude::{
+    AmbiguousWidth as PreludeAmbiguousWidth, WidthTargets as PreludeWidthTargets,
+};
 use dotrs_core::System::Console;
 use dotrs_core::System::IO::{IoErrorKind, IoResult, Read};
-use dotrs_core::System::Text::Csv::{
-    CsvErrorKind, CsvOptions, CsvReader, CsvRecord, CsvWriter,
-};
+use dotrs_core::System::Text::Csv::{CsvErrorKind, CsvOptions, CsvReader, CsvRecord, CsvWriter};
 use dotrs_core::System::Text::{
     AmbiguousWidth, KeyValueDocument, KeyValueFormat, KeyValueText, WidthTargets, char_width,
     char_width_cjk, char_width_with, display_width, display_width_cjk, display_width_with,
@@ -101,8 +101,10 @@ fn test_ini_nondestructive() {
         .eq([("host", "127.0.0.1"), ("port", "9090")]);
 
     let flat_ok = match flat_dict {
-        Ok(d) => d.get("app_name").map(String::as_str) == Some("dotrs")
-            && d.get("server.port").map(String::as_str) == Some("8080"),
+        Ok(d) => {
+            d.get("app_name").map(String::as_str) == Some("dotrs")
+                && d.get("server.port").map(String::as_str) == Some("8080")
+        }
         Err(_) => false,
     };
 
@@ -369,7 +371,8 @@ fn test_csv_writer_tsv_and_errors() {
     );
 
     let bad_utf8: &[u8] = &[b'a', b',', 0xFF, b'\n'];
-    let mut utf8_reader = CsvReader::with_options(bad_utf8, CsvOptions::new().with_has_headers(false));
+    let mut utf8_reader =
+        CsvReader::with_options(bad_utf8, CsvOptions::new().with_has_headers(false));
     let utf8_ok = matches!(
         utf8_reader.read_record(),
         Err(e) if matches!(e.kind(), CsvErrorKind::InvalidUtf8)
@@ -380,7 +383,11 @@ fn test_csv_writer_tsv_and_errors() {
     let facade_csv = FacadeText::Csv::CsvWriter::write_to_string(
         FacadeText::Csv::CsvOptions::new(),
         None,
-        &[&[format!("v={}", facade_kv.as_ref().map_or("", |d| d.get("k").unwrap_or(""))).as_str()]],
+        &[&[format!(
+            "v={}",
+            facade_kv.as_ref().map_or("", |d| d.get("k").unwrap_or(""))
+        )
+        .as_str()]],
     );
     let facade_ok = matches!(facade_csv, Ok(s) if s == "v=v\r\n");
 
@@ -467,9 +474,7 @@ fn test_width_targets_and_kana_conversions() {
     let half_currency = "$¢£¬¦¥₩";
     let full_currency = "＄￠￡￢￤￥￦";
 
-    let half_all = format!(
-        "AZaz 0123456789 {half_ascii_syms} {half_currency} ｱｲｳｴｵｶﾞｷﾞﾊﾟｳﾞﾜﾞｦﾞ｡｢｣､･ｰ"
-    );
+    let half_all = format!("AZaz 0123456789 {half_ascii_syms} {half_currency} ｱｲｳｴｵｶﾞｷﾞﾊﾟｳﾞﾜﾞｦﾞ｡｢｣､･ｰ");
     let full_all = format!(
         "ＡＺａｚ　０１２３４５６７８９　{full_ascii_syms}　{full_currency}　アイウエオガギパヴヷヺ。「」、・ー"
     );
@@ -596,8 +601,7 @@ fn test_glob_and_path_glob_match() {
 
     // 悪意ある連続 * パターンでも指数爆発せず線形反復で即時 false を返すこと
     let long_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let pathological_ok = !glob_match("a*a*a*a*b", long_a)
-        && !glob_match("*a*a*a*a*a*b", long_a);
+    let pathological_ok = !glob_match("a*a*a*a*b", long_a) && !glob_match("*a*a*a*a*a*b", long_a);
 
     let path_ok = path_glob_match("src/**/*.rs", "src\\text\\regex\\mod.rs")
         && !path_glob_match("src/*.rs", "src/text/mod.rs")

@@ -69,16 +69,28 @@ fn print_help() {
     Console::write_line("  cargo gen-tables [jis | ebcdic | width | all] [オプション]");
     Console::write_line("");
     Console::write_line("サブコマンド:");
-    Console::write_line("  jis               日本語 2 段定数表 (jis_dec / jis_enc_lo / jis_enc_hi) を生成・検証");
-    Console::write_line("  ebcdic            EBCDIC 2 段定数表 (ebcdic_sbcs / ebcdic_dbcs_dec / ebcdic_dbcs_enc) を生成・検証");
-    Console::write_line("  width             東アジア文字表示幅定数表 (text/width/tables.rs) を生成・検証");
-    Console::write_line("  all               jis / ebcdic / width のすべてを生成・検証（サブコマンド省略時の既定）");
+    Console::write_line(
+        "  jis               日本語 2 段定数表 (jis_dec / jis_enc_lo / jis_enc_hi) を生成・検証",
+    );
+    Console::write_line(
+        "  ebcdic            EBCDIC 2 段定数表 (ebcdic_sbcs / ebcdic_dbcs_dec / ebcdic_dbcs_enc) を生成・検証",
+    );
+    Console::write_line(
+        "  width             東アジア文字表示幅定数表 (text/width/tables.rs) を生成・検証",
+    );
+    Console::write_line(
+        "  all               jis / ebcdic / width のすべてを生成・検証（サブコマンド省略時の既定）",
+    );
     Console::write_line("");
     Console::write_line("オプション:");
     Console::write_line("  --check           既存ファイルを書換えず一致検証 (--check-only と同義)");
-    Console::write_line("  --refresh         キャッシュを無視して HTTPS で再取得 (--refresh-cache / --purge-cache と同義)");
+    Console::write_line(
+        "  --refresh         キャッシュを無視して HTTPS で再取得 (--refresh-cache / --purge-cache と同義)",
+    );
     Console::write_line("  --input-dir DIR   HTTPS 取得を行わず指定フォルダの標準データを使用");
-    Console::write_line("  --output-dir DIR  出力先フォルダを上書き指定 (既定: crates/dotrs-core/src/text/encoding/tables)");
+    Console::write_line(
+        "  --output-dir DIR  出力先フォルダを上書き指定 (既定: crates/dotrs-core/src/text/encoding/tables)",
+    );
     Console::write_line("  --no-os-check     OS ネイティブ変換との突合検証をスキップ");
     Console::write_line("  -h, --help        このヘルプを表示");
 }
@@ -124,14 +136,18 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
             "--input-dir" => {
                 idx = idx.saturating_add(1);
                 let Some(val) = args.get(idx) else {
-                    return Err(String::from("--input-dir にはディレクトリパスを指定してください"));
+                    return Err(String::from(
+                        "--input-dir にはディレクトリパスを指定してください",
+                    ));
                 };
                 opts.input_dir = Some(PathBuf::from(val.as_str()));
             }
             "--output-dir" => {
                 idx = idx.saturating_add(1);
                 let Some(val) = args.get(idx) else {
-                    return Err(String::from("--output-dir にはディレクトリパスを指定してください"));
+                    return Err(String::from(
+                        "--output-dir にはディレクトリパスを指定してください",
+                    ));
                 };
                 opts.output_dir = Some(PathBuf::from(val.as_str()));
             }
@@ -174,7 +190,11 @@ fn resolve_cache_dir(workspace_root: &PathBuf) -> PathBuf {
     workspace_root.join("target").join("gen-tables-cache")
 }
 
-fn download_with_fallback(client: &HttpClient, name: &str, urls: &[&str]) -> Result<String, String> {
+fn download_with_fallback(
+    client: &HttpClient,
+    name: &str,
+    urls: &[&str],
+) -> Result<String, String> {
     let mut last_err = String::from("URL が設定されていません");
     for &url in urls {
         Console::write_line(&format!("  ダウンロード中: {url}"));
@@ -276,12 +296,8 @@ fn run_jis(
         "index-jis0212.txt",
         JIS0212_URLS,
     )?;
-    let tables = jis_parse::build_and_verify(
-        &cp932_txt,
-        &jis0208_txt,
-        &jis0212_txt,
-        !opts.no_os_check,
-    )?;
+    let tables =
+        jis_parse::build_and_verify(&cp932_txt, &jis0208_txt, &jis0212_txt, !opts.no_os_check)?;
     jis_emit::emit_or_check(&tables, output_dir, opts.check_only)
 }
 

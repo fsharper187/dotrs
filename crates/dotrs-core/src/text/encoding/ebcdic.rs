@@ -216,11 +216,7 @@ enum EbcdicCode {
     Dbcs(u8, u8),
 }
 
-fn lookup_ebcdic_code(
-    is_cp939: bool,
-    ch: char,
-    accept_compat: bool,
-) -> Option<EbcdicCode> {
+fn lookup_ebcdic_code(is_cp939: bool, ch: char, accept_compat: bool) -> Option<EbcdicCode> {
     if let Some(b) = encode_ebcdic_sbcs(is_cp939, ch, accept_compat) {
         return Some(EbcdicCode::Sbcs(b));
     }
@@ -305,15 +301,7 @@ pub(super) fn encode_ebcdic_into(
             push_ebcdic_code(code, in_dbcs, out);
             continue;
         }
-        apply_ebcdic_encode_fallback(
-            encoding,
-            options,
-            fallback,
-            offset,
-            ch,
-            in_dbcs,
-            out,
-        )?;
+        apply_ebcdic_encode_fallback(encoding, options, fallback, offset, ch, in_dbcs, out)?;
     }
 
     if finalize_si && *in_dbcs {
@@ -393,8 +381,8 @@ pub(super) fn sink_write_raw_dbcs_pair(
     b2: u8,
     out: &mut Vec<u8>,
 ) -> Result<(), EncodingError> {
-    let valid = (b1 == 0x40 && b2 == 0x40)
-        || ((0x41..=0xFE).contains(&b1) && (0x41..=0xFE).contains(&b2));
+    let valid =
+        (b1 == 0x40 && b2 == 0x40) || ((0x41..=0xFE).contains(&b1) && (0x41..=0xFE).contains(&b2));
     if !valid {
         return Err(EncodingError::new(
             EncodingErrorKind::InvalidByteSequence,

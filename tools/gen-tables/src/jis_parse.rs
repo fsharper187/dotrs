@@ -130,7 +130,9 @@ fn parse_cp932(text: &str) -> Result<Vec<u16>, String> {
             let b1 = ((code >> 8) & 0xFF) as u8;
             let b2 = (code & 0xFF) as u8;
             let Some(ptr) = sjis_pair_to_pointer(b1, b2) else {
-                return Err(format!("CP932.TXT に不正な 2 バイトコードがあります: {col1}"));
+                return Err(format!(
+                    "CP932.TXT に不正な 2 バイトコードがあります: {col1}"
+                ));
             };
             if let Some(slot) = dbcs.get_mut(ptr) {
                 *slot = uni as u16;
@@ -156,20 +158,34 @@ fn parse_whatwg_index(text: &str, name: &str, max_ptr: usize) -> Result<Vec<u16>
         }
         let mut parts = line.split('\t');
         let Some(col1) = parts.next() else {
-            return Err(format!("{name} {} 行目の列が不足しています", line_no.saturating_add(1)));
+            return Err(format!(
+                "{name} {} 行目の列が不足しています",
+                line_no.saturating_add(1)
+            ));
         };
         let Some(col2) = parts.next() else {
-            return Err(format!("{name} {} 行目の 2 列目が不足しています", line_no.saturating_add(1)));
+            return Err(format!(
+                "{name} {} 行目の 2 列目が不足しています",
+                line_no.saturating_add(1)
+            ));
         };
         let ptr = usize::from_str_radix(col1.trim(), 10).map_err(|_| {
-            format!("{name} {} 行目のポインタ値が不正です: {col1}", line_no.saturating_add(1))
+            format!(
+                "{name} {} 行目のポインタ値が不正です: {col1}",
+                line_no.saturating_add(1)
+            )
         })?;
         let uni = parse_hex_u32(col2.trim())?;
         if uni == 0 || uni > 0xFFFF {
-            return Err(format!("{name} {} 行目の Unicode 値が範囲外です: {col2}", line_no.saturating_add(1)));
+            return Err(format!(
+                "{name} {} 行目の Unicode 値が範囲外です: {col2}",
+                line_no.saturating_add(1)
+            ));
         }
         let Some(slot) = table.get_mut(ptr) else {
-            return Err(format!("{name} ポインタ {ptr} が上限 {max_ptr} を超過しています"));
+            return Err(format!(
+                "{name} ポインタ {ptr} が上限 {max_ptr} を超過しています"
+            ));
         };
         *slot = uni as u16;
     }
@@ -348,8 +364,11 @@ fn verify_self_roundtrip(t: &JisTables) -> Result<(), String> {
             ));
         }
     }
-    if sim_encode_jis0208(t, '髙' as u16).is_some() || sim_encode_jis0208(t, '①' as u16).is_some() {
-        return Err(String::from("CP932 専用拡張文字が JIS X 0208 エンコード表へ混入しています"));
+    if sim_encode_jis0208(t, '髙' as u16).is_some() || sim_encode_jis0208(t, '①' as u16).is_some()
+    {
+        return Err(String::from(
+            "CP932 専用拡張文字が JIS X 0208 エンコード表へ混入しています",
+        ));
     }
 
     Console::write_line(&format!(
@@ -373,7 +392,9 @@ fn verify_os_shift_jis(t: &JisTables) -> Result<(), String> {
             .decode(&[0x93, 0xFA, 0x96, 0x7B, 0x8C, 0xEA])
             .map_err(|e| format!("OS 側 SHIFT_JIS 標準文字列突合に失敗しました: {e}"))?;
         if basic != "日本語" {
-            return Err(format!("OS 側 SHIFT_JIS 標準文字列突合が不一致です: {basic}"));
+            return Err(format!(
+                "OS 側 SHIFT_JIS 標準文字列突合が不一致です: {basic}"
+            ));
         }
         Console::write_line(
             "OS 突合: 本環境 (musl iconv 等) は CP932 拡張領域非対応のため標準文字のみ検証し全件突合をスキップしました",
@@ -381,7 +402,8 @@ fn verify_os_shift_jis(t: &JisTables) -> Result<(), String> {
         return Ok(());
     }
 
-    let pua_supported = ProcessEncoding::SHIFT_JIS.decode(&[0xF0, 0x40]).as_deref() == Ok("\u{E000}");
+    let pua_supported =
+        ProcessEncoding::SHIFT_JIS.decode(&[0xF0, 0x40]).as_deref() == Ok("\u{E000}");
     let mut checked = 0usize;
 
     for b1 in 0x81u8..=0xFCu8 {
@@ -435,7 +457,9 @@ pub(crate) fn build_and_verify(
     let whatwg_0212 = parse_whatwg_index(jis0212_txt, "index-jis0212.txt", 8836)?;
 
     if cp932_dbcs != whatwg_0208 {
-        return Err(String::from("CP932.TXT (2バイト領域) と WHATWG index-jis0208.txt が一致しません"));
+        return Err(String::from(
+            "CP932.TXT (2バイト領域) と WHATWG index-jis0208.txt が一致しません",
+        ));
     }
     let cp932_count = whatwg_0208.iter().filter(|&&u| u != 0).count();
     Console::write_line(&format!(
@@ -461,7 +485,9 @@ pub(crate) fn build_and_verify(
                 }
                 if let Some(seen) = seen_uni.get_mut(u as usize) {
                     if *seen {
-                        return Err(format!("JIS0208_DEC 内で Unicode 値が重複しています: 0x{u:04X}"));
+                        return Err(format!(
+                            "JIS0208_DEC 内で Unicode 値が重複しています: 0x{u:04X}"
+                        ));
                     }
                     *seen = true;
                 }
@@ -479,7 +505,9 @@ pub(crate) fn build_and_verify(
     let nec_ibm_dec = whatwg_0208.get(8272..8648).unwrap_or(&[]).to_vec();
     let ibm_ext_dec = whatwg_0208.get(10716..11104).unwrap_or(&[]).to_vec();
     if nec_row13_dec.len() != 94 || nec_ibm_dec.len() != 376 || ibm_ext_dec.len() != 388 {
-        return Err(String::from("CP932 拡張領域のスライス長が想定と一致しません"));
+        return Err(String::from(
+            "CP932 拡張領域のスライス長が想定と一致しません",
+        ));
     }
 
     let mut jis0212_row_l1 = [0u8; 94];

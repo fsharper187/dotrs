@@ -26,14 +26,32 @@ pub(super) enum AnchorKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Expr {
     Empty,
-    Literal { ch: char, ignore_case: bool },
-    AnyChar { allow_newline: bool },
-    CharClass { ranges: Vec<(char, char)>, negated: bool, ignore_case: bool },
+    Literal {
+        ch: char,
+        ignore_case: bool,
+    },
+    AnyChar {
+        allow_newline: bool,
+    },
+    CharClass {
+        ranges: Vec<(char, char)>,
+        negated: bool,
+        ignore_case: bool,
+    },
     Anchor(AnchorKind),
     Concat(Vec<Expr>),
     Alternation(Vec<Expr>),
-    Repeat { inner: Box<Expr>, min: usize, max: Option<usize>, greedy: bool },
-    Capture { index: usize, name: Option<String>, inner: Box<Expr> },
+    Repeat {
+        inner: Box<Expr>,
+        min: usize,
+        max: Option<usize>,
+        greedy: bool,
+    },
+    Capture {
+        index: usize,
+        name: Option<String>,
+        inner: Box<Expr>,
+    },
 }
 
 /// 構文解析結果
@@ -62,9 +80,15 @@ pub(super) fn parse(pattern: &str, options: RegexOptions) -> Result<ParsedPatter
     let raw_ast = parser.parse_alternation(options)?;
     if let Some(ch) = parser.peek() {
         let (kind, msg) = if ch == ')' {
-            (RegexErrorKind::UnmatchedClosingParenthesis, "対応する開き括弧 '(' がない閉じ括弧 ')' があります")
+            (
+                RegexErrorKind::UnmatchedClosingParenthesis,
+                "対応する開き括弧 '(' がない閉じ括弧 ')' があります",
+            )
         } else {
-            (RegexErrorKind::UnclosedParenthesis, "予期しない文字で構文解析が中断されました")
+            (
+                RegexErrorKind::UnclosedParenthesis,
+                "予期しない文字で構文解析が中断されました",
+            )
         };
         return Err(err(kind, parser.pos, msg));
     }
@@ -148,10 +172,18 @@ impl<'a> Parser<'a> {
                     let (min, max) = self.parse_quantifier_bounds()?;
                     match last {
                         LastItem::Quantified => {
-                            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "量指定子を連続して指定することはできません"));
+                            return Err(err(
+                                RegexErrorKind::InvalidQuantifier,
+                                q_pos,
+                                "量指定子を連続して指定することはできません",
+                            ));
                         }
                         LastItem::None | LastItem::NonQuantifiable => {
-                            return Err(err(RegexErrorKind::QuantifierTargetMissing, q_pos, "量指定子の対象となる式が存在しません"));
+                            return Err(err(
+                                RegexErrorKind::QuantifierTargetMissing,
+                                q_pos,
+                                "量指定子の対象となる式が存在しません",
+                            ));
                         }
                         LastItem::Quantifiable => {}
                     }
@@ -165,7 +197,12 @@ impl<'a> Parser<'a> {
                     };
 
                     if let Some(target) = items.pop() {
-                        items.push(Expr::Repeat { inner: Box::new(target), min, max, greedy });
+                        items.push(Expr::Repeat {
+                            inner: Box::new(target),
+                            min,
+                            max,
+                            greedy,
+                        });
                     }
                     last = LastItem::Quantified;
                 }
@@ -174,7 +211,11 @@ impl<'a> Parser<'a> {
                     if !matches!(expr, Expr::Empty) || quantifiable {
                         items.push(expr);
                     }
-                    last = if quantifiable { LastItem::Quantifiable } else { LastItem::NonQuantifiable };
+                    last = if quantifiable {
+                        LastItem::Quantifiable
+                    } else {
+                        LastItem::NonQuantifiable
+                    };
                 }
                 '[' => {
                     let (expr, next_pos) = parse_char_class(self.pattern, self.pos, *flags)?;
@@ -189,7 +230,8 @@ impl<'a> Parser<'a> {
                         ParsedEscape::Char(c) => {
                             items.push(Expr::Literal {
                                 ch: c,
-                                ignore_case: flags.contains(RegexOptions::IGNORE_CASE) && c.is_ascii_alphabetic(),
+                                ignore_case: flags.contains(RegexOptions::IGNORE_CASE)
+                                    && c.is_ascii_alphabetic(),
                             });
                             last = LastItem::Quantifiable;
                         }
@@ -205,18 +247,28 @@ impl<'a> Parser<'a> {
                 }
                 '.' => {
                     let _ = self.advance();
-                    items.push(Expr::AnyChar { allow_newline: flags.contains(RegexOptions::SINGLELINE) });
+                    items.push(Expr::AnyChar {
+                        allow_newline: flags.contains(RegexOptions::SINGLELINE),
+                    });
                     last = LastItem::Quantifiable;
                 }
                 '^' => {
                     let _ = self.advance();
-                    let kind = if flags.contains(RegexOptions::MULTILINE) { AnchorKind::StartLine } else { AnchorKind::StartText };
+                    let kind = if flags.contains(RegexOptions::MULTILINE) {
+                        AnchorKind::StartLine
+                    } else {
+                        AnchorKind::StartText
+                    };
                     items.push(Expr::Anchor(kind));
                     last = LastItem::NonQuantifiable;
                 }
                 '$' => {
                     let _ = self.advance();
-                    let kind = if flags.contains(RegexOptions::MULTILINE) { AnchorKind::EndLine } else { AnchorKind::EndText };
+                    let kind = if flags.contains(RegexOptions::MULTILINE) {
+                        AnchorKind::EndLine
+                    } else {
+                        AnchorKind::EndText
+                    };
                     items.push(Expr::Anchor(kind));
                     last = LastItem::NonQuantifiable;
                 }
@@ -224,7 +276,8 @@ impl<'a> Parser<'a> {
                     let _ = self.advance();
                     items.push(Expr::Literal {
                         ch,
-                        ignore_case: flags.contains(RegexOptions::IGNORE_CASE) && ch.is_ascii_alphabetic(),
+                        ignore_case: flags.contains(RegexOptions::IGNORE_CASE)
+                            && ch.is_ascii_alphabetic(),
                     });
                     last = LastItem::Quantifiable;
                 }
@@ -241,7 +294,11 @@ impl<'a> Parser<'a> {
     fn parse_quantifier_bounds(&mut self) -> Result<(usize, Option<usize>), RegexError> {
         let q_pos = self.pos;
         let Some(first) = self.advance() else {
-            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "量指定子の解析に失敗しました"));
+            return Err(err(
+                RegexErrorKind::InvalidQuantifier,
+                q_pos,
+                "量指定子の解析に失敗しました",
+            ));
         };
         match first {
             '*' => Ok((0, None)),
@@ -258,17 +315,33 @@ impl<'a> Parser<'a> {
                         }
                         let (max, after_max) = self.parse_uint_in_brace(q_pos)?;
                         if after_max != '}' {
-                            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "繰り返し量指定子 {n,m} の構文が不正です"));
+                            return Err(err(
+                                RegexErrorKind::InvalidQuantifier,
+                                q_pos,
+                                "繰り返し量指定子 {n,m} の構文が不正です",
+                            ));
                         }
                         if min > max {
-                            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "繰り返し量指定子 {min,max} で min が max を超えています"));
+                            return Err(err(
+                                RegexErrorKind::InvalidQuantifier,
+                                q_pos,
+                                "繰り返し量指定子 {min,max} で min が max を超えています",
+                            ));
                         }
                         Ok((min, Some(max)))
                     }
-                    _ => Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "繰り返し量指定子 {n,m} の構文が不正です")),
+                    _ => Err(err(
+                        RegexErrorKind::InvalidQuantifier,
+                        q_pos,
+                        "繰り返し量指定子 {n,m} の構文が不正です",
+                    )),
                 }
             }
-            _ => Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "未対応の量指定子です")),
+            _ => Err(err(
+                RegexErrorKind::InvalidQuantifier,
+                q_pos,
+                "未対応の量指定子です",
+            )),
         }
     }
 
@@ -282,7 +355,13 @@ impl<'a> Parser<'a> {
                 val = val
                     .checked_mul(10)
                     .and_then(|v| v.checked_add(d))
-                    .ok_or_else(|| err(RegexErrorKind::PatternTooLarge, q_pos, "量指定子の繰り返し回数が大きすぎます"))?;
+                    .ok_or_else(|| {
+                        err(
+                            RegexErrorKind::PatternTooLarge,
+                            q_pos,
+                            "量指定子の繰り返し回数が大きすぎます",
+                        )
+                    })?;
                 let _ = self.advance();
             } else {
                 break;
@@ -290,18 +369,33 @@ impl<'a> Parser<'a> {
         }
 
         if !has_digits {
-            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "繰り返し量指定子 {n,m} に数値が指定されていません"));
+            return Err(err(
+                RegexErrorKind::InvalidQuantifier,
+                q_pos,
+                "繰り返し量指定子 {n,m} に数値が指定されていません",
+            ));
         }
         let Some(delim) = self.advance() else {
-            return Err(err(RegexErrorKind::InvalidQuantifier, q_pos, "繰り返し量指定子 {n,m} が閉じられていません"));
+            return Err(err(
+                RegexErrorKind::InvalidQuantifier,
+                q_pos,
+                "繰り返し量指定子 {n,m} が閉じられていません",
+            ));
         };
         Ok((val as usize, delim))
     }
 
-    fn parse_group(&mut self, current_flags: &mut RegexOptions) -> Result<(Expr, bool), RegexError> {
+    fn parse_group(
+        &mut self,
+        current_flags: &mut RegexOptions,
+    ) -> Result<(Expr, bool), RegexError> {
         let start_pos = self.pos;
         if self.depth >= MAX_AST_DEPTH {
-            return Err(err(RegexErrorKind::NestingTooDeep, start_pos, "括弧のネスト深さが上限 (128) を超えています"));
+            return Err(err(
+                RegexErrorKind::NestingTooDeep,
+                start_pos,
+                "括弧のネスト深さが上限 (128) を超えています",
+            ));
         }
         let _ = self.advance();
 
@@ -315,7 +409,11 @@ impl<'a> Parser<'a> {
             };
             let inner = self.parse_group_body(*current_flags, start_pos)?;
             let expr = match cap_index {
-                Some(index) => Expr::Capture { index, name: None, inner: Box::new(inner) },
+                Some(index) => Expr::Capture {
+                    index,
+                    name: None,
+                    inner: Box::new(inner),
+                },
                 None => inner,
             };
             return Ok((expr, true));
@@ -323,7 +421,11 @@ impl<'a> Parser<'a> {
 
         let _ = self.advance();
         let Some(kind_ch) = self.peek() else {
-            return Err(err(RegexErrorKind::UnclosedParenthesis, start_pos, "グループ '(?' が閉じられていません"));
+            return Err(err(
+                RegexErrorKind::UnclosedParenthesis,
+                start_pos,
+                "グループ '(?' が閉じられていません",
+            ));
         };
 
         match kind_ch {
@@ -334,28 +436,59 @@ impl<'a> Parser<'a> {
             '<' => {
                 let _ = self.advance();
                 if matches!(self.peek(), Some('=' | '!')) {
-                    return Err(err(RegexErrorKind::UnsupportedFeature, start_pos, "後読みアサーション (?<=...) / (?<!...) は非対応です"));
+                    return Err(err(
+                        RegexErrorKind::UnsupportedFeature,
+                        start_pos,
+                        "後読みアサーション (?<=...) / (?<!...) は非対応です",
+                    ));
                 }
                 let name = self.parse_group_name(start_pos)?;
                 let cap_index = self.group_names.len();
                 self.group_names.push(name.clone());
                 let inner = self.parse_group_body(*current_flags, start_pos)?;
-                Ok((Expr::Capture { index: cap_index, name: Some(name), inner: Box::new(inner) }, true))
+                Ok((
+                    Expr::Capture {
+                        index: cap_index,
+                        name: Some(name),
+                        inner: Box::new(inner),
+                    },
+                    true,
+                ))
             }
-            '=' | '!' => Err(err(RegexErrorKind::UnsupportedFeature, start_pos, "先読みアサーション (?=...) / (?!...) は非対応です")),
-            '>' => Err(err(RegexErrorKind::UnsupportedFeature, start_pos, "アトミックグループ (?>...) は非対応です")),
+            '=' | '!' => Err(err(
+                RegexErrorKind::UnsupportedFeature,
+                start_pos,
+                "先読みアサーション (?=...) / (?!...) は非対応です",
+            )),
+            '>' => Err(err(
+                RegexErrorKind::UnsupportedFeature,
+                start_pos,
+                "アトミックグループ (?>...) は非対応です",
+            )),
             'i' | 'm' | 's' | 'x' | 'n' | '-' => self.parse_inline_flags(current_flags, start_pos),
-            _ => Err(err(RegexErrorKind::UnsupportedFeature, start_pos, "未対応の拡張グループ構文です")),
+            _ => Err(err(
+                RegexErrorKind::UnsupportedFeature,
+                start_pos,
+                "未対応の拡張グループ構文です",
+            )),
         }
     }
 
-    fn parse_group_body(&mut self, inner_flags: RegexOptions, open_pos: usize) -> Result<Expr, RegexError> {
+    fn parse_group_body(
+        &mut self,
+        inner_flags: RegexOptions,
+        open_pos: usize,
+    ) -> Result<Expr, RegexError> {
         self.depth += 1;
         let res = self.parse_alternation(inner_flags);
         self.depth -= 1;
         let inner = res?;
         if self.peek() != Some(')') {
-            return Err(err(RegexErrorKind::UnclosedParenthesis, open_pos, "開き括弧 '(' に対応する閉じ括弧 ')' がありません"));
+            return Err(err(
+                RegexErrorKind::UnclosedParenthesis,
+                open_pos,
+                "開き括弧 '(' に対応する閉じ括弧 ')' がありません",
+            ));
         }
         let _ = self.advance();
         Ok(inner)
@@ -372,19 +505,42 @@ impl<'a> Parser<'a> {
             name.push(ch);
         }
         if !closed {
-            return Err(err(RegexErrorKind::InvalidGroupName, open_pos, "名前付きグループ (?<name>...) の '>' が閉じられていません"));
+            return Err(err(
+                RegexErrorKind::InvalidGroupName,
+                open_pos,
+                "名前付きグループ (?<name>...) の '>' が閉じられていません",
+            ));
         }
         if name.is_empty() {
-            return Err(err(RegexErrorKind::EmptyGroupName, open_pos, "名前付きグループのグループ名が空です"));
+            return Err(err(
+                RegexErrorKind::EmptyGroupName,
+                open_pos,
+                "名前付きグループのグループ名が空です",
+            ));
         }
         let mut chars = name.chars();
-        let valid_head = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+        let valid_head = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
         let valid_tail = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !valid_head || !valid_tail {
-            return Err(err(RegexErrorKind::InvalidGroupName, open_pos, "グループ名には英字・数字・'_' のみ使用でき、数字から始めることはできません"));
+            return Err(err(
+                RegexErrorKind::InvalidGroupName,
+                open_pos,
+                "グループ名には英字・数字・'_' のみ使用でき、数字から始めることはできません",
+            ));
         }
-        if self.group_names.iter().skip(1).any(|existing| existing == &name) {
-            return Err(err(RegexErrorKind::DuplicateGroupName, open_pos, "同じ名前のキャプチャグループが重複しています"));
+        if self
+            .group_names
+            .iter()
+            .skip(1)
+            .any(|existing| existing == &name)
+        {
+            return Err(err(
+                RegexErrorKind::DuplicateGroupName,
+                open_pos,
+                "同じ名前のキャプチャグループが重複しています",
+            ));
         }
         Ok(name)
     }
@@ -401,26 +557,42 @@ impl<'a> Parser<'a> {
 
         loop {
             let Some(ch) = self.advance() else {
-                return Err(err(RegexErrorKind::UnclosedParenthesis, open_pos, "インラインフラググループが閉じられていません"));
+                return Err(err(
+                    RegexErrorKind::UnclosedParenthesis,
+                    open_pos,
+                    "インラインフラググループが閉じられていません",
+                ));
             };
             match ch {
                 ':' => {
                     if !has_any {
-                        return Err(err(RegexErrorKind::UnsupportedFeature, open_pos, "インラインフラグの指定が空です"));
+                        return Err(err(
+                            RegexErrorKind::UnsupportedFeature,
+                            open_pos,
+                            "インラインフラグの指定が空です",
+                        ));
                     }
                     let scoped = current_flags.union(add).without(rem);
                     return Ok((self.parse_group_body(scoped, open_pos)?, true));
                 }
                 ')' => {
                     if !has_any {
-                        return Err(err(RegexErrorKind::UnsupportedFeature, open_pos, "インラインフラグの指定が空です"));
+                        return Err(err(
+                            RegexErrorKind::UnsupportedFeature,
+                            open_pos,
+                            "インラインフラグの指定が空です",
+                        ));
                     }
                     *current_flags = current_flags.union(add).without(rem);
                     return Ok((Expr::Empty, false));
                 }
                 '-' => {
                     if seen_minus {
-                        return Err(err(RegexErrorKind::UnsupportedFeature, open_pos, "インラインフラグ内の '-' が重複しています"));
+                        return Err(err(
+                            RegexErrorKind::UnsupportedFeature,
+                            open_pos,
+                            "インラインフラグ内の '-' が重複しています",
+                        ));
                     }
                     seen_minus = true;
                 }
@@ -439,7 +611,13 @@ impl<'a> Parser<'a> {
                     }
                     has_any = true;
                 }
-                _ => return Err(err(RegexErrorKind::UnsupportedFeature, open_pos, "未対応のインラインフラグが指定されました")),
+                _ => {
+                    return Err(err(
+                        RegexErrorKind::UnsupportedFeature,
+                        open_pos,
+                        "未対応のインラインフラグが指定されました",
+                    ));
+                }
             }
         }
     }
@@ -448,11 +626,16 @@ impl<'a> Parser<'a> {
 fn normalize_expr(expr: Expr) -> Expr {
     match expr {
         Expr::Empty => Expr::Empty,
-        Expr::Literal { ch, ignore_case } => {
-            Expr::Literal { ch, ignore_case: ignore_case && ch.is_ascii_alphabetic() }
-        }
+        Expr::Literal { ch, ignore_case } => Expr::Literal {
+            ch,
+            ignore_case: ignore_case && ch.is_ascii_alphabetic(),
+        },
         Expr::AnyChar { allow_newline } => Expr::AnyChar { allow_newline },
-        Expr::CharClass { mut ranges, negated, ignore_case } => {
+        Expr::CharClass {
+            mut ranges,
+            negated,
+            ignore_case,
+        } => {
             ranges.sort_unstable_by_key(|&(start, _)| start);
             let mut merged: Vec<(char, char)> = Vec::with_capacity(ranges.len());
             for (start, end) in ranges {
@@ -466,8 +649,14 @@ fn normalize_expr(expr: Expr) -> Expr {
                 }
                 merged.push((start, end));
             }
-            let has_ascii_alpha = merged.iter().any(|&(s, e)| (s <= 'Z' && e >= 'A') || (s <= 'z' && e >= 'a'));
-            Expr::CharClass { ranges: merged, negated, ignore_case: ignore_case && has_ascii_alpha }
+            let has_ascii_alpha = merged
+                .iter()
+                .any(|&(s, e)| (s <= 'Z' && e >= 'A') || (s <= 'z' && e >= 'a'));
+            Expr::CharClass {
+                ranges: merged,
+                negated,
+                ignore_case: ignore_case && has_ascii_alpha,
+            }
         }
         Expr::Anchor(kind) => match kind {
             AnchorKind::StartLine
@@ -494,13 +683,27 @@ fn normalize_expr(expr: Expr) -> Expr {
         }
         Expr::Alternation(branches) => {
             let mut norm: Vec<Expr> = branches.into_iter().map(normalize_expr).collect();
-            if norm.len() == 1 { norm.pop().unwrap_or(Expr::Empty) } else { Expr::Alternation(norm) }
+            if norm.len() == 1 {
+                norm.pop().unwrap_or(Expr::Empty)
+            } else {
+                Expr::Alternation(norm)
+            }
         }
-        Expr::Repeat { inner, min, max, greedy } => {
-            Expr::Repeat { inner: Box::new(normalize_expr(*inner)), min, max, greedy }
-        }
-        Expr::Capture { index, name, inner } => {
-            Expr::Capture { index, name, inner: Box::new(normalize_expr(*inner)) }
-        }
+        Expr::Repeat {
+            inner,
+            min,
+            max,
+            greedy,
+        } => Expr::Repeat {
+            inner: Box::new(normalize_expr(*inner)),
+            min,
+            max,
+            greedy,
+        },
+        Expr::Capture { index, name, inner } => Expr::Capture {
+            index,
+            name,
+            inner: Box::new(normalize_expr(*inner)),
+        },
     }
 }

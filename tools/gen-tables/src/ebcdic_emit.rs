@@ -73,7 +73,11 @@ fn emit_enc_pages(
     pages: &[EncPage],
     doc: &str,
 ) {
-    let _ = writeln!(out, "/// {doc} L1 インデックス (0 = 空ページ, 1..={} = 有効ページ)", pages.len());
+    let _ = writeln!(
+        out,
+        "/// {doc} L1 インデックス (0 = 空ページ, 1..={} = 有効ページ)",
+        pages.len()
+    );
     out.push_str("#[rustfmt::skip]\n");
     let _ = writeln!(out, "pub(super) static {l1_name}: [u8; 256] = [");
     push_u8_grid(out, l1, 32, "    ");
@@ -82,7 +86,10 @@ fn emit_enc_pages(
     let count = pages.len();
     let _ = writeln!(out, "/// {doc} 有効 BMP ページ ({count} ページ)");
     out.push_str("#[rustfmt::skip]\n");
-    let _ = writeln!(out, "pub(super) static {pages_name}: [[u16; 256]; {count}] = [");
+    let _ = writeln!(
+        out,
+        "pub(super) static {pages_name}: [[u16; 256]; {count}] = ["
+    );
     for page in pages {
         let _ = writeln!(out, "    // Page 0x{:02X}", page.hi_byte);
         push_compact_u16_elem(out, &page.slots, 64, "    ");
@@ -95,13 +102,17 @@ fn emit_ebcdic_sbcs(t: &EbcdicTables) -> String {
     out.push_str("// 本ファイルは ICU 公式データ (ibm-930_P120-1999.ucm / ibm-939_P120-1999.ucm) から機械生成されています。\n");
     out.push_str("// 手動編集を行わず、cargo gen-tables ebcdic で再生成してください。\n\n");
 
-    out.push_str("/// CP290 (Cp930 用 SBCS：半角カナ収録) デコード表（0xFFFF は未定義または SO/SI 予約）\n");
+    out.push_str(
+        "/// CP290 (Cp930 用 SBCS：半角カナ収録) デコード表（0xFFFF は未定義または SO/SI 予約）\n",
+    );
     out.push_str("#[rustfmt::skip]\n");
     out.push_str("pub(super) static CP290_DEC: [u16; 256] = [\n");
     push_u16_grid(&mut out, &t.cp290_dec, 16, "    ");
     out.push_str("];\n\n");
 
-    out.push_str("/// CP1027 (Cp939 用 SBCS：英小文字収録) デコード表（0xFFFF は未定義または SO/SI 予約）\n");
+    out.push_str(
+        "/// CP1027 (Cp939 用 SBCS：英小文字収録) デコード表（0xFFFF は未定義または SO/SI 予約）\n",
+    );
     out.push_str("#[rustfmt::skip]\n");
     out.push_str("pub(super) static CP1027_DEC: [u16; 256] = [\n");
     push_u16_grid(&mut out, &t.cp1027_dec, 16, "    ");
@@ -135,7 +146,12 @@ fn push_escaped_byte(out: &mut String, b: u8) {
     }
 }
 
-fn push_byte_literal_u16_le(out: &mut String, rows: &[&[u16]], pairs_per_line: usize, indent: &str) {
+fn push_byte_literal_u16_le(
+    out: &mut String,
+    rows: &[&[u16]],
+    pairs_per_line: usize,
+    indent: &str,
+) {
     out.push_str("b\"\\\n");
     out.push_str(indent);
     let mut col_pairs = 0usize;
@@ -155,7 +171,12 @@ fn push_byte_literal_u16_le(out: &mut String, rows: &[&[u16]], pairs_per_line: u
     out.push_str("\";\n");
 }
 
-fn push_byte_literal_u16_be(out: &mut String, pages: &[&[u16]], pairs_per_line: usize, indent: &str) {
+fn push_byte_literal_u16_be(
+    out: &mut String,
+    pages: &[&[u16]],
+    pairs_per_line: usize,
+    indent: &str,
+) {
     out.push_str("b\"\\\n");
     out.push_str(indent);
     let mut col_pairs = 0usize;
@@ -224,8 +245,11 @@ fn emit_ebcdic_dbcs_enc(t: &EbcdicTables) -> String {
         out,
         "pub(super) static EBCDIC_DBCS_ENC_BYTES: &[u8; {total_bytes}] = "
     );
-    let page_slices: alloc::vec::Vec<&[u16]> =
-        t.dbcs_enc_pages.iter().map(|p| p.slots.as_slice()).collect();
+    let page_slices: alloc::vec::Vec<&[u16]> = t
+        .dbcs_enc_pages
+        .iter()
+        .map(|p| p.slots.as_slice())
+        .collect();
     push_byte_literal_u16_be(&mut out, &page_slices, 64, "    ");
     out
 }

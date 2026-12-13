@@ -175,10 +175,18 @@ fn parse_fixed_hex(
     let mut value = 0u32;
     for _ in 0..digits {
         let Some(ch) = next_char_at(src, pos) else {
-            return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "16進エスケープの桁数が不足しています"));
+            return Err(err(
+                RegexErrorKind::InvalidHexEscape,
+                esc_offset,
+                "16進エスケープの桁数が不足しています",
+            ));
         };
         let Some(digit) = hex_digit_value(ch) else {
-            return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "16進エスケープに不正な文字が含まれています"));
+            return Err(err(
+                RegexErrorKind::InvalidHexEscape,
+                esc_offset,
+                "16進エスケープに不正な文字が含まれています",
+            ));
         };
         value = (value << 4) | digit;
         pos = pos.saturating_add(ch.len_utf8());
@@ -189,7 +197,11 @@ fn parse_fixed_hex(
 fn parse_x_escape(src: &str, esc_offset: usize, pos: usize) -> Result<(char, usize), RegexError> {
     let (val, next_pos) = parse_fixed_hex(src, esc_offset, pos, 2)?;
     let Some(ch) = char::from_u32(val) else {
-        return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "16進エスケープが有効な Unicode スカラー値ではありません"));
+        return Err(err(
+            RegexErrorKind::InvalidHexEscape,
+            esc_offset,
+            "16進エスケープが有効な Unicode スカラー値ではありません",
+        ));
     };
     Ok((ch, next_pos))
 }
@@ -201,33 +213,57 @@ fn parse_u_escape(src: &str, esc_offset: usize, pos: usize) -> Result<(char, usi
         let mut count = 0usize;
         loop {
             let Some(ch) = next_char_at(src, cur) else {
-                return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\u{...} エスケープの閉じ括弧 '}' が見つかりません"));
+                return Err(err(
+                    RegexErrorKind::InvalidHexEscape,
+                    esc_offset,
+                    "\\u{...} エスケープの閉じ括弧 '}' が見つかりません",
+                ));
             };
             if ch == '}' {
                 if count == 0 {
-                    return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\u{} の中身が空です"));
+                    return Err(err(
+                        RegexErrorKind::InvalidHexEscape,
+                        esc_offset,
+                        "\\u{} の中身が空です",
+                    ));
                 }
                 cur = cur.saturating_add(1);
                 break;
             }
             let Some(digit) = hex_digit_value(ch) else {
-                return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\u{...} エスケープに不正な16進文字が含まれています"));
+                return Err(err(
+                    RegexErrorKind::InvalidHexEscape,
+                    esc_offset,
+                    "\\u{...} エスケープに不正な16進文字が含まれています",
+                ));
             };
             count += 1;
             if count > 6 {
-                return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\u{...} エスケープは最大 6 桁までです"));
+                return Err(err(
+                    RegexErrorKind::InvalidHexEscape,
+                    esc_offset,
+                    "\\u{...} エスケープは最大 6 桁までです",
+                ));
             }
             val = (val << 4) | digit;
             cur = cur.saturating_add(ch.len_utf8());
         }
         let Some(decoded) = char::from_u32(val) else {
-            return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\u{...} が有効な Unicode スカラー値ではありません"));
+            return Err(err(
+                RegexErrorKind::InvalidHexEscape,
+                esc_offset,
+                "\\u{...} が有効な Unicode スカラー値ではありません",
+            ));
         };
         Ok((decoded, cur))
     } else {
         let (val, next_pos) = parse_fixed_hex(src, esc_offset, pos, 4)?;
         let Some(decoded) = char::from_u32(val) else {
-            return Err(err(RegexErrorKind::InvalidHexEscape, esc_offset, "\\uXXXX が有効な Unicode スカラー値ではありません"));
+            return Err(err(
+                RegexErrorKind::InvalidHexEscape,
+                esc_offset,
+                "\\uXXXX が有効な Unicode スカラー値ではありません",
+            ));
         };
         Ok((decoded, next_pos))
     }

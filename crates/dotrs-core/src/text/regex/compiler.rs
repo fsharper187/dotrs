@@ -325,7 +325,10 @@ impl Compiler {
         // 肯定・大小区別なし・全範囲が ASCII 内の場合のみ 1 命令 ByteSet へ最適化する。
         // 否定クラスは日本語等の非 ASCII UTF-8 文字（2〜4B）にも char 単位で一致する必要があるため、
         // ByteSet に潰さず UnicodeClass として char 単位で否定判定する。
-        if !negated && !ignore_case && !ranges.is_empty() && ranges.iter().all(|&(_, end)| end <= '\x7F')
+        if !negated
+            && !ignore_case
+            && !ranges.is_empty()
+            && ranges.iter().all(|&(_, end)| end <= '\x7F')
         {
             let mut set = ByteSet::EMPTY;
             for &(start, end) in ranges {

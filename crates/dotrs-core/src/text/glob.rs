@@ -145,13 +145,7 @@ fn glob_segment_match(
                 }
 
                 if p_ch == '[' {
-                    match match_char_class(
-                        pattern,
-                        next_p,
-                        t_ch,
-                        ignore_ascii_case,
-                        allow_escape,
-                    ) {
+                    match match_char_class(pattern, next_p, t_ch, ignore_ascii_case, allow_escape) {
                         Some((true, after_class)) => {
                             p_idx = after_class;
                             t_idx = next_t;

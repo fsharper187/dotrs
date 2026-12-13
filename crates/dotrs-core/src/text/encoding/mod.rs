@@ -92,7 +92,11 @@ impl Encoding {
             | b"ms932" | b"cswindows31j" | b"csshiftjis" | b"x-sjis" | b"ms_kanji" => {
                 Some(Self::ShiftJis)
             }
-            b"euc-jp" | b"euc_jp" | b"eucjp" | b"x-euc-jp" | b"cseucpkdfmtjapanese"
+            b"euc-jp"
+            | b"euc_jp"
+            | b"eucjp"
+            | b"x-euc-jp"
+            | b"cseucpkdfmtjapanese"
             | b"cp51932" => Some(Self::EucJp),
             b"iso-2022-jp" | b"iso2022-jp" | b"iso2022jp" | b"csiso2022jp" | b"jis"
             | b"cp50220" => Some(Self::Iso2022Jp),
@@ -263,11 +267,7 @@ impl Encoding {
 
     /// 表現できない文字を指定した代替文字列へ置き換えてエンコードします。
     #[inline]
-    pub fn encode_replace(
-        self,
-        text: &str,
-        replacement: &str,
-    ) -> Result<Vec<u8>, EncodingError> {
+    pub fn encode_replace(self, text: &str, replacement: &str) -> Result<Vec<u8>, EncodingError> {
         self.encode_dispatch(
             text,
             EncodingOptions::new(),
@@ -649,33 +649,81 @@ impl<'a> EncodeSink<'a> {
         out: &'a mut Vec<u8>,
         shift_state: SinkShiftState<'a>,
     ) -> Self {
-        Self { encoding, options, source_offset, out, shift_state }
+        Self {
+            encoding,
+            options,
+            source_offset,
+            out,
+            shift_state,
+        }
     }
 
     /// 代替文字列をターゲットエンコーディングで厳密エンコードして書き込みます。
     pub fn write_replacement_str(&mut self, s: &str) -> Result<(), EncodingError> {
         match &mut self.shift_state {
-            SinkShiftState::Ebcdic(st) => ebcdic::encode_strict_into(self.encoding, s, self.options, self.source_offset, Some(*st), self.out),
-            SinkShiftState::Iso(st) => japanese::sink_write_replacement(self.encoding, s, self.options, self.source_offset, Some(*st), self.out),
-            SinkShiftState::None => japanese::sink_write_replacement(self.encoding, s, self.options, self.source_offset, None, self.out),
+            SinkShiftState::Ebcdic(st) => ebcdic::encode_strict_into(
+                self.encoding,
+                s,
+                self.options,
+                self.source_offset,
+                Some(*st),
+                self.out,
+            ),
+            SinkShiftState::Iso(st) => japanese::sink_write_replacement(
+                self.encoding,
+                s,
+                self.options,
+                self.source_offset,
+                Some(*st),
+                self.out,
+            ),
+            SinkShiftState::None => japanese::sink_write_replacement(
+                self.encoding,
+                s,
+                self.options,
+                self.source_offset,
+                None,
+                self.out,
+            ),
         }
     }
 
     /// 生の 1 バイト系バイト列をそのまま出力バッファへ書き込みます。
     pub fn write_raw_sbcs(&mut self, bytes: &[u8]) -> Result<(), EncodingError> {
         match &mut self.shift_state {
-            SinkShiftState::Ebcdic(st) => ebcdic::sink_write_raw_sbcs(self.encoding, self.source_offset, *st, bytes, self.out),
-            SinkShiftState::Iso(st) => { japanese::sink_write_raw_sbcs(Some(*st), bytes, self.out); Ok(()) }
-            SinkShiftState::None => { japanese::sink_write_raw_sbcs(None, bytes, self.out); Ok(()) }
+            SinkShiftState::Ebcdic(st) => {
+                ebcdic::sink_write_raw_sbcs(self.encoding, self.source_offset, *st, bytes, self.out)
+            }
+            SinkShiftState::Iso(st) => {
+                japanese::sink_write_raw_sbcs(Some(*st), bytes, self.out);
+                Ok(())
+            }
+            SinkShiftState::None => {
+                japanese::sink_write_raw_sbcs(None, bytes, self.out);
+                Ok(())
+            }
         }
     }
 
     /// 生の 2 バイト文字ペア（DBCS 外字等）を出力バッファへ書き込みます。
     pub fn write_raw_dbcs_pair(&mut self, b1: u8, b2: u8) -> Result<(), EncodingError> {
         match &mut self.shift_state {
-            SinkShiftState::Ebcdic(st) => ebcdic::sink_write_raw_dbcs_pair(self.encoding, self.source_offset, *st, b1, b2, self.out),
-            SinkShiftState::Iso(st) => { japanese::sink_write_raw_dbcs_pair(Some(*st), b1, b2, self.out); Ok(()) }
-            SinkShiftState::None => { japanese::sink_write_raw_dbcs_pair(None, b1, b2, self.out); Ok(()) }
+            SinkShiftState::Ebcdic(st) => ebcdic::sink_write_raw_dbcs_pair(
+                self.encoding,
+                self.source_offset,
+                *st,
+                b1,
+                b2,
+                self.out,
+            ),
+            SinkShiftState::Iso(st) => {
+                japanese::sink_write_raw_dbcs_pair(Some(*st), b1, b2, self.out);
+                Ok(())
+            }
+            SinkShiftState::None => {
+                japanese::sink_write_raw_dbcs_pair(None, b1, b2, self.out);
+                Ok(())
+            }
         }
     }
 }
@@ -776,13 +824,8 @@ pub(super) fn apply_encode_fallback(
             }
         }
         EncodeFallback::Hook(hook) => {
-            let mut sink = EncodeSink::with_shift_state(
-                encoding,
-                options,
-                offset,
-                out,
-                SinkShiftState::None,
-            );
+            let mut sink =
+                EncodeSink::with_shift_state(encoding, options, offset, out, SinkShiftState::None);
             hook(UnmappedChar { offset, ch }, &mut sink)
         }
     }

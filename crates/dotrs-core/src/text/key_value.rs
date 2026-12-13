@@ -39,7 +39,11 @@ impl KeyValueError {
 impl fmt::Display for KeyValueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.line > 0 {
-            write!(f, "キー・値テキスト解析エラー ({} 行目): {}", self.line, self.message)
+            write!(
+                f,
+                "キー・値テキスト解析エラー ({} 行目): {}",
+                self.line, self.message
+            )
         } else {
             write!(f, "キー・値テキスト解析エラー: {}", self.message)
         }
@@ -154,14 +158,22 @@ impl KeyValueDocument {
 
     /// 無所属セクションからキーの値を取得します（不在時は `IoErrorKind::NotFound`）。
     pub fn try_get(&self, key: &str) -> IoResult<&str> {
-        self.get(key)
-            .ok_or_else(|| IoError::new(IoErrorKind::NotFound, "指定されたキーがドキュメント内に存在しません"))
+        self.get(key).ok_or_else(|| {
+            IoError::new(
+                IoErrorKind::NotFound,
+                "指定されたキーがドキュメント内に存在しません",
+            )
+        })
     }
 
     /// 指定セクションからキーの値を取得します（不在時は `IoErrorKind::NotFound`）。
     pub fn try_get_in_section(&self, section: &str, key: &str) -> IoResult<&str> {
-        self.get_in_section(section, key)
-            .ok_or_else(|| IoError::new(IoErrorKind::NotFound, "指定されたキーがセクション内に存在しません"))
+        self.get_in_section(section, key).ok_or_else(|| {
+            IoError::new(
+                IoErrorKind::NotFound,
+                "指定されたキーがセクション内に存在しません",
+            )
+        })
     }
 
     /// 無所属セクションへキーと値を設定します（既存キーは元の位置・コメントを保持して更新）。
@@ -222,7 +234,10 @@ impl KeyValueDocument {
     }
 
     /// 指定セクションのエントリを順序保持辞書 `OrderedDictionary<String, String>` へ変換します。
-    pub fn to_ordered_dictionary(&self, section: Option<&str>) -> OrderedDictionary<String, String> {
+    pub fn to_ordered_dictionary(
+        &self,
+        section: Option<&str>,
+    ) -> OrderedDictionary<String, String> {
         let mut dict = OrderedDictionary::new();
         for (k, v) in self.entries(section) {
             dict.insert(String::from(k), String::from(v));
@@ -242,7 +257,9 @@ impl KeyValueDocument {
                 out.push_str(nl);
             }
             match node {
-                KvNode::CommentOrBlank(raw) | KvNode::SectionHeader { raw, .. } => out.push_str(raw),
+                KvNode::CommentOrBlank(raw) | KvNode::SectionHeader { raw, .. } => {
+                    out.push_str(raw)
+                }
                 KvNode::Entry(entry) => match &entry.raw {
                     Some(raw) => out.push_str(raw),
                     None => format_entry(self.format, entry, &mut out),
@@ -404,7 +421,10 @@ fn split_assignment(
     forbid_space_in_key: bool,
 ) -> Result<(&str, String, &str), KeyValueError> {
     let Some((raw_lhs, raw_rhs)) = assignment.split_once('=') else {
-        return Err(KeyValueError::new(line_no, "エントリに '=' が見つかりません"));
+        return Err(KeyValueError::new(
+            line_no,
+            "エントリに '=' が見つかりません",
+        ));
     };
     let key = raw_lhs.trim_end_matches([' ', '\t']);
     if key.is_empty() || (forbid_space_in_key && key.contains([' ', '\t'])) {
@@ -423,7 +443,10 @@ fn parse_quoted_rhs(
 ) -> Result<Option<(String, QuoteStyle, Option<String>)>, KeyValueError> {
     let (val, style, tail) = if let Some(after_q) = rhs.strip_prefix('\'') {
         let Some((inner, tail)) = after_q.split_once('\'') else {
-            return Err(KeyValueError::new(line_no, "単一引用符が閉じられていません"));
+            return Err(KeyValueError::new(
+                line_no,
+                "単一引用符が閉じられていません",
+            ));
         };
         (String::from(inner), QuoteStyle::Single, tail)
     } else if let Some(after_q) = rhs.strip_prefix('"') {
@@ -434,10 +457,13 @@ fn parse_quoted_rhs(
     };
 
     let tail_trimmed = tail.trim_ascii();
-    let valid_comment = tail_trimmed.starts_with('#')
-        || (allow_semicolon_comment && tail_trimmed.starts_with(';'));
+    let valid_comment =
+        tail_trimmed.starts_with('#') || (allow_semicolon_comment && tail_trimmed.starts_with(';'));
     if !tail_trimmed.is_empty() && !valid_comment {
-        return Err(KeyValueError::new(line_no, "引用符の後ろに不正な文字があります"));
+        return Err(KeyValueError::new(
+            line_no,
+            "引用符の後ろに不正な文字があります",
+        ));
     }
     let comment = (!tail_trimmed.is_empty()).then(|| String::from(tail));
     Ok(Some((val, style, comment)))
@@ -476,11 +502,17 @@ fn parse_ini_lines(lines: &[&str], nodes: &mut Vec<KvNode>) -> Result<(), KeyVal
         }
         if let Some(after_open) = trimmed.strip_prefix('[') {
             let Some((raw_sec, after_close)) = after_open.split_once(']') else {
-                return Err(KeyValueError::new(line_no, "INI セクションヘッダの閉じ括弧 ']' がありません"));
+                return Err(KeyValueError::new(
+                    line_no,
+                    "INI セクションヘッダの閉じ括弧 ']' がありません",
+                ));
             };
             let tail = after_close.trim_ascii();
             if !tail.is_empty() && !tail.starts_with([';', '#']) {
-                return Err(KeyValueError::new(line_no, "INI セクションヘッダの後ろに不正な文字があります"));
+                return Err(KeyValueError::new(
+                    line_no,
+                    "INI セクションヘッダの後ろに不正な文字があります",
+                ));
             }
             let name = raw_sec.trim_ascii();
             if name.is_empty() {
@@ -488,16 +520,31 @@ fn parse_ini_lines(lines: &[&str], nodes: &mut Vec<KvNode>) -> Result<(), KeyVal
             }
             let sec_name = String::from(name);
             current_section = Some(sec_name.clone());
-            nodes.push(KvNode::SectionHeader { raw: String::from(line), name: sec_name });
+            nodes.push(KvNode::SectionHeader {
+                raw: String::from(line),
+                name: sec_name,
+            });
             continue;
         }
         let (prefix, after_ws) = split_leading_ws(line);
         let (key, separator, rhs) = split_assignment(line_no, after_ws, false)?;
         let parsed = match parse_quoted_rhs(line_no, rhs, true, false)? {
             Some(p) => p,
-            None => (String::from(rhs.trim_end_matches([' ', '\t'])), QuoteStyle::None, None),
+            None => (
+                String::from(rhs.trim_end_matches([' ', '\t'])),
+                QuoteStyle::None,
+                None,
+            ),
         };
-        push_entry(nodes, current_section.clone(), prefix, key, separator, parsed, line);
+        push_entry(
+            nodes,
+            current_section.clone(),
+            prefix,
+            key,
+            separator,
+            parsed,
+            line,
+        );
     }
     Ok(())
 }
@@ -540,13 +587,21 @@ fn parse_dotenv_unquoted(rhs: &str) -> (String, QuoteStyle, Option<String>) {
         prev_space = matches!(ch, ' ' | '\t');
     }
     let Some(pos) = comment_pos else {
-        return (String::from(rhs.trim_end_matches([' ', '\t'])), QuoteStyle::None, None);
+        return (
+            String::from(rhs.trim_end_matches([' ', '\t'])),
+            QuoteStyle::None,
+            None,
+        );
     };
     let before = rhs.get(..pos).unwrap_or("");
     let val_trimmed = before.trim_end_matches([' ', '\t']);
     let ws_gap = before.strip_prefix(val_trimmed).unwrap_or("");
     let comment_text = rhs.get(pos..).unwrap_or("");
-    (String::from(val_trimmed), QuoteStyle::None, Some(format!("{ws_gap}{comment_text}")))
+    (
+        String::from(val_trimmed),
+        QuoteStyle::None,
+        Some(format!("{ws_gap}{comment_text}")),
+    )
 }
 
 fn parse_double_quoted(
@@ -570,12 +625,20 @@ fn parse_double_quoted(
                     out.push('\\');
                     out.push(other);
                 }
-                None => return Err(KeyValueError::new(line_no, "二重引用符内のエスケープが途中で終了しています")),
+                None => {
+                    return Err(KeyValueError::new(
+                        line_no,
+                        "二重引用符内のエスケープが途中で終了しています",
+                    ));
+                }
             },
             c => out.push(c),
         }
     }
-    Err(KeyValueError::new(line_no, "二重引用符が閉じられていません"))
+    Err(KeyValueError::new(
+        line_no,
+        "二重引用符が閉じられていません",
+    ))
 }
 
 fn has_odd_trailing_backslashes(s: &str) -> bool {
@@ -714,19 +777,29 @@ fn push_properties_escape(
         'u' => {
             let code = read_hex4(line_no, chars)?;
             let scalar = if (0xD800..=0xDBFF).contains(&code) {
-                if !matches!(chars.next(), Some((_, '\\'))) || !matches!(chars.next(), Some((_, 'u')))
+                if !matches!(chars.next(), Some((_, '\\')))
+                    || !matches!(chars.next(), Some((_, 'u')))
                 {
-                    return Err(KeyValueError::new(line_no, "上位サロゲートの後に下位サロゲート '\\uXXXX' がありません"));
+                    return Err(KeyValueError::new(
+                        line_no,
+                        "上位サロゲートの後に下位サロゲート '\\uXXXX' がありません",
+                    ));
                 }
                 let low = read_hex4(line_no, chars)?;
                 if !(0xDC00..=0xDFFF).contains(&low) {
-                    return Err(KeyValueError::new(line_no, "不正な下位サロゲート '\\uXXXX' です"));
+                    return Err(KeyValueError::new(
+                        line_no,
+                        "不正な下位サロゲート '\\uXXXX' です",
+                    ));
                 }
                 0x10000u32
                     .saturating_add((u32::from(code).saturating_sub(0xD800)) << 10)
                     .saturating_add(u32::from(low).saturating_sub(0xDC00))
             } else if (0xDC00..=0xDFFF).contains(&code) {
-                return Err(KeyValueError::new(line_no, "孤立した下位サロゲート '\\uXXXX' です"));
+                return Err(KeyValueError::new(
+                    line_no,
+                    "孤立した下位サロゲート '\\uXXXX' です",
+                ));
             } else {
                 u32::from(code)
             };
@@ -746,10 +819,16 @@ fn read_hex4(
     let mut val = 0u16;
     for _ in 0..4 {
         let Some((_, ch)) = chars.next() else {
-            return Err(KeyValueError::new(line_no, "Unicode エスケープ '\\uXXXX' の桁数が不足しています"));
+            return Err(KeyValueError::new(
+                line_no,
+                "Unicode エスケープ '\\uXXXX' の桁数が不足しています",
+            ));
         };
         let Some(digit) = ch.to_digit(16) else {
-            return Err(KeyValueError::new(line_no, "Unicode エスケープ '\\uXXXX' に 16 進以外の文字が含まれています"));
+            return Err(KeyValueError::new(
+                line_no,
+                "Unicode エスケープ '\\uXXXX' に 16 進以外の文字が含まれています",
+            ));
         };
         val = (val << 4) | (digit as u16);
     }

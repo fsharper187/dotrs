@@ -23,12 +23,12 @@ const PTR_MASK: u16 = 0x3FFF;
 
 /// 7 組の記号揺れ対象: `(JIS 標準文字, CP932/Windows-31J 文字, JIS X 0208 ポインタ)`
 pub(super) const COMPAT_SYMBOL_PAIRS: [(char, char, usize); 7] = [
-    ('\u{2014}', '\u{2015}', 28),  // 1区29点 (0x815C): ダッシュ / ホリゾンタルバー
-    ('\u{301C}', '\u{FF5E}', 32),  // 1区33点 (0x8160): 波ダッシュ / 全角チルダ
-    ('\u{2016}', '\u{2225}', 33),  // 1区34点 (0x8161): 平行記号
-    ('\u{2212}', '\u{FF0D}', 60),  // 1区61点 (0x817C): 負号 / 全角ハイフンマイナス
-    ('\u{00A2}', '\u{FFE0}', 80),  // 1区81点 (0x8191): セント記号
-    ('\u{00A3}', '\u{FFE1}', 81),  // 1区82点 (0x8192): ポンド記号
+    ('\u{2014}', '\u{2015}', 28), // 1区29点 (0x815C): ダッシュ / ホリゾンタルバー
+    ('\u{301C}', '\u{FF5E}', 32), // 1区33点 (0x8160): 波ダッシュ / 全角チルダ
+    ('\u{2016}', '\u{2225}', 33), // 1区34点 (0x8161): 平行記号
+    ('\u{2212}', '\u{FF0D}', 60), // 1区61点 (0x817C): 負号 / 全角ハイフンマイナス
+    ('\u{00A2}', '\u{FFE0}', 80), // 1区81点 (0x8191): セント記号
+    ('\u{00A3}', '\u{FFE1}', 81), // 1区82点 (0x8192): ポンド記号
     ('\u{00AC}', '\u{FFE2}', 137), // 2区44点 (0x81CA): 否定記号
 ];
 
@@ -95,10 +95,7 @@ pub(super) fn decode_cp932_pointer(pointer: usize) -> Option<char> {
     } else if (8272..=8647).contains(&pointer) {
         CP932_NEC_IBM_DEC.get(pointer - 8272).copied().unwrap_or(0)
     } else if (10716..=11103).contains(&pointer) {
-        CP932_IBM_EXT_DEC
-            .get(pointer - 10716)
-            .copied()
-            .unwrap_or(0)
+        CP932_IBM_EXT_DEC.get(pointer - 10716).copied().unwrap_or(0)
     } else if pointer < 8836 {
         JIS0208_DEC.get(pointer).copied().unwrap_or(0)
     } else {
@@ -259,8 +256,7 @@ pub(super) fn encode_ebcdic_sbcs(is_cp939: bool, ch: char, accept_fallback: bool
     if entry == 0 {
         return None;
     }
-    if (entry & EBCDIC_SBCS_FLAG_RT) != 0
-        || (accept_fallback && (entry & EBCDIC_SBCS_FLAG_FB) != 0)
+    if (entry & EBCDIC_SBCS_FLAG_RT) != 0 || (accept_fallback && (entry & EBCDIC_SBCS_FLAG_FB) != 0)
     {
         Some((entry & 0xFF) as u8)
     } else {

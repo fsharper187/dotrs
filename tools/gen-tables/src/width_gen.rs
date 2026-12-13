@@ -136,7 +136,9 @@ fn parse_unicode_data(text: &str, zw: &mut [bool]) -> Result<(), String> {
             continue;
         };
         let Some(name) = fields.next() else {
-            return Err(format!("UnicodeData.txt の名前列が不足しています: {trimmed}"));
+            return Err(format!(
+                "UnicodeData.txt の名前列が不足しています: {trimmed}"
+            ));
         };
         let Some(gc) = fields.next() else {
             return Err(format!(
@@ -149,7 +151,9 @@ fn parse_unicode_data(text: &str, zw: &mut [bool]) -> Result<(), String> {
 
         if name.starts_with('<') && name.ends_with(", First>") {
             if range_first.is_some() {
-                return Err(format!("UnicodeData.txt の First/Last 範囲が重複しています: {trimmed}"));
+                return Err(format!(
+                    "UnicodeData.txt の First/Last 範囲が重複しています: {trimmed}"
+                ));
             }
             range_first = Some((cp, zero));
         } else if name.starts_with('<') && name.ends_with(", Last>") {
@@ -250,7 +254,9 @@ fn verify_sorted_non_overlapping(name: &str, ranges: &[(u32, u32)]) -> Result<()
     let mut prev_hi: Option<u32> = None;
     for &(lo, hi) in ranges {
         if lo > hi {
-            return Err(format!("{name} に不正範囲があります: 0x{lo:04X}..=0x{hi:04X}"));
+            return Err(format!(
+                "{name} に不正範囲があります: 0x{lo:04X}..=0x{hi:04X}"
+            ));
         }
         if lo <= 0xDFFF && hi >= 0xD800 {
             return Err(format!(
@@ -282,9 +288,7 @@ fn verify_tables(tables: &WidthTables) -> Result<(), String> {
             || in_ranges(cp, &tables.wide_ranges)
             || in_ranges(cp, &tables.ambiguous_ranges)
         {
-            return Err(format!(
-                "ゼロ幅文字 U+{cp:04X} の分類検証に失敗しました"
-            ));
+            return Err(format!("ゼロ幅文字 U+{cp:04X} の分類検証に失敗しました"));
         }
     }
 
@@ -329,7 +333,10 @@ fn verify_tables(tables: &WidthTables) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn build_and_verify(eaw_txt: &str, unicode_data_txt: &str) -> Result<WidthTables, String> {
+pub(crate) fn build_and_verify(
+    eaw_txt: &str,
+    unicode_data_txt: &str,
+) -> Result<WidthTables, String> {
     let mut eaw = vec![EAW_OTHER; UNICODE_LEN];
     let mut zw = vec![false; UNICODE_LEN];
 
@@ -450,10 +457,7 @@ pub(crate) fn emit_or_check(
                 target_path.as_str()
             )
         })?;
-        Console::write_line(&format!(
-            "生成完了: {} ({lines} 行)",
-            target_path.as_str()
-        ));
+        Console::write_line(&format!("生成完了: {} ({lines} 行)", target_path.as_str()));
     }
 
     Ok(())

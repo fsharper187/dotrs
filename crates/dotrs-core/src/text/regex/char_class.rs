@@ -146,10 +146,18 @@ fn push_class_atom(out: &mut Vec<(char, char)>, atom: ClassAtom) {
     const D_NEG: [(char, char); 3] = [('\0', '/'), (':', '\u{D7FF}'), ('\u{E000}', '\u{10FFFF}')];
     const W_POS: [(char, char); 4] = [('0', '9'), ('A', 'Z'), ('_', '_'), ('a', 'z')];
     const W_NEG: [(char, char); 6] = [
-        ('\0', '/'), (':', '@'), ('[', '^'), ('`', '`'), ('{', '\u{D7FF}'), ('\u{E000}', '\u{10FFFF}'),
+        ('\0', '/'),
+        (':', '@'),
+        ('[', '^'),
+        ('`', '`'),
+        ('{', '\u{D7FF}'),
+        ('\u{E000}', '\u{10FFFF}'),
     ];
     const S_NEG: [(char, char); 4] = [
-        ('\0', '\x08'), ('\x0e', '\x1f'), ('!', '\u{D7FF}'), ('\u{E000}', '\u{10FFFF}'),
+        ('\0', '\x08'),
+        ('\x0e', '\x1f'),
+        ('!', '\u{D7FF}'),
+        ('\u{E000}', '\u{10FFFF}'),
     ];
     match atom {
         ClassAtom::Char(ch) => out.push((ch, ch)),

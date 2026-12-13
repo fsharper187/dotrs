@@ -93,15 +93,15 @@ pub mod prelude {
         HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
         HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
     };
-    pub use crate::System::Text::{AmbiguousWidth, WidthTargets};
-    #[cfg(feature = "encoding")]
-    pub use crate::System::Text::{Encoding, EncodingError, EncodingReader, EncodingWriter};
     #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
     #[cfg(feature = "regex")]
     pub use crate::System::Text::RegularExpressions::{
         Regex, RegexError, RegexMatch, RegexOptions,
     };
+    pub use crate::System::Text::{AmbiguousWidth, WidthTargets};
+    #[cfg(feature = "encoding")]
+    pub use crate::System::Text::{Encoding, EncodingError, EncodingReader, EncodingWriter};
     pub use crate::System::Threading::{
         CancellationToken, CancellationTokenSource, Task, block_on,
     };
