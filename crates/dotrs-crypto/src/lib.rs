@@ -18,7 +18,8 @@ pub mod System {
             pub use crate::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305};
             pub use crate::ct::{Zeroize, Zeroizing, fixed_time_eq, zeroize_bytes};
             pub use crate::ecc::{
-                Secp256k1Signature, Secp256k1SigningKey, Secp256k1VerifyingKey, secp256k1_ecdh,
+                P256Signature, P256SigningKey, P256VerifyingKey, Secp256k1Signature,
+                Secp256k1SigningKey, Secp256k1VerifyingKey, p256_ecdh, secp256k1_ecdh,
             };
             pub use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
             pub use crate::hash::{Ripemd160, Sha1, Sha256, Sha384, Sha512};

@@ -1,5 +1,7 @@
+pub(crate) mod p256;
 pub(crate) mod secp256k1;
 
+pub use self::p256::{P256Signature, P256SigningKey, P256VerifyingKey, p256_ecdh};
 pub use self::secp256k1::{
     Secp256k1Signature, Secp256k1SigningKey, Secp256k1VerifyingKey, secp256k1_ecdh,
 };
@@ -143,6 +145,180 @@ pub(crate) fn ct_eq_limbs_256(a: &[u64; 4], b: &[u64; 4]) -> u8 {
     let diff = (a0 ^ b0) | (a1 ^ b1) | (a2 ^ b2) | (a3 ^ b3);
     let nonzero = ((diff | diff.wrapping_neg()) >> 63) as u8;
     nonzero ^ 1
+}
+
+/// 奇数 `m0` に対してモンゴメリ縮約係数 `-m0^{-1} mod 2^64` をコンパイル時算出します。
+pub(crate) const fn compute_mont_inv_neg(m0: u64) -> u64 {
+    let mut inv = 1u64;
+    let mut i = 0u32;
+    while i < 6 {
+        inv = inv.wrapping_mul(2u64.wrapping_sub(m0.wrapping_mul(inv)));
+        i += 1;
+    }
+    inv.wrapping_neg()
+}
+
+/// コンパイル時定数用の分岐レス加算 `(a + b) mod m`（`a, b < m` 前提）。
+const fn add_mod_const_256(a: [u64; 4], b: [u64; 4], m: &[u64; 4]) -> [u64; 4] {
+    let [a0, a1, a2, a3] = a;
+    let [b0, b1, b2, b3] = b;
+    let [m0, m1, m2, m3] = *m;
+
+    let (s0, c) = adc64(a0, b0, 0);
+    let (s1, c) = adc64(a1, b1, c);
+    let (s2, c) = adc64(a2, b2, c);
+    let (s3, carry) = adc64(a3, b3, c);
+
+    let (d0, borrow) = sbb64(s0, m0, 0);
+    let (d1, borrow) = sbb64(s1, m1, borrow);
+    let (d2, borrow) = sbb64(s2, m2, borrow);
+    let (d3, borrow) = sbb64(s3, m3, borrow);
+
+    let underflow = (carry ^ borrow) & 1;
+    let mask = 0u64.wrapping_sub(underflow);
+    [
+        d0 ^ (mask & (d0 ^ s0)),
+        d1 ^ (mask & (d1 ^ s1)),
+        d2 ^ (mask & (d2 ^ s2)),
+        d3 ^ (mask & (d3 ^ s3)),
+    ]
+}
+
+/// $2^{255} < m < 2^{256}$ を満たす法 `m` に対し $R \bmod m = 2^{256} - m$ を算出します。
+pub(crate) const fn compute_r_mod_256(m: &[u64; 4]) -> [u64; 4] {
+    let [m0, m1, m2, m3] = *m;
+    let (r0, borrow) = sbb64(0, m0, 0);
+    let (r1, borrow) = sbb64(0, m1, borrow);
+    let (r2, borrow) = sbb64(0, m2, borrow);
+    let (r3, _) = sbb64(0, m3, borrow);
+    [r0, r1, r2, r3]
+}
+
+/// $R^2 \bmod m = 2^{512} \bmod m$ をコンパイル時算出します。
+pub(crate) const fn compute_r2_mod_256(m: &[u64; 4]) -> [u64; 4] {
+    let mut cur = compute_r_mod_256(m);
+    let mut i = 0u32;
+    while i < 256 {
+        cur = add_mod_const_256(cur, cur, m);
+        i += 1;
+    }
+    cur
+}
+
+/// 4 リム × 4 リムの 512-bit 乗算（分岐ゼロ・コンパイル時対応）。
+#[inline(always)]
+pub(crate) const fn mul_wide_256(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
+    let [a0, a1, a2, a3] = *a;
+    let [b0, b1, b2, b3] = *b;
+
+    let (r0, c) = mac64(0, a0, b0, 0);
+    let (r1, c) = mac64(0, a0, b1, c);
+    let (r2, c) = mac64(0, a0, b2, c);
+    let (r3, r4) = mac64(0, a0, b3, c);
+
+    let (r1, c) = mac64(r1, a1, b0, 0);
+    let (r2, c) = mac64(r2, a1, b1, c);
+    let (r3, c) = mac64(r3, a1, b2, c);
+    let (r4, r5) = mac64(r4, a1, b3, c);
+
+    let (r2, c) = mac64(r2, a2, b0, 0);
+    let (r3, c) = mac64(r3, a2, b1, c);
+    let (r4, c) = mac64(r4, a2, b2, c);
+    let (r5, r6) = mac64(r5, a2, b3, c);
+
+    let (r3, c) = mac64(r3, a3, b0, 0);
+    let (r4, c) = mac64(r4, a3, b1, c);
+    let (r5, c) = mac64(r5, a3, b2, c);
+    let (r6, r7) = mac64(r6, a3, b3, c);
+
+    [r0, r1, r2, r3, r4, r5, r6, r7]
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+const fn mont_step_const(
+    x0: u64,
+    x1: u64,
+    x2: u64,
+    x3: u64,
+    x4: u64,
+    x5: u64,
+    x6: u64,
+    x7: u64,
+    x8: u64,
+    modulus: &[u64; 4],
+    inv_neg: u64,
+) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    let [m0, m1, m2, m3] = *modulus;
+    let k = x0.wrapping_mul(inv_neg);
+    let (_, c) = mac64(x0, k, m0, 0);
+    let (y1, c) = mac64(x1, k, m1, c);
+    let (y2, c) = mac64(x2, k, m2, c);
+    let (y3, c) = mac64(x3, k, m3, c);
+    let (y4, c) = adc64(x4, c, 0);
+    let (y5, c) = adc64(x5, c, 0);
+    let (y6, c) = adc64(x6, c, 0);
+    let (y7, c) = adc64(x7, c, 0);
+    let y8 = x8.wrapping_add(c);
+    (y1, y2, y3, y4, y5, y6, y7, y8)
+}
+
+#[inline(always)]
+const fn mont_reduce_core_const(t: [u64; 8], modulus: &[u64; 4], inv_neg: u64) -> ([u64; 4], u64) {
+    let [t0, t1, t2, t3, t4, t5, t6, t7] = t;
+    let (u1, u2, u3, u4, u5, u6, u7, u8) =
+        mont_step_const(t0, t1, t2, t3, t4, t5, t6, t7, 0, modulus, inv_neg);
+    let (v2, v3, v4, v5, v6, v7, v8, v9) =
+        mont_step_const(u1, u2, u3, u4, u5, u6, u7, u8, 0, modulus, inv_neg);
+    let (w3, w4, w5, w6, w7, w8, w9, w10) =
+        mont_step_const(v2, v3, v4, v5, v6, v7, v8, v9, 0, modulus, inv_neg);
+    let (z4, z5, z6, z7, z8, _, _, _) =
+        mont_step_const(w3, w4, w5, w6, w7, w8, w9, w10, 0, modulus, inv_neg);
+    ([z4, z5, z6, z7], z8)
+}
+
+/// コンパイル時定数用の 256-bit モンゴメリ乗算 `(a * b * R^{-1}) mod modulus`。
+pub(crate) const fn mont_mul_const_256(
+    a: &[u64; 4],
+    b: &[u64; 4],
+    modulus: &[u64; 4],
+    inv_neg: u64,
+) -> [u64; 4] {
+    let prod = mul_wide_256(a, b);
+    let ([u0, u1, u2, u3], carry) = mont_reduce_core_const(prod, modulus, inv_neg);
+    let [m0, m1, m2, m3] = *modulus;
+    let (d0, borrow) = sbb64(u0, m0, 0);
+    let (d1, borrow) = sbb64(u1, m1, borrow);
+    let (d2, borrow) = sbb64(u2, m2, borrow);
+    let (d3, borrow) = sbb64(u3, m3, borrow);
+    let underflow = (carry ^ borrow) & 1;
+    let mask = 0u64.wrapping_sub(underflow);
+    [
+        d0 ^ (mask & (d0 ^ u0)),
+        d1 ^ (mask & (d1 ^ u1)),
+        d2 ^ (mask & (d2 ^ u2)),
+        d3 ^ (mask & (d3 ^ u3)),
+    ]
+}
+
+/// 実行時用の定数時間 256-bit モンゴメリ縮約 `(t * R^{-1}) mod modulus`。
+#[inline(always)]
+pub(crate) fn mont_reduce_256(t: [u64; 8], modulus: &[u64; 4], inv_neg: u64) -> [u64; 4] {
+    let (u, carry) = mont_reduce_core_const(t, modulus, inv_neg);
+    let (diff, borrow) = sub_limbs_256(&u, modulus);
+    let underflow = ct_eq_u8(carry as u8, borrow as u8) ^ 1;
+    ct_select_limbs_256(&diff, &u, underflow)
+}
+
+/// 実行時用の定数時間 256-bit モンゴメリ乗算 `(a * b * R^{-1}) mod modulus`。
+#[inline(always)]
+pub(crate) fn mont_mul_256(
+    a: &[u64; 4],
+    b: &[u64; 4],
+    modulus: &[u64; 4],
+    inv_neg: u64,
+) -> [u64; 4] {
+    mont_reduce_256(mul_wide_256(a, b), modulus, inv_neg)
 }
 
 /// RFC 6979 §2.3.4 `bits2octets(h1)`（256-bit ダイジェストと位数 `n` 用）。
