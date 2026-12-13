@@ -3,11 +3,11 @@ use super::{
     STATX_SIZE, STATX_TYPE, Statx, StatxTimestamp, delete_file, ffi as base_ffi, last_errno,
     last_error, open_fd, statx_raw, to_c_path,
 };
-use crate::fs::{PalDirEntry, PalFileKind, PalMetadata};
+use crate::fs::{PalDirEntry, PalFileKind, PalMetadata, PalSpaceInfo};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::ffi::{c_long, c_void};
+use core::ffi::{c_long, c_ulong, c_void};
 
 const AT_STATX_SYNC_AS_STAT: i32 = 0x0000;
 const AT_SYMLINK_NOFOLLOW: i32 = 0x0100;
@@ -24,6 +24,7 @@ const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
 
 const UTIME_OMIT: i64 = (1 << 30) - 2;
+const ENOENT: u32 = 2;
 const GETDENTS_BUF_LEN: usize = 8192;
 const MAX_READLINK_LEN: usize = 1024 * 1024;
 
@@ -44,8 +45,26 @@ struct Timespec {
     tv_nsec: i64,
 }
 
+#[repr(C)]
+struct Statvfs {
+    f_bsize: c_ulong,
+    f_frsize: c_ulong,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_favail: u64,
+    f_fsid: c_ulong,
+    f_flag: c_ulong,
+    f_namemax: c_ulong,
+    _pad: [u64; 5],
+}
+
+const _: [(); 128] = [(); core::mem::size_of::<Statvfs>()];
+
 mod ext_ffi {
-    use super::Timespec;
+    use super::{Statvfs, Timespec};
     use core::ffi::c_void;
 
     #[link(name = "c")]
@@ -61,6 +80,7 @@ mod ext_ffi {
         pub fn symlink(target: *const u8, linkpath: *const u8) -> i32;
         pub fn readlink(pathname: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
         pub fn realpath(path: *const u8, resolved_path: *mut u8) -> *mut u8;
+        pub fn statvfs(path: *const u8, buf: *mut Statvfs) -> i32;
         pub fn free(ptr: *mut c_void);
     }
 }
@@ -337,4 +357,48 @@ pub fn canonicalize(path: &str) -> Result<String, u32> {
     }
     let bytes = unsafe { core::slice::from_raw_parts(guard.0, len) };
     Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn statvfs_once(path: &str) -> Result<PalSpaceInfo, u32> {
+    let c_path = to_c_path(path)?;
+    let mut sv = core::mem::MaybeUninit::<Statvfs>::zeroed();
+    loop {
+        let rc = unsafe { ext_ffi::statvfs(c_path.as_ptr(), sv.as_mut_ptr()) };
+        if rc == 0 {
+            let sv = unsafe { sv.assume_init() };
+            let unit = if sv.f_frsize > 0 {
+                sv.f_frsize as u64
+            } else {
+                sv.f_bsize as u64
+            };
+            return Ok(PalSpaceInfo {
+                total_bytes: sv.f_blocks.saturating_mul(unit),
+                free_bytes: sv.f_bfree.saturating_mul(unit),
+                available_bytes: sv.f_bavail.saturating_mul(unit),
+            });
+        }
+        if last_errno() != EINTR {
+            return Err(last_error());
+        }
+    }
+}
+
+/// 指定パスが属するファイルシステムの総容量・空き容量情報を取得します。
+pub fn space_info(path: &str) -> Result<PalSpaceInfo, u32> {
+    match statvfs_once(path) {
+        Ok(info) => Ok(info),
+        Err(ENOENT) if !path.ends_with('/') => {
+            let parent = match path.rfind('/') {
+                Some(0) => "/",
+                Some(pos) => path.get(..pos).unwrap_or("."),
+                None => ".",
+            };
+            if super::is_dir(parent) {
+                statvfs_once(parent)
+            } else {
+                Err(ENOENT)
+            }
+        }
+        Err(err) => Err(err),
+    }
 }

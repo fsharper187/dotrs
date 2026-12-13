@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use dotrs_pal::fs::{self, PalDirEntry, PalFileKind, PalMetadata};
+use dotrs_pal::fs::{self, PalDirEntry, PalFileKind, PalMetadata, PalSpaceInfo};
 
 use super::error::{IoError, IoResult};
 use super::path::{AsPath, Path, PathBuf};
@@ -187,6 +187,30 @@ impl Default for WalkOptions {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// パスが属するファイルシステムの総容量・空き容量情報（バイト単位）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpaceInfo {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub available_bytes: u64,
+}
+
+impl DiskSpaceInfo {
+    pub(super) const fn from_pal(raw: PalSpaceInfo) -> Self {
+        Self {
+            total_bytes: raw.total_bytes,
+            free_bytes: raw.free_bytes,
+            available_bytes: raw.available_bytes,
+        }
+    }
+}
+
+pub(super) fn space_info_str(path: &str) -> IoResult<DiskSpaceInfo> {
+    fs::space_info(path)
+        .map(DiskSpaceInfo::from_pal)
+        .map_err(IoError::from_os_error)
 }
 
 /// `Directory::walk_dir` で返される走査エントリ情報

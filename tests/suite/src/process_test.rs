@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput, ShutdownSignal};
-use dotrs::System::IO::MAIN_SEPARATOR;
+use dotrs::System::IO::{MAIN_SEPARATOR, TempDirectory};
 use dotrs::System::Text::Encoding;
 use dotrs::prelude::*;
 
@@ -232,6 +232,28 @@ pub fn run_child_mode(args: &[String]) -> u32 {
             let _ = out.write_str("GRACEFUL_SIGTERM_OK");
             let _ = out.flush();
             0
+        }
+        "try-lock-file" => {
+            let Some(path) = args.get(1) else {
+                return 40;
+            };
+            let Ok(file) = File::open_rw(path) else {
+                return 41;
+            };
+            let shared = args.get(2).map(String::as_str) == Some("shared");
+            let lock_res = if shared {
+                file.try_lock_shared()
+            } else {
+                file.try_lock_exclusive()
+            };
+            match lock_res {
+                Ok(Some(guard)) => {
+                    let _ = guard.unlock();
+                    0
+                }
+                Ok(None) => 2,
+                Err(_) => 42,
+            }
         }
         _ => 99,
     }
@@ -500,4 +522,63 @@ pub fn run() {
             "System::Diagnostics::Process (try_wait / wait_timeout / 非同期キャンセル Kill)",
         );
     });
+
+    // 7. 別プロセス間での File アドバイザリロック競合・解放検証 (--dotrs-child-mode try-lock-file)
+    let lock_dir = TempDirectory::create().expect("ロック試験用一時ディレクトリの作成に失敗しました");
+    let lock_file_path = lock_dir.path().join("cross_proc.lock");
+    File::write_all_text(&lock_file_path, "lock").expect("ロック対象ファイルの作成に失敗しました");
+
+    let parent_file = File::open_rw(&lock_file_path).expect("親側ロックファイルオープン失敗");
+    let ex_guard = parent_file
+        .lock_exclusive()
+        .expect("親側排他ロック取得失敗");
+    let child_ex_while_ex = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .run()
+        .expect("try-lock-file 子プロセス起動失敗");
+    let child_sh_while_ex = ProcessStartInfo::new(self_exe.as_str())
+        .args([
+            "--dotrs-child-mode",
+            "try-lock-file",
+            lock_file_path.as_str(),
+            "shared",
+        ])
+        .run()
+        .expect("try-lock-file (shared) 子プロセス起動失敗");
+    ex_guard.unlock().expect("親側排他ロック解放失敗");
+
+    let sh_guard = parent_file
+        .lock_shared()
+        .expect("親側共有ロック取得失敗");
+    let child_ex_while_sh = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .run()
+        .expect("try-lock-file (shared中) 子プロセス起動失敗");
+    let child_sh_while_sh = ProcessStartInfo::new(self_exe.as_str())
+        .args([
+            "--dotrs-child-mode",
+            "try-lock-file",
+            lock_file_path.as_str(),
+            "shared",
+        ])
+        .run()
+        .expect("try-lock-file (shared同時) 子プロセス起動失敗");
+    drop(sh_guard);
+
+    let child_ex_after_unlock = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .run()
+        .expect("try-lock-file (解放後) 子プロセス起動失敗");
+
+    drop(parent_file);
+    drop(lock_dir);
+
+    check(
+        child_ex_while_ex.code() == 2
+            && child_sh_while_ex.code() == 2
+            && child_ex_while_sh.code() == 2
+            && child_sh_while_sh.code() == 0
+            && child_ex_after_unlock.code() == 0,
+        "System::IO::File ロック (別プロセス間排他競合・共有共存・解放後取得)",
+    );
 }

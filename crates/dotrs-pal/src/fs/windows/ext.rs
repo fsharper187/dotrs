@@ -5,7 +5,7 @@ use super::{
     GetFileAttributesW, Handle, INVALID_FILE_ATTRIBUTES, INVALID_HANDLE_VALUE, OPEN_EXISTING,
     delete_file, last_error, remove_dir, to_wide_null,
 };
-use crate::fs::{PalDirEntry, PalFileKind, PalMetadata};
+use crate::fs::{PalDirEntry, PalFileKind, PalMetadata, PalSpaceInfo};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -139,6 +139,18 @@ unsafe extern "system" {
         lpszFilePath: *mut u16,
         cchFilePath: u32,
         dwFlags: u32,
+    ) -> u32;
+    fn GetDiskFreeSpaceExW(
+        lpDirectoryName: *const u16,
+        lpFreeBytesAvailableToCaller: *mut u64,
+        lpTotalNumberOfBytes: *mut u64,
+        lpTotalNumberOfFreeBytes: *mut u64,
+    ) -> i32;
+    fn GetFullPathNameW(
+        lpFileName: *const u16,
+        nBufferLength: u32,
+        lpBuffer: *mut u16,
+        lpFilePart: *mut *mut u16,
     ) -> u32;
 }
 
@@ -683,4 +695,86 @@ pub fn canonicalize(path: &str) -> Result<String, u32> {
         .get(..len2 as usize)
         .ok_or(ERROR_INVALID_PARAMETER)?;
     Ok(strip_dos_device_prefix(String::from_utf16_lossy(slice)))
+}
+
+fn query_disk_space_dir(dir_path: &str) -> Result<PalSpaceInfo, u32> {
+    let wide = to_wide_null(dir_path)?;
+    let mut available_bytes: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut free_bytes: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available_bytes,
+            &mut total_bytes,
+            &mut free_bytes,
+        )
+    };
+    if ok == 0 {
+        Err(last_error())
+    } else {
+        Ok(PalSpaceInfo {
+            total_bytes,
+            free_bytes,
+            available_bytes,
+        })
+    }
+}
+
+fn full_path_string(path: &str) -> Result<String, u32> {
+    let wide = to_wide_null(path)?;
+    let mut stack_buf = [0u16; 264];
+    let len = unsafe {
+        GetFullPathNameW(
+            wide.as_ptr(),
+            stack_buf.len() as u32,
+            stack_buf.as_mut_ptr(),
+            core::ptr::null_mut(),
+        )
+    };
+    if len == 0 {
+        return Err(last_error());
+    }
+    if (len as usize) < stack_buf.len() {
+        let slice = stack_buf
+            .get(..len as usize)
+            .ok_or(ERROR_INVALID_PARAMETER)?;
+        return Ok(String::from_utf16_lossy(slice));
+    }
+    let mut dynamic = vec![0u16; (len as usize).saturating_add(1)];
+    let len2 = unsafe {
+        GetFullPathNameW(
+            wide.as_ptr(),
+            dynamic.len() as u32,
+            dynamic.as_mut_ptr(),
+            core::ptr::null_mut(),
+        )
+    };
+    if len2 == 0 || (len2 as usize) >= dynamic.len() {
+        return Err(last_error());
+    }
+    let slice = dynamic
+        .get(..len2 as usize)
+        .ok_or(ERROR_INVALID_PARAMETER)?;
+    Ok(String::from_utf16_lossy(slice))
+}
+
+/// 指定パスが属するボリュームの総容量・空き容量情報を取得します。
+pub fn space_info(path: &str) -> Result<PalSpaceInfo, u32> {
+    if path.is_empty() || path.as_bytes().contains(&0) {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    if super::is_dir(path) {
+        return query_disk_space_dir(path);
+    }
+    if !path.ends_with('\\')
+        && !path.ends_with('/')
+        && let Ok(full) = full_path_string(path)
+        && let Some(pos) = full.rfind(|c| c == '\\' || c == '/')
+        && let Some(parent) = full.get(..=pos)
+        && super::is_dir(parent)
+    {
+        return query_disk_space_dir(parent);
+    }
+    query_disk_space_dir(path)
 }

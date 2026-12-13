@@ -5,15 +5,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 use dotrs::System::Console;
 use dotrs::System::IO::{
-    self, AsyncRead, AsyncWrite, BufRead, BufReader, BufWriter, Cursor, DirEntry, Directory, File,
-    FileMetadata, FileType, IoError, IoErrorKind, IoResult, Lines, MAIN_SEPARATOR, Path, PathBuf,
-    PathComponent, PathComponents, Read, Seek, SeekFrom, SliceCursor, Take, WalkEntry, WalkOptions,
-    Write,
+    self, AsyncRead, AsyncWrite, BufRead, BufReader, BufWriter, Cursor, DirEntry, Directory,
+    DiskSpaceInfo, FileLockGuard, FileMetadata, FileType, IoError, IoErrorKind, IoResult,
+    Lines, MAIN_SEPARATOR, Path, PathBuf, PathComponent, PathComponents, Read, Seek, SeekFrom,
+    SliceCursor, Take, TempDir, TempDirectory, TempFile, WalkEntry, WalkOptions, Write,
 };
 use dotrs::System::Threading::{Mutex, block_on};
-use dotrs::System::UtcDateTime;
 
-fn check(condition: bool, name: &str) {
+mod fs_ext;
+
+pub(super) fn check(condition: bool, name: &str) {
     if !condition {
         Console::write("FAIL: ");
         Console::write_line(name);
@@ -21,6 +22,14 @@ fn check(condition: bool, name: &str) {
     }
     Console::write("PASS: ");
     Console::write_line(name);
+}
+
+pub(super) fn make_test_root(tag: &str) -> PathBuf {
+    let base = Path::temp_dir().expect("一時ディレクトリの取得に失敗しました");
+    let root = base.join(format!("dotrs_io_ext_{tag}_{}", dotrs_pal::now_micros()));
+    let _ = Directory::delete_all(&root);
+    Directory::create_all(&root).expect("テスト用ルートディレクトリの作成に失敗しました");
+    root
 }
 
 /// 1 回の読み取りで最大 `max_chunk` バイトしか返さず、`seek` 呼び出し回数を記録するモックストリーム
@@ -162,6 +171,16 @@ fn test_namespace_alignment() {
     let _: Option<DirEntry> = None;
     let _: Option<WalkOptions> = None;
     let _: Option<WalkEntry> = None;
+    let _: Option<DiskSpaceInfo> = None;
+    let _: Option<dotrs_core::System::IO::DiskSpaceInfo> = None;
+    let _: Option<FileLockGuard> = None;
+    let _: Option<dotrs_core::System::IO::FileLockGuard> = None;
+    let _: Option<TempFile> = None;
+    let _: Option<dotrs_core::System::IO::TempFile> = None;
+    let _: Option<TempDirectory> = None;
+    let _: Option<dotrs_core::System::IO::TempDirectory> = None;
+    let _: Option<TempDir> = None;
+    let _: Option<dotrs_core::System::IO::TempDir> = None;
     let _: fn(Path<'static>) -> IoResult<PathBuf> = dotrs::System::IO::Path::canonicalize;
     let _: fn(Path<'static>) -> IoResult<PathBuf> = dotrs_core::System::IO::Path::canonicalize;
 
@@ -507,287 +526,11 @@ fn test_path_advanced_operations() {
     );
 }
 
-fn make_test_root(tag: &str) -> PathBuf {
-    let base = Path::temp_dir().expect("一時ディレクトリの取得に失敗しました");
-    let root = base.join(format!("dotrs_io_ext_{tag}_{}", dotrs_pal::now_micros()));
-    let _ = Directory::delete_all(&root);
-    Directory::create_all(&root).expect("テスト用ルートディレクトリの作成に失敗しました");
-    root
-}
-
-fn test_file_lines_append_and_set_len() {
-    let root = make_test_root("lines");
-    let lines_path = root.join("lines.txt");
-
-    // 1. &[&str] と &[String] での write_all_lines / read_all_lines / read_lines 往復
-    File::write_all_lines(&lines_path, &["1行目", "", "3行目:日本語"]).unwrap();
-    let read_back = File::read_all_lines(&lines_path).unwrap();
-    let iter_back: Vec<String> = File::read_lines(&lines_path)
-        .unwrap()
-        .collect::<IoResult<Vec<_>>>()
-        .unwrap();
-    let owned_lines = vec![String::from("alpha"), String::from("beta")];
-    File::write_all_lines(&lines_path, &owned_lines).unwrap();
-    let owned_back = File::read_all_lines(&lines_path).unwrap();
-
-    // 2. 非同期 write_all_lines_async / read_all_lines_async
-    let async_lines_path = root.join("async_lines.txt");
-    let async_lines_ok = block_on(async {
-        File::write_all_lines_async(&async_lines_path, &["async1", "async2"])
-            .await
-            .unwrap();
-        let got = File::read_all_lines_async(&async_lines_path).await.unwrap();
-        got == ["async1", "async2"]
-    });
-
-    // 3. append_all_bytes / append_all_bytes_async
-    let bin_path = root.join("append.bin");
-    File::write_all_bytes(&bin_path, b"AB").unwrap();
-    File::append_all_bytes(&bin_path, b"CD").unwrap();
-    block_on(async {
-        File::append_all_bytes_async(&bin_path, b"EF")
-            .await
-            .unwrap();
-    });
-    let appended = File::read_all_bytes(&bin_path).unwrap();
-
-    // 4. File::set_len（縮小およびゼロ拡張、ファイルポインタ非移動）
-    let len_path = root.join("resize.bin");
-    File::write_all_bytes(&len_path, b"0123456789").unwrap();
-    let f = File::open_rw(&len_path).unwrap();
-    f.set_len(4).unwrap();
-    let len_after_shrink = f.len().unwrap();
-    f.set_len(8).unwrap();
-    let len_after_expand = f.len().unwrap();
-    drop(f);
-    let resized_bytes = File::read_all_bytes(&len_path).unwrap();
-
-    let _ = Directory::delete_all(&root);
-    check(
-        read_back == ["1行目", "", "3行目:日本語"]
-            && iter_back == ["1行目", "", "3行目:日本語"]
-            && owned_back == ["alpha", "beta"]
-            && async_lines_ok
-            && appended == b"ABCDEF"
-            && len_after_shrink == 4
-            && len_after_expand == 8
-            && resized_bytes == b"0123\0\0\0\0",
-        "File::write_all_lines/read_all_lines/read_lines・append_all_bytes・set_len",
-    );
-}
-
-fn test_metadata_and_attributes() {
-    let root = make_test_root("meta");
-    let file_path = root.join("sample.dat");
-    let empty_path = root.join("empty.dat");
-    File::write_all_bytes(&file_path, b"HELLO!").unwrap();
-    File::write_all_bytes(&empty_path, b"").unwrap();
-
-    let file_meta = File::metadata(&file_path).unwrap();
-    let empty_meta = File::metadata(&empty_path).unwrap();
-    let dir_meta = File::metadata(&root).unwrap();
-
-    let target_utc = UtcDateTime::from_ymd_hms(2025, 1, 2, 3, 4, 5).unwrap();
-    File::set_modified(&file_path, target_utc).unwrap();
-    let updated_meta = File::metadata(&file_path).unwrap();
-    let mod_utc = updated_meta.modified();
-    let mod_jst = updated_meta.modified_jst();
-
-    File::set_readonly(&file_path, true).unwrap();
-    let ro_on = File::metadata(&file_path).unwrap().is_readonly();
-    File::set_readonly(&file_path, false).unwrap();
-    let ro_off = File::metadata(&file_path).unwrap().is_readonly();
-
-    let _ = Directory::delete_all(&root);
-    check(
-        file_meta.file_type() == FileType::File
-            && file_meta.is_file()
-            && !file_meta.is_dir()
-            && !file_meta.is_symlink()
-            && file_meta.len() == 6
-            && !file_meta.is_empty()
-            && empty_meta.is_empty()
-            && dir_meta.file_type() == FileType::Directory
-            && dir_meta.is_dir()
-            && mod_utc.map(|t| t.unix_secs()) == Some(target_utc.unix_secs())
-            && mod_jst.map(|t| t.to_ymd_hms()) == Some((2025, 1, 2, 12, 4, 5))
-            && ro_on
-            && !ro_off,
-        "FileMetadata (種別・サイズ・set_modified/modified_jst・set_readonly 復元)",
-    );
-}
-
-fn test_directory_walk_copy_delete_and_canonicalize() {
-    let root = make_test_root("walk");
-    let src = root.join("src");
-    let sub = src.join("a").join("b");
-    Directory::create_all(&sub).unwrap();
-    File::write_all_text(src.join("root.txt"), "root").unwrap();
-    File::write_all_text(src.join("a").join("mid.txt"), "mid").unwrap();
-    File::write_all_text(sub.join("leaf.txt"), "leaf").unwrap();
-
-    // read_dir / walk_dir / walk_dir_with_options(max_depth)
-    let direct = Directory::read_dir(&src).unwrap();
-    let walked_all = Directory::walk_dir(&src).unwrap();
-    let walked_d1 = Directory::walk_dir_with_options(
-        &src,
-        WalkOptions {
-            follow_symlinks: false,
-            max_depth: Some(1),
-        },
-    )
-    .unwrap();
-    let walked_d2 = Directory::walk_dir_with_options(
-        &src,
-        WalkOptions {
-            follow_symlinks: false,
-            max_depth: Some(2),
-        },
-    )
-    .unwrap();
-
-    // canonicalize（`.` / `..` 解決と不在パスの NotFound）
-    let canon_direct = src.canonicalize().unwrap();
-    let canon_dots = src.join("a/.././a/b").canonicalize().unwrap();
-    let canon_sub = sub.canonicalize().unwrap();
-    let canon_missing = root
-        .join("no_such_entry")
-        .canonicalize()
-        .err()
-        .map(|e| e.kind());
-
-    // copy_all（自己・未作成サブディレクトリ拒否 + 全階層コピー + overwrite）
-    let self_err = Directory::copy_all(&src, &src, false)
-        .err()
-        .map(|e| e.kind());
-    let sub_err = Directory::copy_all(&src, src.join("a").join("new_sub"), false)
-        .err()
-        .map(|e| e.kind());
-    let dst = root.join("dst");
-    Directory::copy_all(&src, &dst, false).unwrap();
-    let dup_err = Directory::copy_all(&src, &dst, false)
-        .err()
-        .map(|e| e.kind());
-    File::write_all_text(src.join("root.txt"), "updated").unwrap();
-    Directory::copy_all(&src, &dst, true).unwrap();
-    let copied_leaf = File::read_all_text(dst.join("a").join("b").join("leaf.txt")).unwrap();
-    let overwritten_root = File::read_all_text(dst.join("root.txt")).unwrap();
-
-    // delete_all（非空削除 + 不在パス NotFound）
-    Directory::delete_all(&dst).unwrap();
-    let missing_del = Directory::delete_all(&dst).err().map(|e| e.kind());
-    let _ = Directory::delete_all(&root);
-
-    check(
-        direct.len() == 2
-            && walked_all.len() == 5
-            && walked_d1.len() == 2
-            && walked_d2.len() == 4
-            && canon_sub.starts_with(&canon_direct)
-            && canon_dots == canon_sub
-            && canon_missing == Some(IoErrorKind::NotFound)
-            && self_err == Some(IoErrorKind::InvalidInput)
-            && sub_err == Some(IoErrorKind::InvalidInput)
-            && dup_err == Some(IoErrorKind::AlreadyExists)
-            && copied_leaf == "leaf"
-            && overwritten_root == "updated"
-            && !Directory::exists(&dst)
-            && missing_del == Some(IoErrorKind::NotFound),
-        "Directory::{read_dir, walk_dir, copy_all, delete_all} & Path::canonicalize",
-    );
-}
-
-fn test_hard_links_and_symlinks() {
-    let root = make_test_root("links");
-
-    // 1. ハードリンク検証
-    let orig = root.join("orig.txt");
-    let hard = root.join("hard.txt");
-    File::write_all_text(&orig, "HARD_DATA").unwrap();
-    File::create_hard_link(&orig, &hard).unwrap();
-    File::delete(&orig).unwrap();
-    let hard_ok = !File::exists(&orig)
-        && File::exists(&hard)
-        && File::read_all_text(&hard).unwrap_or_default() == "HARD_DATA";
-
-    // 2. シンボリックリンク検証
-    let target_file = root.join("target.txt");
-    File::write_all_text(&target_file, "SYM_TARGET").unwrap();
-    let file_link = root.join("file_link.txt");
-    let sym_res = File::create_symlink(&target_file, &file_link);
-    let sym_ok = match sym_res {
-        Err(err) if err.kind() == IoErrorKind::PermissionDenied => {
-            Console::write_line(
-                "INFO: シンボリックリンク作成権限がないため権限エラー分類のみ検証しました",
-            );
-            true
-        }
-        Err(_) => false,
-        Ok(()) => {
-            let link_target = File::read_link(&file_link).unwrap();
-            let sym_meta = File::symlink_metadata(&file_link).unwrap();
-            let follow_meta = File::metadata(&file_link).unwrap();
-
-            // 壊れたシンボリックリンク（追従 metadata は NotFound、非追従は Symlink）
-            let broken_link = root.join("broken_link");
-            File::create_symlink(root.join("missing_target"), &broken_link).unwrap();
-            let broken_sym = File::symlink_metadata(&broken_link).unwrap();
-            let broken_follow = File::metadata(&broken_link).err().map(|e| e.kind());
-
-            // 循環ディレクトリリンクでの walk_dir 停止と delete_all でのリンク先非破壊
-            let outside = root.join("outside_real");
-            Directory::create_all(&outside).unwrap();
-            let keep_file = outside.join("keep.txt");
-            File::write_all_text(&keep_file, "KEEP_ME").unwrap();
-
-            let container = root.join("container");
-            let inner = container.join("sub");
-            Directory::create_all(&inner).unwrap();
-            Directory::create_symlink(&container, inner.join("loop_back")).unwrap();
-            Directory::create_symlink(&outside, container.join("link_to_outside")).unwrap();
-
-            let walked_cycle = Directory::walk_dir_with_options(
-                &container,
-                WalkOptions {
-                    follow_symlinks: true,
-                    max_depth: Some(32),
-                },
-            )
-            .unwrap();
-            Directory::delete_all(&container).unwrap();
-
-            !link_target.as_str().is_empty()
-                && sym_meta.is_symlink()
-                && sym_meta.file_type() == FileType::Symlink
-                && !follow_meta.is_symlink()
-                && follow_meta.is_file()
-                && broken_sym.is_symlink()
-                && broken_sym.file_type() == FileType::Symlink
-                && broken_follow == Some(IoErrorKind::NotFound)
-                && walked_cycle
-                    .iter()
-                    .any(|w| w.entry.file_name() == "keep.txt")
-                && !Directory::exists(&container)
-                && Directory::exists(&outside)
-                && File::read_all_text(&keep_file).unwrap_or_default() == "KEEP_ME"
-        }
-    };
-
-    let _ = Directory::delete_all(&root);
-    check(
-        hard_ok && sym_ok,
-        "File::create_hard_link ＆ シンボリックリンク (read_link・循環停止・delete_all本体保護)",
-    );
-}
-
 pub fn run() {
     test_namespace_alignment();
     test_buf_reader_and_buf_read();
     test_buf_writer();
     test_take_and_copy();
     test_path_advanced_operations();
-    test_file_lines_append_and_set_len();
-    test_metadata_and_attributes();
-    test_directory_walk_copy_delete_and_canonicalize();
-    test_hard_links_and_symlinks();
+    fs_ext::run();
 }

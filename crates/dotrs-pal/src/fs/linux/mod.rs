@@ -32,12 +32,18 @@ const SEEK_END: i32 = 2;
 
 pub(super) const EINTR: i32 = 4;
 pub(super) const EIO: u32 = 5;
+const EAGAIN: i32 = 11;
 const EEXIST: u32 = 17;
 const EXDEV: u32 = 18;
 const EISDIR: u32 = 21;
 pub(super) const EINVAL: u32 = 22;
 const EROFS: i32 = 30;
 const ENOTEMPTY: u32 = 39;
+
+const LOCK_SH: i32 = 1;
+const LOCK_EX: i32 = 2;
+const LOCK_NB: i32 = 4;
+const LOCK_UN: i32 = 8;
 
 const MAX_IO_CHUNK: usize = 0x7FFF_F000;
 const COPY_BUF_LEN: usize = 65_536;
@@ -97,6 +103,7 @@ pub(super) mod ffi {
         pub fn fsync(fd: i32) -> i32;
         pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
         pub fn ftruncate(fd: i32, length: i64) -> i32;
+        pub fn flock(fd: i32, operation: i32) -> i32;
         pub fn close(fd: i32) -> i32;
         pub fn unlink(pathname: *const u8) -> i32;
         pub fn mkdir(pathname: *const u8, mode: u32) -> i32;
@@ -191,6 +198,7 @@ impl RawFile {
             FileOpenMode::Read => O_RDONLY | O_CLOEXEC,
             FileOpenMode::Create => O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
             FileOpenMode::CreateNew => O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+            FileOpenMode::CreateNewRw => O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,
             FileOpenMode::OpenOrCreate => O_RDWR | O_CREAT | O_CLOEXEC,
             FileOpenMode::Append => O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
         };
@@ -280,6 +288,60 @@ impl RawFile {
                 return Err(last_error());
             }
         }
+    }
+
+    fn flock_op(&self, op: i32) -> Result<(), u32> {
+        loop {
+            let rc = unsafe { ffi::flock(self.fd, op) };
+            if rc == 0 {
+                return Ok(());
+            }
+            if last_errno() != EINTR {
+                return Err(last_error());
+            }
+        }
+    }
+
+    fn try_flock_op(&self, op: i32) -> Result<bool, u32> {
+        loop {
+            let rc = unsafe { ffi::flock(self.fd, op | LOCK_NB) };
+            if rc == 0 {
+                return Ok(true);
+            }
+            let err = last_errno();
+            if err == EINTR {
+                continue;
+            }
+            if err == EAGAIN {
+                return Ok(false);
+            }
+            return Err(if err > 0 { err as u32 } else { EIO });
+        }
+    }
+
+    /// ブロッキングで排他ロックを取得します。
+    pub fn lock_exclusive(&self) -> Result<(), u32> {
+        self.flock_op(LOCK_EX)
+    }
+
+    /// ノンブロッキングで排他ロックの取得を試みます（競合時は `Ok(false)`）。
+    pub fn try_lock_exclusive(&self) -> Result<bool, u32> {
+        self.try_flock_op(LOCK_EX)
+    }
+
+    /// ブロッキングで共有ロックを取得します。
+    pub fn lock_shared(&self) -> Result<(), u32> {
+        self.flock_op(LOCK_SH)
+    }
+
+    /// ノンブロッキングで共有ロックの取得を試みます（競合時は `Ok(false)`）。
+    pub fn try_lock_shared(&self) -> Result<bool, u32> {
+        self.try_flock_op(LOCK_SH)
+    }
+
+    /// 保持しているファイルロックを解放します。
+    pub fn unlock(&self) -> Result<(), u32> {
+        self.flock_op(LOCK_UN)
     }
 }
 

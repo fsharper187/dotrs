@@ -34,11 +34,34 @@ const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
 
 const FILE_END_OF_FILE_INFO_CLASS: i32 = 6;
 pub(super) const ERROR_INVALID_PARAMETER: u32 = 87;
+const ERROR_LOCK_VIOLATION: u32 = 33;
+const ERROR_IO_PENDING: u32 = 997;
+const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
+const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
 const MAX_IO_CHUNK: usize = 0x7FFF_FFFF;
 
 #[repr(C)]
 struct FILE_END_OF_FILE_INFO {
     EndOfFile: i64,
+}
+
+#[repr(C)]
+struct OVERLAPPED {
+    Internal: usize,
+    InternalHigh: usize,
+    Offset: u32,
+    OffsetHigh: u32,
+    hEvent: Handle,
+}
+
+const fn zero_overlapped() -> OVERLAPPED {
+    OVERLAPPED {
+        Internal: 0,
+        InternalHigh: 0,
+        Offset: 0,
+        OffsetHigh: 0,
+        hEvent: core::ptr::null_mut(),
+    }
 }
 
 #[link(name = "kernel32")]
@@ -79,6 +102,21 @@ unsafe extern "system" {
         FileInformationClass: i32,
         lpFileInformation: *const c_void,
         dwBufferSize: u32,
+    ) -> i32;
+    fn LockFileEx(
+        hFile: Handle,
+        dwFlags: u32,
+        dwReserved: u32,
+        nNumberOfBytesToLockLow: u32,
+        nNumberOfBytesToLockHigh: u32,
+        lpOverlapped: *mut OVERLAPPED,
+    ) -> i32;
+    fn UnlockFileEx(
+        hFile: Handle,
+        dwReserved: u32,
+        nNumberOfBytesToUnlockLow: u32,
+        nNumberOfBytesToUnlockHigh: u32,
+        lpOverlapped: *mut OVERLAPPED,
     ) -> i32;
     pub(super) fn CloseHandle(hObject: Handle) -> i32;
     pub(super) fn GetFileAttributesW(lpFileName: *const u16) -> u32;
@@ -123,6 +161,7 @@ impl RawFile {
             FileOpenMode::Read => (GENERIC_READ, OPEN_EXISTING),
             FileOpenMode::Create => (GENERIC_WRITE, CREATE_ALWAYS),
             FileOpenMode::CreateNew => (GENERIC_WRITE, CREATE_NEW),
+            FileOpenMode::CreateNewRw => (GENERIC_READ | GENERIC_WRITE, CREATE_NEW),
             FileOpenMode::OpenOrCreate => (GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS),
             FileOpenMode::Append => (FILE_APPEND_DATA, OPEN_ALWAYS),
         };
@@ -230,6 +269,84 @@ impl RawFile {
                 core::mem::size_of::<FILE_END_OF_FILE_INFO>() as u32,
             )
         };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    /// ブロッキングで排他ロックを取得します。
+    pub fn lock_exclusive(&self) -> Result<(), u32> {
+        let mut ov = zero_overlapped();
+        let ok = unsafe {
+            LockFileEx(
+                self.handle,
+                LOCKFILE_EXCLUSIVE_LOCK,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut ov,
+            )
+        };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    /// ノンブロッキングで排他ロックの取得を試みます（競合時は `Ok(false)`）。
+    pub fn try_lock_exclusive(&self) -> Result<bool, u32> {
+        let mut ov = zero_overlapped();
+        let ok = unsafe {
+            LockFileEx(
+                self.handle,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut ov,
+            )
+        };
+        if ok != 0 {
+            return Ok(true);
+        }
+        let err = last_error();
+        if err == ERROR_LOCK_VIOLATION || err == ERROR_IO_PENDING {
+            Ok(false)
+        } else {
+            Err(err)
+        }
+    }
+
+    /// ブロッキングで共有ロックを取得します。
+    pub fn lock_shared(&self) -> Result<(), u32> {
+        let mut ov = zero_overlapped();
+        let ok = unsafe { LockFileEx(self.handle, 0, 0, u32::MAX, u32::MAX, &mut ov) };
+        if ok == 0 { Err(last_error()) } else { Ok(()) }
+    }
+
+    /// ノンブロッキングで共有ロックの取得を試みます（競合時は `Ok(false)`）。
+    pub fn try_lock_shared(&self) -> Result<bool, u32> {
+        let mut ov = zero_overlapped();
+        let ok = unsafe {
+            LockFileEx(
+                self.handle,
+                LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut ov,
+            )
+        };
+        if ok != 0 {
+            return Ok(true);
+        }
+        let err = last_error();
+        if err == ERROR_LOCK_VIOLATION || err == ERROR_IO_PENDING {
+            Ok(false)
+        } else {
+            Err(err)
+        }
+    }
+
+    /// 保持しているファイルロックを解放します。
+    pub fn unlock(&self) -> Result<(), u32> {
+        let mut ov = zero_overlapped();
+        let ok = unsafe { UnlockFileEx(self.handle, 0, u32::MAX, u32::MAX, &mut ov) };
         if ok == 0 { Err(last_error()) } else { Ok(()) }
     }
 }

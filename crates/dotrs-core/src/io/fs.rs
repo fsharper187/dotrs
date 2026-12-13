@@ -4,14 +4,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::future::Future;
 
-use dotrs_pal::Mutex;
 use dotrs_pal::fs::{self, FileOpenMode, PalFileKind, RawFile};
 
 use super::buffered::{BufReader, Lines};
 use super::error::{IoError, IoErrorKind, IoResult};
 use super::metadata::{
-    DirEntry, FileMetadata, WalkEntry, WalkOptions, metadata_str, read_dir_str,
-    symlink_metadata_str, walk_dir_str,
+    DirEntry, DiskSpaceInfo, FileMetadata, WalkEntry, WalkOptions, metadata_str, read_dir_str,
+    space_info_str, symlink_metadata_str, walk_dir_str,
 };
 use super::path::{AsPath, Path, PathBuf};
 use super::traits::{AsyncRead, AsyncWrite, BufRead, Read, Seek, SeekFrom, Write};
@@ -19,13 +18,36 @@ use crate::time::UtcDateTime;
 
 /// 同期・非同期の両方に対応したファイル型（スコープを抜けると自動でクローズ）
 pub struct File {
-    inner: Arc<Mutex<RawFile>>,
+    inner: Arc<RawFile>,
 }
 
-fn open_str(path: &str, mode: FileOpenMode) -> IoResult<File> {
+/// ファイルロックを保持する RAII ガード（スコープを抜けると自動でロック解放）
+pub struct FileLockGuard {
+    inner: Arc<RawFile>,
+    unlocked: bool,
+}
+
+impl FileLockGuard {
+    /// 保持しているファイルロックを明示的に解放します。
+    pub fn unlock(mut self) -> IoResult<()> {
+        self.unlocked = true;
+        self.inner.unlock().map_err(IoError::from_os_error)
+    }
+}
+
+impl Drop for FileLockGuard {
+    fn drop(&mut self) {
+        if !self.unlocked {
+            self.unlocked = true;
+            let _ = self.inner.unlock();
+        }
+    }
+}
+
+pub(super) fn open_str(path: &str, mode: FileOpenMode) -> IoResult<File> {
     let raw = RawFile::open(path, mode).map_err(IoError::from_os_error)?;
     Ok(File {
-        inner: Arc::new(Mutex::new(raw)),
+        inner: Arc::new(raw),
     })
 }
 
@@ -110,7 +132,7 @@ impl File {
     }
 
     pub fn len(&self) -> IoResult<u64> {
-        self.inner.lock().len().map_err(IoError::from_os_error)
+        self.inner.len().map_err(IoError::from_os_error)
     }
 
     pub fn is_empty(&self) -> IoResult<bool> {
@@ -119,14 +141,66 @@ impl File {
 
     /// ファイルポインタ位置を変えずにファイル長を指定サイズへ切り詰め／拡張します。
     pub fn set_len(&self, size: u64) -> IoResult<()> {
-        self.inner
-            .lock()
-            .set_len(size)
-            .map_err(IoError::from_os_error)
+        self.inner.set_len(size).map_err(IoError::from_os_error)
     }
 
     pub fn sync_all(&self) -> IoResult<()> {
-        self.inner.lock().flush().map_err(IoError::from_os_error)
+        self.inner.flush().map_err(IoError::from_os_error)
+    }
+
+    /// ブロッキングで排他ロックを取得し、解放用 RAII ガードを返します。
+    pub fn lock_exclusive(&self) -> IoResult<FileLockGuard> {
+        self.inner.lock_exclusive().map_err(IoError::from_os_error)?;
+        Ok(FileLockGuard {
+            inner: Arc::clone(&self.inner),
+            unlocked: false,
+        })
+    }
+
+    /// ノンブロッキングで排他ロックの取得を試みます（競合時は `Ok(None)`）。
+    pub fn try_lock_exclusive(&self) -> IoResult<Option<FileLockGuard>> {
+        if self
+            .inner
+            .try_lock_exclusive()
+            .map_err(IoError::from_os_error)?
+        {
+            Ok(Some(FileLockGuard {
+                inner: Arc::clone(&self.inner),
+                unlocked: false,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// ブロッキングで共有ロックを取得し、解放用 RAII ガードを返します。
+    pub fn lock_shared(&self) -> IoResult<FileLockGuard> {
+        self.inner.lock_shared().map_err(IoError::from_os_error)?;
+        Ok(FileLockGuard {
+            inner: Arc::clone(&self.inner),
+            unlocked: false,
+        })
+    }
+
+    /// ノンブロッキングで共有ロックの取得を試みます（競合時は `Ok(None)`）。
+    pub fn try_lock_shared(&self) -> IoResult<Option<FileLockGuard>> {
+        if self
+            .inner
+            .try_lock_shared()
+            .map_err(IoError::from_os_error)?
+        {
+            Ok(Some(FileLockGuard {
+                inner: Arc::clone(&self.inner),
+                unlocked: false,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 保持しているファイルロックを解放します。
+    pub fn unlock(&self) -> IoResult<()> {
+        self.inner.unlock().map_err(IoError::from_os_error)
     }
 
     // --- .NET ライクな一括操作・メタデータ・リンクメソッド（同期） ---
@@ -292,17 +366,17 @@ impl File {
 
 impl Read for File {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
-        self.inner.lock().read(buf).map_err(IoError::from_os_error)
+        self.inner.read(buf).map_err(IoError::from_os_error)
     }
 }
 
 impl Write for File {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
-        self.inner.lock().write(buf).map_err(IoError::from_os_error)
+        self.inner.write(buf).map_err(IoError::from_os_error)
     }
 
     fn flush(&mut self) -> IoResult<()> {
-        self.inner.lock().flush().map_err(IoError::from_os_error)
+        self.inner.flush().map_err(IoError::from_os_error)
     }
 }
 
@@ -319,7 +393,6 @@ impl Seek for File {
             SeekFrom::End(delta) => (delta, 2u32),
         };
         self.inner
-            .lock()
             .seek(offset, method)
             .map_err(IoError::from_os_error)
     }
@@ -334,10 +407,7 @@ impl AsyncRead for File {
         let max_len = buf.len();
         let chunk = dotrs_async::Task::run(move || -> IoResult<Vec<u8>> {
             let mut temp = vec![0u8; max_len];
-            let n = inner
-                .lock()
-                .read(&mut temp)
-                .map_err(IoError::from_os_error)?;
+            let n = inner.read(&mut temp).map_err(IoError::from_os_error)?;
             temp.truncate(n);
             Ok(temp)
         })
@@ -360,13 +430,12 @@ impl AsyncWrite for File {
         }
         let inner = Arc::clone(&self.inner);
         let owned = buf.to_vec();
-        dotrs_async::Task::run(move || inner.lock().write(&owned).map_err(IoError::from_os_error))
-            .await
+        dotrs_async::Task::run(move || inner.write(&owned).map_err(IoError::from_os_error)).await
     }
 
     async fn flush_async(&mut self) -> IoResult<()> {
         let inner = Arc::clone(&self.inner);
-        dotrs_async::Task::run(move || inner.lock().flush().map_err(IoError::from_os_error)).await
+        dotrs_async::Task::run(move || inner.flush().map_err(IoError::from_os_error)).await
     }
 }
 
@@ -572,5 +641,10 @@ impl Directory {
     pub fn create_symlink(target: impl AsPath, link: impl AsPath) -> IoResult<()> {
         fs::create_symlink(target.as_path().as_str(), link.as_path().as_str(), true)
             .map_err(IoError::from_os_error)
+    }
+
+    /// 指定パスが属するボリューム／ファイルシステムの空き容量情報を取得します。
+    pub fn space_info(path: impl AsPath) -> IoResult<DiskSpaceInfo> {
+        space_info_str(path.as_path().as_str())
     }
 }

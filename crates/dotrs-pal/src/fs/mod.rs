@@ -8,6 +8,7 @@ pub enum FileOpenMode {
     Read,
     Create,
     CreateNew,
+    CreateNewRw,
     OpenOrCreate,
     Append,
 }
@@ -42,6 +43,14 @@ pub struct PalDirEntry {
     pub is_symlink: bool,
 }
 
+/// OS 非依存のディスク容量情報（バイト単位）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PalSpaceInfo {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub available_bytes: u64,
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -52,12 +61,12 @@ mod linux;
 pub use windows::{
     RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
     exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
-    set_modified, set_readonly, symlink_metadata, temp_dir,
+    set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
     RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
     exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
-    set_modified, set_readonly, symlink_metadata, temp_dir,
+    set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
 };
