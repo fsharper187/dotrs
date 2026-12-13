@@ -1,7 +1,9 @@
 use alloc::format;
 use alloc::vec::Vec;
 use dotrs_core::System::{Console, Convert};
-use dotrs_crypto::System::Security::Cryptography::{ChaCha20Poly1305, CryptoErrorKind};
+use dotrs_crypto::System::Security::Cryptography::{
+    Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoErrorKind,
+};
 
 fn check(condition: bool, name: &str) {
     if !condition {
@@ -256,8 +258,409 @@ fn test_tamper_zeroize_and_errors() {
     );
 }
 
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    Convert::from_hex(hex).unwrap()
+}
+
+fn test_fips197_aes_block_vectors() {
+    // AES-128 Appendix B
+    let k128_b: [u8; 16] = hex_bytes("2b7e151628aed2a6abf7158809cf4f3c")
+        .try_into()
+        .unwrap();
+    let mut b128_b: [u8; 16] = hex_bytes("3243f6a8885a308d313198a2e0370734")
+        .try_into()
+        .unwrap();
+    Aes128Gcm::new(&k128_b).encrypt_block(&mut b128_b);
+
+    // AES-128 Appendix C.1
+    let k128_c1: [u8; 16] = hex_bytes("000102030405060708090a0b0c0d0e0f")
+        .try_into()
+        .unwrap();
+    let mut b128_c1: [u8; 16] = hex_bytes("00112233445566778899aabbccddeeff")
+        .try_into()
+        .unwrap();
+    Aes128Gcm::new(&k128_c1).encrypt_block(&mut b128_c1);
+
+    // AES-256 Appendix C.3
+    let k256_c3: [u8; 32] =
+        hex_bytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+            .try_into()
+            .unwrap();
+    let mut b256_c3: [u8; 16] = hex_bytes("00112233445566778899aabbccddeeff")
+        .try_into()
+        .unwrap();
+    Aes256Gcm::new(&k256_c3).encrypt_block(&mut b256_c3);
+
+    check(
+        Convert::to_hex_string_lower(&b128_b) == "3925841d02dc09fbdc118597196a0b32"
+            && Convert::to_hex_string_lower(&b128_c1) == "69c4e0d86a7b0430d8cdb78070b4c55a"
+            && Convert::to_hex_string_lower(&b256_c3) == "8ea2b7ca516745bfeafc49904b496089",
+        "System::Security::Cryptography::Aes128/256 FIPS 197 単一ブロック公式ベクタ一致",
+    );
+}
+
+fn verify_gcm128_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, ct_hex: &str, tag_hex: &str) -> bool {
+    let key: [u8; 16] = hex_bytes(key_hex).try_into().unwrap();
+    let iv: [u8; 12] = hex_bytes(iv_hex).try_into().unwrap();
+    let pt = hex_bytes(pt_hex);
+    let aad = hex_bytes(aad_hex);
+
+    let cipher = Aes128Gcm::new(&key);
+    let mut buf = pt.clone();
+    let tag = cipher.encrypt_in_place_detached(&iv, &aad, &mut buf).unwrap();
+    let sealed = cipher.encrypt(&iv, &aad, &pt).unwrap();
+
+    let mut dec_buf = buf.clone();
+    let dec_detached_ok = cipher
+        .decrypt_in_place_detached(&iv, &aad, &mut dec_buf, &tag)
+        .is_ok()
+        && dec_buf == pt;
+    let dec_alloc_ok = cipher.decrypt(&iv, &aad, &sealed).unwrap() == pt;
+
+    let mut expected_sealed = buf.clone();
+    expected_sealed.extend_from_slice(&tag);
+
+    Convert::to_hex_string_lower(&buf) == ct_hex
+        && Convert::to_hex_string_lower(&tag) == tag_hex
+        && sealed == expected_sealed
+        && dec_detached_ok
+        && dec_alloc_ok
+}
+
+fn verify_gcm256_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, ct_hex: &str, tag_hex: &str) -> bool {
+    let key: [u8; 32] = hex_bytes(key_hex).try_into().unwrap();
+    let iv: [u8; 12] = hex_bytes(iv_hex).try_into().unwrap();
+    let pt = hex_bytes(pt_hex);
+    let aad = hex_bytes(aad_hex);
+
+    let cipher = Aes256Gcm::new(&key);
+    let mut buf = pt.clone();
+    let tag = cipher.encrypt_in_place_detached(&iv, &aad, &mut buf).unwrap();
+    let sealed = cipher.encrypt(&iv, &aad, &pt).unwrap();
+
+    let mut dec_buf = buf.clone();
+    let dec_detached_ok = cipher
+        .decrypt_in_place_detached(&iv, &aad, &mut dec_buf, &tag)
+        .is_ok()
+        && dec_buf == pt;
+    let dec_alloc_ok = cipher.decrypt(&iv, &aad, &sealed).unwrap() == pt;
+
+    let mut expected_sealed = buf.clone();
+    expected_sealed.extend_from_slice(&tag);
+
+    Convert::to_hex_string_lower(&buf) == ct_hex
+        && Convert::to_hex_string_lower(&tag) == tag_hex
+        && sealed == expected_sealed
+        && dec_detached_ok
+        && dec_alloc_ok
+}
+
+fn test_aes_gcm_nist_vectors() {
+    let pt_64 = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255";
+    let pt_60 = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39";
+    let aad_20 = "feedfacedeadbeeffeedfacedeadbeefabaddad2";
+
+    // NIST SP 800-38D / CAVP AES-128-GCM Test Case 1〜4
+    let aes128_ok = verify_gcm128_case(
+        "00000000000000000000000000000000",
+        "000000000000000000000000",
+        "",
+        "",
+        "",
+        "58e2fccefa7e3061367f1d57a4e7455a",
+    ) && verify_gcm128_case(
+        "00000000000000000000000000000000",
+        "000000000000000000000000",
+        "00000000000000000000000000000000",
+        "",
+        "0388dace60b6a392f328c2b971b2fe78",
+        "ab6e47d42cec13bdf53a67b21257bddf",
+    ) && verify_gcm128_case(
+        "feffe9928665731c6d6a8f9467308308",
+        "cafebabefacedbaddecaf888",
+        pt_64,
+        "",
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985",
+        "4d5c2af327cd64a62cf35abd2ba6fab4",
+    ) && verify_gcm128_case(
+        "feffe9928665731c6d6a8f9467308308",
+        "cafebabefacedbaddecaf888",
+        pt_60,
+        aad_20,
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091",
+        "5bc94fbc3221a5db94fae95ae7121a47",
+    );
+
+    // NIST SP 800-38D / CAVP AES-256-GCM Test Case 13〜16
+    let aes256_ok = verify_gcm256_case(
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000",
+        "",
+        "",
+        "",
+        "530f8afbc74536b9a963b4f1c4cb738b",
+    ) && verify_gcm256_case(
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000",
+        "00000000000000000000000000000000",
+        "",
+        "cea7403d4d606b6e074ec5d3baf39d18",
+        "d0d1c8a799996bf0265b98b5d48ab919",
+    ) && verify_gcm256_case(
+        "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+        "cafebabefacedbaddecaf888",
+        pt_64,
+        "",
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad",
+        "b094dac5d93471bdec1a502270e3cc6c",
+    ) && verify_gcm256_case(
+        "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+        "cafebabefacedbaddecaf888",
+        pt_60,
+        aad_20,
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+        "76fc6ece0f4e1768cddf8853bb2d551b",
+    );
+
+    check(
+        aes128_ok && aes256_ok,
+        "System::Security::Cryptography::Aes128Gcm / Aes256Gcm NIST SP 800-38D 公式ベクタ一致",
+    );
+}
+
+fn test_aes_gcm_boundaries() {
+    let c128 = Aes128Gcm::new(&[0x11u8; 16]);
+    let c256 = Aes256Gcm::new(&[0x22u8; 32]);
+    let nonce: [u8; 12] = [0x99u8; 12];
+    let pt_lens = [0usize, 1, 15, 16, 17, 31, 32, 33, 100];
+    let aad_lens = [0usize, 1, 15, 16, 17, 35];
+    let mut ok = true;
+
+    for &pt_len in &pt_lens {
+        for &aad_len in &aad_lens {
+            let pt = fill_pattern(pt_len, 0x41u8.wrapping_add(pt_len as u8));
+            let aad = fill_pattern(aad_len, 0x63u8.wrapping_add(aad_len as u8));
+
+            let sealed128 = c128.encrypt(&nonce, &aad, &pt).unwrap();
+            let opened128 = c128.decrypt(&nonce, &aad, &sealed128).unwrap();
+            let mut buf128 = pt.clone();
+            let tag128 = c128
+                .encrypt_in_place_detached(&nonce, &aad, &mut buf128)
+                .unwrap();
+            if sealed128.len() != pt_len + Aes128Gcm::TAG_SIZE
+                || sealed128[..pt_len] != buf128[..]
+                || sealed128[pt_len..] != tag128[..]
+                || opened128 != pt
+            {
+                ok = false;
+            }
+            c128.decrypt_in_place_detached(&nonce, &aad, &mut buf128, &tag128)
+                .unwrap();
+            if buf128 != pt {
+                ok = false;
+            }
+
+            let sealed256 = c256.encrypt(&nonce, &aad, &pt).unwrap();
+            let opened256 = c256.decrypt(&nonce, &aad, &sealed256).unwrap();
+            let mut buf256 = pt.clone();
+            let tag256 = c256
+                .encrypt_in_place_detached(&nonce, &aad, &mut buf256)
+                .unwrap();
+            if sealed256.len() != pt_len + Aes256Gcm::TAG_SIZE
+                || sealed256[..pt_len] != buf256[..]
+                || sealed256[pt_len..] != tag256[..]
+                || opened256 != pt
+            {
+                ok = false;
+            }
+            c256.decrypt_in_place_detached(&nonce, &aad, &mut buf256, &tag256)
+                .unwrap();
+            if buf256 != pt {
+                ok = false;
+            }
+        }
+    }
+
+    check(
+        ok,
+        "System::Security::Cryptography::Aes128Gcm / Aes256Gcm 2ブロック並列・境界端数往復",
+    );
+}
+
+fn verify_gcm128_tamper_zeroizes(
+    cipher: &Aes128Gcm,
+    nonce: &[u8; 12],
+    aad: &[u8],
+    ct: &[u8],
+    tag: &[u8; 16],
+) -> bool {
+    let mut buf = ct.to_vec();
+    let res_detached = cipher.decrypt_in_place_detached(nonce, aad, &mut buf, tag);
+    let zeroed = buf.iter().all(|&b| b == 0);
+    let mut combined = ct.to_vec();
+    combined.extend_from_slice(tag);
+    let res_alloc = cipher.decrypt(nonce, aad, &combined);
+    res_detached.err().map(|e| e.kind()) == Some(CryptoErrorKind::AuthenticationFailed)
+        && zeroed
+        && res_alloc.err().map(|e| e.kind()) == Some(CryptoErrorKind::AuthenticationFailed)
+}
+
+fn verify_gcm256_tamper_zeroizes(
+    cipher: &Aes256Gcm,
+    nonce: &[u8; 12],
+    aad: &[u8],
+    ct: &[u8],
+    tag: &[u8; 16],
+) -> bool {
+    let mut buf = ct.to_vec();
+    let res_detached = cipher.decrypt_in_place_detached(nonce, aad, &mut buf, tag);
+    let zeroed = buf.iter().all(|&b| b == 0);
+    let mut combined = ct.to_vec();
+    combined.extend_from_slice(tag);
+    let res_alloc = cipher.decrypt(nonce, aad, &combined);
+    res_detached.err().map(|e| e.kind()) == Some(CryptoErrorKind::AuthenticationFailed)
+        && zeroed
+        && res_alloc.err().map(|e| e.kind()) == Some(CryptoErrorKind::AuthenticationFailed)
+}
+
+fn test_aes_gcm_tamper_zeroize_and_errors() {
+    let nonce = [0x5Au8; 12];
+    let aad = b"dotrs-aes-gcm-aad";
+    let pt = fill_pattern(77, 0x2B);
+
+    let c128 = Aes128Gcm::new(&[0x31u8; 16]);
+    let wrong128 = Aes128Gcm::new(&[0x32u8; 16]);
+    let mut ct128 = pt.clone();
+    let tag128 = c128
+        .encrypt_in_place_detached(&nonce, aad, &mut ct128)
+        .unwrap();
+
+    let mut ct128_h = ct128.clone();
+    ct128_h[0] ^= 0x01;
+    let mut ct128_m = ct128.clone();
+    ct128_m[38] ^= 0x80;
+    let mut ct128_t = ct128.clone();
+    ct128_t[76] ^= 0x04;
+    let mut aad_bad = aad.to_vec();
+    aad_bad[4] ^= 0x10;
+    let mut nonce_bad = nonce;
+    nonce_bad[11] ^= 0x01;
+    let mut tag128_h = tag128;
+    tag128_h[0] ^= 0x01;
+    let mut tag128_t = tag128;
+    tag128_t[15] ^= 0x80;
+
+    let tamper128_ok = verify_gcm128_tamper_zeroizes(&c128, &nonce, aad, &ct128_h, &tag128)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce, aad, &ct128_m, &tag128)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce, aad, &ct128_t, &tag128)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce, &aad_bad, &ct128, &tag128)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce_bad, aad, &ct128, &tag128)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce, aad, &ct128, &tag128_h)
+        && verify_gcm128_tamper_zeroizes(&c128, &nonce, aad, &ct128, &tag128_t)
+        && verify_gcm128_tamper_zeroizes(&wrong128, &nonce, aad, &ct128, &tag128);
+
+    let c256 = Aes256Gcm::new(&[0x41u8; 32]);
+    let wrong256 = Aes256Gcm::new(&[0x42u8; 32]);
+    let mut ct256 = pt.clone();
+    let tag256 = c256
+        .encrypt_in_place_detached(&nonce, aad, &mut ct256)
+        .unwrap();
+
+    let mut ct256_h = ct256.clone();
+    ct256_h[0] ^= 0x01;
+    let mut ct256_m = ct256.clone();
+    ct256_m[38] ^= 0x80;
+    let mut ct256_t = ct256.clone();
+    ct256_t[76] ^= 0x04;
+    let mut tag256_h = tag256;
+    tag256_h[0] ^= 0x01;
+    let mut tag256_t = tag256;
+    tag256_t[15] ^= 0x80;
+
+    let tamper256_ok = verify_gcm256_tamper_zeroizes(&c256, &nonce, aad, &ct256_h, &tag256)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce, aad, &ct256_m, &tag256)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce, aad, &ct256_t, &tag256)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce, &aad_bad, &ct256, &tag256)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce_bad, aad, &ct256, &tag256)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce, aad, &ct256, &tag256_h)
+        && verify_gcm256_tamper_zeroizes(&c256, &nonce, aad, &ct256, &tag256_t)
+        && verify_gcm256_tamper_zeroizes(&wrong256, &nonce, aad, &ct256, &tag256);
+
+    let key_err_ok = Aes128Gcm::from_key_slice(&[]).err().map(|e| e.kind())
+        == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes128Gcm::from_key_slice(&[0u8; 15]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes128Gcm::from_key_slice(&[0u8; 17]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes128Gcm::from_key_slice(&[0u8; 32]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes256Gcm::from_key_slice(&[]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes256Gcm::from_key_slice(&[0u8; 16]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes256Gcm::from_key_slice(&[0u8; 31]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength)
+        && Aes256Gcm::from_key_slice(&[0u8; 33]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidKeyLength);
+
+    let tag_err_ok = c128.decrypt(&nonce, aad, &[]).err().map(|e| e.kind())
+        == Some(CryptoErrorKind::InvalidTagLength)
+        && c128.decrypt(&nonce, aad, &[0u8; 1]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidTagLength)
+        && c128.decrypt(&nonce, aad, &[0u8; 15]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidTagLength)
+        && c256.decrypt(&nonce, aad, &[]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidTagLength)
+        && c256.decrypt(&nonce, aad, &[0u8; 15]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidTagLength);
+
+    let r128 = Aes128Gcm::create_random().unwrap().clone();
+    let k128 = Aes128Gcm::generate_key().unwrap();
+    let n128 = Aes128Gcm::generate_nonce().unwrap();
+    let s128 = r128.encrypt(&n128, aad, &pt).unwrap();
+    let o128 = r128.decrypt(&n128, aad, &s128).unwrap();
+    let s128_k = Aes128Gcm::from_key_slice(k128.as_ref())
+        .unwrap()
+        .encrypt(&n128, aad, &pt)
+        .unwrap();
+    let o128_k = Aes128Gcm::new(&k128).decrypt(&n128, aad, &s128_k).unwrap();
+
+    let r256 = Aes256Gcm::create_random().unwrap().clone();
+    let k256 = Aes256Gcm::generate_key().unwrap();
+    let n256 = Aes256Gcm::generate_nonce().unwrap();
+    let s256 = r256.encrypt(&n256, aad, &pt).unwrap();
+    let o256 = r256.decrypt(&n256, aad, &s256).unwrap();
+    let s256_k = Aes256Gcm::from_key_slice(k256.as_ref())
+        .unwrap()
+        .encrypt(&n256, aad, &pt)
+        .unwrap();
+    let o256_k = Aes256Gcm::new(&k256).decrypt(&n256, aad, &s256_k).unwrap();
+
+    let meta_ok = Aes128Gcm::KEY_SIZE == 16
+        && Aes128Gcm::NONCE_SIZE == 12
+        && Aes128Gcm::TAG_SIZE == 16
+        && Aes256Gcm::KEY_SIZE == 32
+        && Aes256Gcm::NONCE_SIZE == 12
+        && Aes256Gcm::TAG_SIZE == 16
+        && o128 == pt
+        && o128_k == pt
+        && o256 == pt
+        && o256_k == pt
+        && format!("{c128:?}") == "Aes128Gcm([REDACTED])"
+        && format!("{c256:?}") == "Aes256Gcm([REDACTED])";
+
+    check(
+        tamper128_ok && tamper256_ok && key_err_ok && tag_err_ok && meta_ok,
+        "System::Security::Cryptography::Aes128Gcm / Aes256Gcm 1bit改ざんゼロクリア・異常系・Debug",
+    );
+}
+
 pub fn run() {
     test_rfc8439_vector();
     test_boundaries_and_empty_inputs();
     test_tamper_zeroize_and_errors();
+    test_fips197_aes_block_vectors();
+    test_aes_gcm_nist_vectors();
+    test_aes_gcm_boundaries();
+    test_aes_gcm_tamper_zeroize_and_errors();
 }
