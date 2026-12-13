@@ -150,7 +150,9 @@ impl File {
 
     /// ブロッキングで排他ロックを取得し、解放用 RAII ガードを返します。
     pub fn lock_exclusive(&self) -> IoResult<FileLockGuard> {
-        self.inner.lock_exclusive().map_err(IoError::from_os_error)?;
+        self.inner
+            .lock_exclusive()
+            .map_err(IoError::from_os_error)?;
         Ok(FileLockGuard {
             inner: Arc::clone(&self.inner),
             unlocked: false,

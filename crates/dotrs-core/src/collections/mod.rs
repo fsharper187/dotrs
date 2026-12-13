@@ -2,13 +2,15 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 mod dictionary;
+mod dictionary_iter;
 mod entry;
 mod hash;
 mod hash_set;
 mod ordered_dictionary;
 mod priority_queue;
 
-pub use dictionary::{Dictionary, IntoIter, Iter, IterMut, Keys, Values};
+pub use dictionary::Dictionary;
+pub use dictionary_iter::{IntoIter, Iter, IterMut, Keys, Values};
 pub use entry::{AsciiIgnoreCase, Entry, OccupiedEntry, VacantEntry};
 pub use hash_set::{HashSet, SetIntoIter, SetIter};
 pub use ordered_dictionary::{

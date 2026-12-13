@@ -388,7 +388,10 @@ impl PollingWatcher {
     }
 
     /// 変更イベントが 1 件以上検出されるまで指定間隔で非同期ポーリング待機します。
-    pub async fn next_events_async(&mut self, poll_interval: TimeSpan) -> IoResult<Vec<WatchEvent>> {
+    pub async fn next_events_async(
+        &mut self,
+        poll_interval: TimeSpan,
+    ) -> IoResult<Vec<WatchEvent>> {
         self.next_events_with_token_async(poll_interval, &CancellationToken::none())
             .await
     }

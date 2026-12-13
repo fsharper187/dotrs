@@ -30,6 +30,16 @@ pub struct SpawnedProcess {
     pub stderr: Option<RawPipeReader>,
 }
 
+/// プロセスのメモリ・CPU リソース使用量
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PalProcessResourceUsage {
+    pub pid: u32,
+    pub working_set_bytes: u64,
+    pub peak_working_set_bytes: u64,
+    pub user_cpu_nanos: u64,
+    pub system_cpu_nanos: u64,
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -38,12 +48,12 @@ mod linux;
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page, decode_code_page,
-    spawn,
+    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page,
+    current_resource_usage, decode_code_page, is_running, spawn,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page, decode_code_page,
-    spawn,
+    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page,
+    current_resource_usage, decode_code_page, is_running, spawn,
 };

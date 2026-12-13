@@ -82,11 +82,8 @@ fn test_polling_watcher_immediate_and_cancel() {
         .any(|e| e.kind == WatchEventKind::Removed && e.path == target);
 
     // recursive = false では直下のみ検出しサブフォルダ内を無視すること
-    let mut non_rec = PollingWatcher::create(
-        &root,
-        PollingWatcherOptions::new().with_recursive(false),
-    )
-    .unwrap();
+    let mut non_rec =
+        PollingWatcher::create(&root, PollingWatcherOptions::new().with_recursive(false)).unwrap();
     let nested_ignored = sub.join("ignored.txt");
     let top_file = root.join("top.txt");
     File::write_all_text(&nested_ignored, "ignored").unwrap();
@@ -106,11 +103,8 @@ fn test_polling_watcher_immediate_and_cancel() {
             sleep_ms(20);
             File::write_all_text(&async_target_bg, "async").unwrap();
         });
-        let (evs, ()) = Task::when_all(
-            watcher.next_events_async(TimeSpan::from_millis(10)),
-            writer,
-        )
-        .await;
+        let (evs, ()) =
+            Task::when_all(watcher.next_events_async(TimeSpan::from_millis(10)), writer).await;
         evs.unwrap()
     });
     let async_created_ok = async_events
@@ -121,7 +115,8 @@ fn test_polling_watcher_immediate_and_cancel() {
     let token = cts.token();
     let cancel_start = dotrs_pal::now_micros();
     cts.cancel_after_ms(25);
-    let cancel_res = block_on(watcher.next_events_with_token_async(TimeSpan::from_millis(500), &token));
+    let cancel_res =
+        block_on(watcher.next_events_with_token_async(TimeSpan::from_millis(500), &token));
     let cancel_elapsed = dotrs_pal::now_micros().saturating_sub(cancel_start);
     let cancel_ok = cancel_res.err().map(|e| e.kind()) == Some(IoErrorKind::OperationCanceled)
         && cancel_elapsed < 1_000_000;
@@ -194,8 +189,7 @@ fn test_file_system_watcher_native_and_cancel() {
             .err()
             .map(|e| e.kind());
 
-    let mut watcher =
-        FileSystemWatcher::create(&root, FileSystemWatcherOptions::new()).unwrap();
+    let mut watcher = FileSystemWatcher::create(&root, FileSystemWatcherOptions::new()).unwrap();
     let initial_none = watcher.try_next_event().unwrap().is_none();
 
     // 1. サブフォルダ作成直後のネストファイル作成（再帰監視・動的 watch 追従）
@@ -267,7 +261,8 @@ fn test_file_system_watcher_native_and_cancel() {
         && cancel_elapsed < 1_000_000;
 
     watcher.close();
-    let closed_ok = watcher.next_event().err().map(|e| e.kind()) == Some(IoErrorKind::OperationCanceled);
+    let closed_ok =
+        watcher.next_event().err().map(|e| e.kind()) == Some(IoErrorKind::OperationCanceled);
 
     check(
         missing_err == Some(IoErrorKind::NotFound)

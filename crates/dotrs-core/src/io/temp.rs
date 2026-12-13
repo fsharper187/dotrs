@@ -54,10 +54,7 @@ fn generate_random_hex_32() -> String {
 }
 
 fn validate_affix(affix: &str) -> IoResult<()> {
-    if affix
-        .bytes()
-        .any(|b| b == b'/' || b == b'\\' || b == 0)
-    {
+    if affix.bytes().any(|b| b == b'/' || b == b'\\' || b == 0) {
         return Err(IoError::new(
             IoErrorKind::InvalidInput,
             "一時ファイル名の接頭辞／接尾辞にパス区切り文字または NUL は指定できません",
@@ -68,8 +65,12 @@ fn validate_affix(affix: &str) -> IoResult<()> {
 
 fn build_candidate_path(dir: &str, prefix: &str, suffix: &str) -> PathBuf {
     let rand_hex = generate_random_hex_32();
-    let mut file_name =
-        String::with_capacity(prefix.len().saturating_add(rand_hex.len()).saturating_add(suffix.len()));
+    let mut file_name = String::with_capacity(
+        prefix
+            .len()
+            .saturating_add(rand_hex.len())
+            .saturating_add(suffix.len()),
+    );
     file_name.push_str(prefix);
     file_name.push_str(&rand_hex);
     file_name.push_str(suffix);

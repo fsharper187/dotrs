@@ -1,3 +1,5 @@
+mod key_value_parser;
+
 pub mod csv;
 #[cfg(feature = "encoding")]
 pub mod encoding;

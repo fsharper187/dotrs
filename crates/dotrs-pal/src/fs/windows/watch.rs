@@ -165,10 +165,7 @@ fn arm_read_changes(
     *state.overlapped = zero_overlapped();
     state.overlapped.hEvent = state.io_event.as_raw();
 
-    let byte_len = state
-        .buf
-        .len()
-        .saturating_mul(core::mem::size_of::<u32>()) as u32;
+    let byte_len = state.buf.len().saturating_mul(core::mem::size_of::<u32>()) as u32;
     let mut bytes_returned: u32 = 0;
     let ok = unsafe {
         ReadDirectoryChangesW(

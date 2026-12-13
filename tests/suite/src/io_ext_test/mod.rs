@@ -7,7 +7,7 @@ use dotrs::System::Console;
 use dotrs::System::IO::{
     self, AsyncRead, AsyncWrite, BufRead, BufReader, BufWriter, Cursor, DirEntry, Directory,
     DiskSpaceInfo, FileLockGuard, FileMetadata, FileSystemWatcher, FileSystemWatcherOptions,
-    FileType, IoError, IoErrorKind, IoResult, Lines, MAIN_SEPARATOR, Path, PathBuf,
+    FileType, Hashing, IoError, IoErrorKind, IoResult, Lines, MAIN_SEPARATOR, Path, PathBuf,
     PathComponent, PathComponents, PollingWatcher, PollingWatcherOptions, Read, Seek, SeekFrom,
     SliceCursor, Take, TempDir, TempDirectory, TempFile, WalkEntry, WalkOptions, WatchEvent,
     WatchEventKind, Write,
@@ -15,6 +15,7 @@ use dotrs::System::IO::{
 use dotrs::System::Threading::{Mutex, block_on};
 
 mod fs_ext;
+mod hashing;
 mod watcher;
 
 pub(super) fn check(condition: bool, name: &str) {
@@ -198,6 +199,12 @@ fn test_namespace_alignment() {
     let _: Option<dotrs_core::System::IO::FileSystemWatcherOptions> = None;
     let _: Option<FileSystemWatcher> = None;
     let _: Option<dotrs_core::System::IO::FileSystemWatcher> = None;
+    let _: fn() -> Hashing::Crc32 = dotrs::System::IO::Hashing::Crc32::new;
+    let _: fn() -> dotrs_core::System::IO::Hashing::Crc32 =
+        dotrs_core::System::IO::Hashing::Crc32::new;
+    let _: fn() -> Hashing::XxHash64 = dotrs::System::IO::Hashing::XxHash64::new;
+    let _: fn() -> dotrs_core::System::IO::Hashing::XxHash64 =
+        dotrs_core::System::IO::Hashing::XxHash64::new;
 
     check(true, "System::IO 新規型・関数群の二重名前空間整列");
 }
@@ -549,4 +556,5 @@ pub fn run() {
     test_path_advanced_operations();
     fs_ext::run();
     watcher::run();
+    hashing::run();
 }

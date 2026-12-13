@@ -55,11 +55,7 @@ mod ffi {
         pub fn close(fd: i32) -> c_int;
         pub fn poll(fds: *mut PollFd, nfds: usize, timeout: c_int) -> c_int;
         pub fn sigemptyset(set: *mut SigSet) -> c_int;
-        pub fn sigaction(
-            signum: c_int,
-            act: *const SigAction,
-            oldact: *mut SigAction,
-        ) -> c_int;
+        pub fn sigaction(signum: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
     }
 }
 

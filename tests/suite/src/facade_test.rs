@@ -85,6 +85,57 @@ mod unified_scope {
             && Text::hiragana_to_katakana("あいう") == "アイウ"
             && Text::katakana_to_hiragana("アイウ") == "あいう";
 
+        // Step 10 横断統合: ConsoleColor/KeyEvent・Threading/Channels・Diagnostics/Logging・IO/Hashing/Watcher
+        let _color: ConsoleColor = ConsoleColor::BrightCyan;
+        let _key = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+        let rw = Threading::RwLock::new(10u32);
+        let once = Threading::OnceLock::new();
+        let _ = once.set(7u32);
+        let lazy = Threading::LazyLock::new(|| 5u32);
+        let amutex = Threading::AsyncMutex::new(1u32);
+        let asem = Threading::AsyncSemaphore::new(1);
+        let mut ptimer = Threading::PeriodicTimer::from_millis(1).unwrap();
+        let (tx, rx) = Threading::Channels::Channel::create_bounded::<u32>(2);
+        let step10_async_ok = Threading::block_on(async {
+            let mut g = amutex.lock_async().await;
+            *g += 1;
+            let _permit = asem.acquire_async().await;
+            let ticked = ptimer.wait_for_next_tick_async().await;
+            let _ = tx.try_send(*g + *lazy);
+            ticked && rx.try_recv() == Ok(7)
+        });
+
+        let mut log_sink = alloc::vec::Vec::new();
+        let mut bw = IO::BufWriter::new(&mut log_sink);
+        let _ = IO::Write::write_all(&mut bw, b"buf\n");
+        let _ = IO::Write::flush(&mut bw);
+        drop(bw);
+        let mut br = IO::BufReader::new(log_sink.as_slice());
+        let mut line = String::new();
+        let _ = IO::BufRead::read_line(&mut br, &mut line);
+
+        let crc_ok = IO::Hashing::Crc32::hash_to_u32(b"123456789") == 0xCBF4_3926;
+        let xxh_ok = IO::Hashing::XxHash64::hash_to_u64(b"") == 0xEF46_DB37_51D8_E999;
+
+        let _sig_state = Diagnostics::ShutdownSignal::is_requested();
+        let _log_level = Logging::LogLevel::Information;
+        let _diag_log_level = Diagnostics::Logging::LogLevel::Warning;
+        let proc_usage: Diagnostics::ProcessResourceUsage =
+            Diagnostics::Process::current_resource_usage().unwrap();
+        let proc_alive = Diagnostics::Process::is_running(proc_usage.pid);
+        let disk_space: IO::DiskSpaceInfo = IO::Directory::space_info(".").unwrap();
+        let _poll_watcher: Option<IO::PollingWatcher> = None;
+        let _fs_watcher: Option<IO::FileSystemWatcher> = None;
+
+        let step10_ok = *rw.read() == 10
+            && once.get() == Some(&7)
+            && step10_async_ok
+            && line == "buf\n"
+            && crc_ok
+            && xxh_ok
+            && proc_alive
+            && disk_space.total_bytes > 0;
+
         super::check(
             joined
                 && *shared.lock() + *dict.try_get("core").unwrap() + *dict.get_or("net", &0) == 43
@@ -96,8 +147,9 @@ mod unified_scope {
                 && re_matched
                 && re_replaced == "ID:42"
                 && glob_ok
-                && width_ok,
-            "dotrs::System 統合名前空間 (core / net / Threading / Json / Step 9 Text 全機能横断)",
+                && width_ok
+                && step10_ok,
+            "dotrs::System 統合名前空間 (core / net / Threading / Json / Step 9-10 全機能横断)",
         );
     }
 }
@@ -153,6 +205,48 @@ mod prelude_scope {
         let regex_ok = re_err.is_err()
             && m.as_ref().and_then(|x| x.group(1)).map(|g| g.value()) == Some("777");
 
+        // Step 10 prelude 横断検証（全 22 追加項目）
+        let _p_color: ConsoleColor = ConsoleColor::Cyan;
+        let _p_level: LogLevel = LogLevel::Debug;
+        let _p_logger: Option<&dyn Logger> = None;
+        let _p_sig = ShutdownSignal::is_requested();
+        let p_mtx = Mutex::new(1u32);
+        let p_rw = RwLock::new(2u32);
+        let p_once = OnceLock::new();
+        let _ = p_once.set(3u32);
+        let p_lazy = LazyLock::new(|| 4u32);
+        let p_amtx = AsyncMutex::new(5u32);
+        let p_asem = AsyncSemaphore::new(1);
+        let mut p_pt = PeriodicTimer::from_millis(1).unwrap();
+        let (ptx, prx) = Channel::create_unbounded::<u32>();
+        let _ = ptx.try_send(*p_mtx.lock() + *p_rw.read() + *p_once.get().unwrap() + *p_lazy);
+        let p_chan_val = block_on(async {
+            let g = p_amtx.lock_async().await;
+            let _perm = p_asem.acquire_async().await;
+            let _ = p_pt.wait_for_next_tick_async().await;
+            prx.recv_async().await.unwrap() + *g
+        });
+
+        let mut p_bw = BufWriter::new(Vec::new());
+        let _ = p_bw.write_all(b"line1\n");
+        let p_raw = p_bw.into_inner().unwrap();
+        let mut p_br = BufReader::new(p_raw.as_slice());
+        let mut p_line = String::new();
+        let _ = p_br.read_line(&mut p_line);
+
+        let p_tdir: TempDirectory = TempDir::create().unwrap();
+        let p_tf = TempFile::with_prefix_suffix(p_tdir.path(), "pre_", ".txt").unwrap();
+        let p_meta: FileMetadata = File::metadata(p_tf.path()).unwrap();
+        let _p_pw: Option<PollingWatcher> = None;
+        let _p_fsw: Option<FileSystemWatcher> = None;
+        let p_usage: ProcessResourceUsage = Process::current_resource_usage().unwrap();
+        let p_step10_ok = p_chan_val == 15
+            && p_line == "line1\n"
+            && p_meta.is_file()
+            && Process::is_running(p_usage.pid);
+        drop(p_tf);
+        drop(p_tdir);
+
         super::check(
             result == Ok(true)
                 && payload_json == json!({ "prelude": true, "code": 200 })
@@ -163,8 +257,9 @@ mod prelude_scope {
                 && targets.contains(WidthTargets::KATAKANA)
                 && enc_err.is_err()
                 && sjis_restored == "prelude変換"
-                && regex_ok,
-            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Encoding・Regex完結)",
+                && regex_ok
+                && p_step10_ok,
+            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Step 9-10全機能完結)",
         );
     }
 }

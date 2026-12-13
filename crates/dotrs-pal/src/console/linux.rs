@@ -277,7 +277,11 @@ fn read_stdin_into_buf(ibuf: &mut InputBuffer) -> Result<usize, u32> {
     }
 }
 
-fn wait_and_read(ibuf: &mut InputBuffer, timeout_ms: Option<u32>, start_ns: u64) -> Result<bool, u32> {
+fn wait_and_read(
+    ibuf: &mut InputBuffer,
+    timeout_ms: Option<u32>,
+    start_ns: u64,
+) -> Result<bool, u32> {
     loop {
         let step_ms: i32 = match timeout_ms {
             None => -1,

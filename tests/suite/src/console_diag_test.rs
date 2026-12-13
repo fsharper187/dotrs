@@ -43,8 +43,7 @@ fn test_terminal_pipe_safety() {
             && !Console::is_stdout_terminal()
             && !Console::is_stderr_terminal()
             && !Console::is_terminal()
-            && Console::enable_raw_mode().err().map(|e| e.kind())
-                == Some(IoErrorKind::InvalidInput)
+            && Console::enable_raw_mode().err().map(|e| e.kind()) == Some(IoErrorKind::InvalidInput)
             && Console::enable_virtual_terminal() == Ok(false)
     } else {
         true
@@ -212,7 +211,12 @@ fn test_key_event_ansi_parser() {
         (b"\x1a", KeyCode::Char('z'), KeyModifiers::CONTROL, 1),
         (b"\x1bx", KeyCode::Char('x'), KeyModifiers::ALT, 2),
         (b"\x1b\x03", KeyCode::Char('c'), mod_ctrl_alt, 2),
-        ("あいう".as_bytes(), KeyCode::Char('あ'), KeyModifiers::NONE, 3),
+        (
+            "あいう".as_bytes(),
+            KeyCode::Char('あ'),
+            KeyModifiers::NONE,
+            3,
+        ),
     ];
 
     let cases_ok = cases.iter().all(|&(raw, code, mods, len)| {
@@ -380,8 +384,7 @@ fn test_shutdown_signal() {
         .stdin(Stdio::Null)
         .output()
         .expect("shutdown-trigger 子プロセスの起動失敗");
-    let trigger_ok =
-        trigger_out.success() && trigger_out.stdout_str() == Ok("SHUTDOWN_TRIGGER_OK");
+    let trigger_ok = trigger_out.success() && trigger_out.stdout_str() == Ok("SHUTDOWN_TRIGGER_OK");
 
     let sigterm_ok = if Environment::is_linux() {
         let mut child = ProcessStartInfo::new(self_exe.as_str())
@@ -520,7 +523,11 @@ fn test_logger_infrastructure() {
             e.level == LogLevel::Information
                 && e.target == "app.boot"
                 && e.message == "started"
-                && e.key_values == [(String::from("req_id"), String::from("42")), (String::from("note"), String::from("ok item"))]
+                && e.key_values
+                    == [
+                        (String::from("req_id"), String::from("42")),
+                        (String::from("note"), String::from("ok item")),
+                    ]
         });
 
     let fixed_ts = UtcDateTime::from_ymd_hms_nano(2026, 12, 13, 1, 2, 3, 45_000_000)
@@ -540,8 +547,8 @@ fn test_logger_infrastructure() {
         .with_stderr(true)
         .with_color(ColorChoice::Always)
         .with_jst(true);
-    let rec_jst = LogRecord::new(LogLevel::Error, "db", format_args!("障害発生"))
-        .with_timestamp(fixed_ts);
+    let rec_jst =
+        LogRecord::new(LogLevel::Error, "db", format_args!("障害発生")).with_timestamp(fixed_ts);
     let formatted_jst_color = jst_color_logger.format_record(&rec_jst);
     // 非出力レベル呼び出しおよび安全な 1 行出力（"FAIL:" 始まりを避ける）
     jst_color_logger.log(&rec_utc);
@@ -556,7 +563,8 @@ fn test_logger_infrastructure() {
     // グローバルロガー設定・レベルフィルタ・各ヘルパ関数検証
     let g_first = Arc::new(MemoryLogger::new(LogLevel::Trace));
     let g_second = Arc::new(MemoryLogger::new(LogLevel::Debug));
-    let try_first_ok = Logging::try_set_global_logger(Arc::clone(&g_first) as Arc<dyn Logger>).is_ok();
+    let try_first_ok =
+        Logging::try_set_global_logger(Arc::clone(&g_first) as Arc<dyn Logger>).is_ok();
     let try_second_err =
         Logging::try_set_global_logger(Arc::clone(&g_second) as Arc<dyn Logger>).is_err();
     let sync_level_ok = Logging::max_log_level() == LogLevel::Trace;
@@ -572,10 +580,18 @@ fn test_logger_infrastructure() {
 
     let g1_entries = g_first.take_all();
     let global_1_ok = g1_entries.len() == 4
-        && g1_entries.first().is_some_and(|e| e.level == LogLevel::Trace && e.message == "t1")
-        && g1_entries.get(1).is_some_and(|e| e.level == LogLevel::Warning && e.message == "w1")
-        && g1_entries.get(2).is_some_and(|e| e.level == LogLevel::Error && e.message == "e1")
-        && g1_entries.get(3).is_some_and(|e| e.level == LogLevel::Critical && e.message == "c1");
+        && g1_entries
+            .first()
+            .is_some_and(|e| e.level == LogLevel::Trace && e.message == "t1")
+        && g1_entries
+            .get(1)
+            .is_some_and(|e| e.level == LogLevel::Warning && e.message == "w1")
+        && g1_entries
+            .get(2)
+            .is_some_and(|e| e.level == LogLevel::Error && e.message == "e1")
+        && g1_entries
+            .get(3)
+            .is_some_and(|e| e.level == LogLevel::Critical && e.message == "c1");
 
     DiagLogging::set_global_logger(Arc::clone(&g_second) as Arc<dyn Logger>);
     let replaced_level_ok = Logging::max_log_level() == LogLevel::Debug;

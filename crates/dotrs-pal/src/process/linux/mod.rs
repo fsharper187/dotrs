@@ -689,5 +689,7 @@ pub fn decode_code_page(code_page: u32, bytes: &[u8], strict: bool) -> Result<St
     Ok(out)
 }
 
+mod diag;
 mod spawn;
+pub use diag::{current_resource_usage, is_running};
 pub use spawn::spawn;

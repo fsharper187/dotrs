@@ -195,7 +195,9 @@ impl<R: Read> Read for Take<R> {
         if self.limit == 0 || buf.is_empty() {
             return Ok(0);
         }
-        let max = usize::try_from(self.limit).unwrap_or(usize::MAX).min(buf.len());
+        let max = usize::try_from(self.limit)
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
         let Some(capped) = buf.get_mut(..max) else {
             return Ok(0);
         };
@@ -236,7 +238,9 @@ impl<R: AsyncRead> AsyncRead for Take<R> {
         if self.limit == 0 || buf.is_empty() {
             return Ok(0);
         }
-        let max = usize::try_from(self.limit).unwrap_or(usize::MAX).min(buf.len());
+        let max = usize::try_from(self.limit)
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
         let Some(capped) = buf.get_mut(..max) else {
             return Ok(0);
         };

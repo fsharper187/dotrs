@@ -6,14 +6,14 @@ mod linux;
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal,
-    is_stdin_terminal, is_stdout_terminal, poll_key, read_password_line, terminal_size,
+    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal, is_stdin_terminal,
+    is_stdout_terminal, poll_key, read_password_line, terminal_size,
 };
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal,
-    is_stdin_terminal, is_stdout_terminal, poll_key, read_password_line, terminal_size,
+    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal, is_stdin_terminal,
+    is_stdout_terminal, poll_key, read_password_line, terminal_size,
 };
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
@@ -156,7 +156,10 @@ fn parse_non_esc_key(bytes: &[u8]) -> Option<(KeyEvent, usize)> {
             let ch = (b0.saturating_sub(1).saturating_add(b'a')) as char;
             Some((KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL), 1))
         }
-        0x20..=0x7E => Some((KeyEvent::new(KeyCode::Char(b0 as char), KeyModifiers::NONE), 1)),
+        0x20..=0x7E => Some((
+            KeyEvent::new(KeyCode::Char(b0 as char), KeyModifiers::NONE),
+            1,
+        )),
         0xC2..=0xF4 => {
             let need = utf8_seq_len(b0);
             let slice = bytes.get(..need)?;

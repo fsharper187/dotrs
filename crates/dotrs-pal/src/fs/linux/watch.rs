@@ -141,7 +141,8 @@ fn join_rel(base: &str, name: &str) -> String {
     if base.is_empty() {
         String::from(name)
     } else {
-        let mut out = String::with_capacity(base.len().saturating_add(1).saturating_add(name.len()));
+        let mut out =
+            String::with_capacity(base.len().saturating_add(1).saturating_add(name.len()));
         out.push_str(base);
         out.push('/');
         out.push_str(name);
@@ -165,11 +166,7 @@ fn join_full(root: &str, rel: &str) -> String {
 fn add_watch_raw(inotify_fd: i32, path: &str) -> Result<i32, u32> {
     let c_path = to_c_path(path)?;
     let wd = unsafe { watch_ffi::inotify_add_watch(inotify_fd, c_path.as_ptr(), WATCH_MASK) };
-    if wd < 0 {
-        Err(last_error())
-    } else {
-        Ok(wd)
-    }
+    if wd < 0 { Err(last_error()) } else { Ok(wd) }
 }
 
 fn read_i32_le(bytes: &[u8], offset: usize) -> Option<i32> {
@@ -386,11 +383,7 @@ impl RawFsWatcher {
 
         loop {
             let n = unsafe {
-                base_ffi::read(
-                    self.inotify_fd.as_raw(),
-                    buf.as_mut_ptr().cast(),
-                    buf.len(),
-                )
+                base_ffi::read(self.inotify_fd.as_raw(), buf.as_mut_ptr().cast(), buf.len())
             };
             if n < 0 {
                 let err = last_errno();
@@ -615,8 +608,6 @@ impl RawFsWatcher {
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
         let val = 1u64.to_ne_bytes();
-        let _ = unsafe {
-            base_ffi::write(self.close_efd.as_raw(), val.as_ptr().cast(), val.len())
-        };
+        let _ = unsafe { base_ffi::write(self.close_efd.as_raw(), val.as_ptr().cast(), val.len()) };
     }
 }

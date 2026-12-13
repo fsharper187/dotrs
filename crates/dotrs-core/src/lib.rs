@@ -23,12 +23,6 @@ mod threading;
 mod time;
 mod version;
 
-#[cfg(feature = "json")]
-#[doc(hidden)]
-pub mod __json_private {
-    pub use alloc::vec::Vec;
-}
-
 pub mod System {
     pub use crate::console::{
         Console, ConsoleColor, KeyCode, KeyEvent, KeyModifiers, RawModeGuard,
@@ -58,7 +52,7 @@ pub mod System {
         #[cfg(feature = "process")]
         pub use crate::process::{
             ChildStderr, ChildStdin, ChildStdout, ExitStatus, Process, ProcessEncoding,
-            ProcessOutput, ProcessStartInfo, Stdio,
+            ProcessOutput, ProcessResourceUsage, ProcessStartInfo, Stdio,
         };
 
         pub mod Logging {
@@ -124,4 +118,10 @@ pub mod System {
             ThreadHandle, WaitTimeoutResult, current_thread_id, sleep_ms, spawn_thread,
         };
     }
+}
+
+#[cfg(feature = "json")]
+#[doc(hidden)]
+pub mod __json_private {
+    pub use alloc::vec::Vec;
 }

@@ -8,6 +8,7 @@ mod collections_ext_test;
 mod console_diag_test;
 mod core_tests;
 mod decimal_test;
+mod encoding_ebcdic_test;
 mod encoding_test;
 mod env_test;
 mod facade_test;

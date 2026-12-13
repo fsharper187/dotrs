@@ -1,8 +1,8 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput, ShutdownSignal};
-use dotrs::System::IO::{MAIN_SEPARATOR, TempDirectory};
+use dotrs::System::Diagnostics::{ExitStatus, ProcessOutput};
+use dotrs::System::IO::MAIN_SEPARATOR;
 use dotrs::System::Text::Encoding;
 use dotrs::prelude::*;
 
@@ -524,7 +524,8 @@ pub fn run() {
     });
 
     // 7. 別プロセス間での File アドバイザリロック競合・解放検証 (--dotrs-child-mode try-lock-file)
-    let lock_dir = TempDirectory::create().expect("ロック試験用一時ディレクトリの作成に失敗しました");
+    let lock_dir =
+        TempDirectory::create().expect("ロック試験用一時ディレクトリの作成に失敗しました");
     let lock_file_path = lock_dir.path().join("cross_proc.lock");
     File::write_all_text(&lock_file_path, "lock").expect("ロック対象ファイルの作成に失敗しました");
 
@@ -533,7 +534,11 @@ pub fn run() {
         .lock_exclusive()
         .expect("親側排他ロック取得失敗");
     let child_ex_while_ex = ProcessStartInfo::new(self_exe.as_str())
-        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .args([
+            "--dotrs-child-mode",
+            "try-lock-file",
+            lock_file_path.as_str(),
+        ])
         .run()
         .expect("try-lock-file 子プロセス起動失敗");
     let child_sh_while_ex = ProcessStartInfo::new(self_exe.as_str())
@@ -547,11 +552,13 @@ pub fn run() {
         .expect("try-lock-file (shared) 子プロセス起動失敗");
     ex_guard.unlock().expect("親側排他ロック解放失敗");
 
-    let sh_guard = parent_file
-        .lock_shared()
-        .expect("親側共有ロック取得失敗");
+    let sh_guard = parent_file.lock_shared().expect("親側共有ロック取得失敗");
     let child_ex_while_sh = ProcessStartInfo::new(self_exe.as_str())
-        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .args([
+            "--dotrs-child-mode",
+            "try-lock-file",
+            lock_file_path.as_str(),
+        ])
         .run()
         .expect("try-lock-file (shared中) 子プロセス起動失敗");
     let child_sh_while_sh = ProcessStartInfo::new(self_exe.as_str())
@@ -566,7 +573,11 @@ pub fn run() {
     drop(sh_guard);
 
     let child_ex_after_unlock = ProcessStartInfo::new(self_exe.as_str())
-        .args(["--dotrs-child-mode", "try-lock-file", lock_file_path.as_str()])
+        .args([
+            "--dotrs-child-mode",
+            "try-lock-file",
+            lock_file_path.as_str(),
+        ])
         .run()
         .expect("try-lock-file (解放後) 子プロセス起動失敗");
 
@@ -580,5 +591,60 @@ pub fn run() {
             && child_sh_while_sh.code() == 0
             && child_ex_after_unlock.code() == 0,
         "System::IO::File ロック (別プロセス間排他競合・共有共存・解放後取得)",
+    );
+
+    // 8. 自プロセスリソース使用量 (Process::current_resource_usage) 検証
+    let usage_before: ProcessResourceUsage =
+        Process::current_resource_usage().expect("自プロセスリソース取得(1回目)失敗");
+    let mut cpu_spin: u64 = 1;
+    for i in 1..200_000u64 {
+        cpu_spin = cpu_spin.wrapping_mul(6364136223846793005).wrapping_add(i);
+    }
+    let _ = core::hint::black_box(cpu_spin);
+    let usage_after = Process::current_resource_usage().expect("自プロセスリソース取得(2回目)失敗");
+
+    let usage_ok = usage_before.pid == Environment::process_id()
+        && usage_after.pid == Environment::process_id()
+        && usage_before.working_set_bytes > 0
+        && usage_before.peak_working_set_bytes >= usage_before.working_set_bytes
+        && usage_after.working_set_bytes > 0
+        && usage_after.peak_working_set_bytes >= usage_after.working_set_bytes
+        && usage_after.user_cpu_time >= TimeSpan::ZERO
+        && usage_after.system_cpu_time >= TimeSpan::ZERO
+        && usage_after.total_cpu_time()
+            == (usage_after.user_cpu_time + usage_after.system_cpu_time)
+        && usage_after.total_cpu_time() >= usage_before.total_cpu_time();
+
+    check(
+        usage_ok,
+        "System::Diagnostics::Process::current_resource_usage (RSS / Peak / CPU時間)",
+    );
+
+    // 9. 指定 PID 生存確認 (Process::is_running) 検証
+    let mut alive_child = ProcessStartInfo::new(self_exe.as_str())
+        .args(["--dotrs-child-mode", "sleep-ms", "5000"])
+        .stdin(Stdio::Null)
+        .stdout(Stdio::Null)
+        .stderr(Stdio::Null)
+        .kill_on_parent_exit(true)
+        .start()
+        .expect("is_running 検証用子プロセスの起動に失敗しました");
+    let child_pid = alive_child.id();
+    let child_alive_before = Process::is_running(child_pid);
+    alive_child
+        .kill()
+        .expect("is_running 検証用子プロセスの kill に失敗");
+    let _ = alive_child
+        .wait()
+        .expect("is_running 検証用子プロセスの wait に失敗");
+    let child_alive_after = Process::is_running(child_pid);
+
+    check(
+        Process::is_running(Environment::process_id())
+            && !Process::is_running(0)
+            && !Process::is_running(u32::MAX)
+            && child_alive_before
+            && !child_alive_after,
+        "System::Diagnostics::Process::is_running (自PID・0/u32::MAX・子プロセス起動/回収後)",
     );
 }

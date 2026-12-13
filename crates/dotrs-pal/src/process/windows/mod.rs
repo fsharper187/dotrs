@@ -29,10 +29,10 @@ pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub(super) const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
 
 const WAIT_OBJECT_0: u32 = 0x0000_0000;
-const WAIT_TIMEOUT: u32 = 0x0000_0102;
+pub(super) const WAIT_TIMEOUT: u32 = 0x0000_0102;
 const INFINITE: u32 = 0xFFFF_FFFF;
 
-const ERROR_ACCESS_DENIED: u32 = 5;
+pub(super) const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_HANDLE_EOF: u32 = 38;
 pub(super) const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_BROKEN_PIPE: u32 = 109;
@@ -206,14 +206,14 @@ unsafe extern "system" {
     ) -> i32;
     pub(super) fn ResumeThread(hThread: Handle) -> u32;
     pub(super) fn TerminateProcess(hProcess: Handle, uExitCode: u32) -> i32;
-    fn WaitForSingleObject(hHandle: Handle, dwMilliseconds: u32) -> u32;
+    pub(super) fn WaitForSingleObject(hHandle: Handle, dwMilliseconds: u32) -> u32;
     fn WaitForMultipleObjects(
         nCount: u32,
         lpHandles: *const Handle,
         bWaitAll: i32,
         dwMilliseconds: u32,
     ) -> u32;
-    fn GetExitCodeProcess(hProcess: Handle, lpExitCode: *mut u32) -> i32;
+    pub(super) fn GetExitCodeProcess(hProcess: Handle, lpExitCode: *mut u32) -> i32;
 
     fn CreateEventW(
         lpEventAttributes: *const SECURITY_ATTRIBUTES,
@@ -547,5 +547,7 @@ pub fn decode_code_page(code_page: u32, bytes: &[u8], strict: bool) -> Result<St
     }
 }
 
+mod diag;
 mod spawn;
+pub use diag::{current_resource_usage, is_running};
 pub use spawn::spawn;

@@ -130,6 +130,27 @@ impl Future for ProcessWaitFuture {
 }
 
 // ============================================================================
+// プロセスリソース使用量・生存確認 (D-33, D-34)
+// ============================================================================
+
+/// プロセスのメモリ・CPU リソース使用量
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessResourceUsage {
+    pub pid: u32,
+    pub working_set_bytes: u64,
+    pub peak_working_set_bytes: u64,
+    pub user_cpu_time: TimeSpan,
+    pub system_cpu_time: TimeSpan,
+}
+
+impl ProcessResourceUsage {
+    /// ユーザー CPU 時間とカーネル（システム）CPU 時間の合計を返します。
+    pub fn total_cpu_time(&self) -> TimeSpan {
+        self.user_cpu_time + self.system_cpu_time
+    }
+}
+
+// ============================================================================
 // 実行中の子プロセスを表す Process 本体
 // ============================================================================
 
@@ -233,6 +254,23 @@ impl Process {
     /// OS が割り当てたプロセス ID (PID) を返します。
     pub fn id(&self) -> u32 {
         self.raw.id()
+    }
+
+    /// 現在の自プロセスのメモリ・CPU リソース使用量を取得します。
+    pub fn current_resource_usage() -> IoResult<ProcessResourceUsage> {
+        let usage = process::current_resource_usage().map_err(IoError::from_os_error)?;
+        Ok(ProcessResourceUsage {
+            pid: usage.pid,
+            working_set_bytes: usage.working_set_bytes,
+            peak_working_set_bytes: usage.peak_working_set_bytes,
+            user_cpu_time: TimeSpan::from_nanos(usage.user_cpu_nanos as i128),
+            system_cpu_time: TimeSpan::from_nanos(usage.system_cpu_nanos as i128),
+        })
+    }
+
+    /// 指定されたプロセス ID (PID) のプロセスが生存中かどうかを確認します。
+    pub fn is_running(pid: u32) -> bool {
+        process::is_running(pid)
     }
 
     /// ブロックせずにプロセスの終了状態を確認します（実行中の場合は `Ok(None)`）。
