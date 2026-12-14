@@ -1,118 +1,18 @@
+mod config;
+
+pub use config::{SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig};
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
 use dotrs_pal::tls::{
-    CertificateContext, DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_CERT_EXPIRED,
-    SEC_E_CERT_UNKNOWN, SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_MESSAGE_ALTERED,
-    SEC_E_OUT_OF_SEQUENCE, SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SP_PROT_TLS1_2_CLIENT,
-    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, SecurityStatus,
-    TlsSession,
+    DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN,
+    SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_MESSAGE_ALTERED, SEC_E_OUT_OF_SEQUENCE,
+    SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SecurityStatus, TlsSession,
 };
 
 use crate::System::Net::Sockets::TcpStream;
-
-/// ネゴシエート対象または確立済みの TLS プロトコルバージョン（.NET の SslProtocols に相当）
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SslProtocols {
-    /// OS 既定の強力な TLS バージョンに自動委任します（推奨）。
-    SystemDefault,
-    /// TLS 1.2 のみを使用します。
-    Tls12,
-    /// TLS 1.3 のみを使用します。
-    Tls13,
-    /// TLS 1.2 および TLS 1.3 の両方を許可します。
-    Tls12Or13,
-}
-
-impl SslProtocols {
-    fn to_client_flags(self) -> u32 {
-        match self {
-            Self::SystemDefault => 0,
-            Self::Tls12 => SP_PROT_TLS1_2_CLIENT,
-            Self::Tls13 => SP_PROT_TLS1_3_CLIENT,
-            Self::Tls12Or13 => SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_3_CLIENT,
-        }
-    }
-
-    fn to_server_flags(self) -> u32 {
-        match self {
-            Self::SystemDefault => 0,
-            Self::Tls12 => SP_PROT_TLS1_2_SERVER,
-            Self::Tls13 => SP_PROT_TLS1_3_SERVER,
-            Self::Tls12Or13 => SP_PROT_TLS1_2_SERVER | SP_PROT_TLS1_3_SERVER,
-        }
-    }
-
-    fn from_os_flags(flags: u32) -> Option<Self> {
-        if (flags & (SP_PROT_TLS1_3_CLIENT | SP_PROT_TLS1_3_SERVER)) != 0 {
-            Some(Self::Tls13)
-        } else if (flags & (SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_2_SERVER)) != 0 {
-            Some(Self::Tls12)
-        } else {
-            None
-        }
-    }
-}
-
-/// TLS クライアント接続時の設定（.NET の SslClientAuthenticationOptions に相当）
-#[derive(Clone, Debug)]
-pub struct TlsClientConfig {
-    verify_certificates: bool,
-    protocols: SslProtocols,
-}
-
-impl Default for TlsClientConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TlsClientConfig {
-    /// 標準の安全な設定（システムルート証明書と SNI ホスト名を自動検証）を生成します。
-    pub const fn new() -> Self {
-        Self {
-            verify_certificates: true,
-            protocols: SslProtocols::SystemDefault,
-        }
-    }
-
-    /// サーバー証明書の検証を有効・無効に設定します（ローカルテストや自己署名証明書向け）。
-    pub const fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
-        self.verify_certificates = !accept;
-        self
-    }
-
-    /// 使用する TLS プロトコルバージョンを指定します。
-    pub const fn with_protocols(mut self, protocols: SslProtocols) -> Self {
-        self.protocols = protocols;
-        self
-    }
-}
-
-/// TLS サーバー待受時の設定（.NET の SslServerAuthenticationOptions に相当）
-pub struct TlsServerConfig {
-    certificate: CertificateContext,
-    protocols: SslProtocols,
-}
-
-impl TlsServerConfig {
-    /// 指定した X.500 サブジェクト名（例: `"CN=localhost"`）で自己署名サーバー設定を生成します。
-    pub fn self_signed(subject_x500: &str) -> IoResult<Self> {
-        let certificate =
-            CertificateContext::create_self_signed(subject_x500).map_err(IoError::from_os_error)?;
-        Ok(Self {
-            certificate,
-            protocols: SslProtocols::SystemDefault,
-        })
-    }
-
-    /// 使用する TLS プロトコルバージョンを指定します。
-    pub const fn with_protocols(mut self, protocols: SslProtocols) -> Self {
-        self.protocols = protocols;
-        self
-    }
-}
 
 fn map_security_status(status: SecurityStatus) -> IoError {
     match status {
@@ -146,7 +46,7 @@ fn consume_prefix(buf: &mut Vec<u8>, consumed: usize) {
     }
 }
 
-/// OS 標準 TLS で暗号化されたストリーム（.NET の SslStream に相当）
+/// OS 標準 TLS で暗号化されたストリーム（.NET の `SslStream` に相当）
 pub struct TlsStream<S = TcpStream> {
     stream: S,
     session: TlsSession,
@@ -238,9 +138,11 @@ impl<S: Read + Write> TlsStream<S> {
 
     /// サーバー側としてクライアントからの TLS ハンドシェイクを受け入れます（同期）。
     pub fn accept(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
-        let mut session =
-            TlsSession::new_server(&config.certificate, config.protocols.to_server_flags())
-                .map_err(map_security_status)?;
+        let mut session = TlsSession::new_server(
+            &config.certificate.inner,
+            config.protocols.to_server_flags(),
+        )
+        .map_err(map_security_status)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_sync(&mut stream, &mut session, None, &mut recv_buf)?;
 
@@ -374,9 +276,11 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
 
     /// サーバー側としてクライアントからの非同期 TLS ハンドシェイクを受け入れます。
     pub async fn accept_async(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
-        let mut session =
-            TlsSession::new_server(&config.certificate, config.protocols.to_server_flags())
-                .map_err(map_security_status)?;
+        let mut session = TlsSession::new_server(
+            &config.certificate.inner,
+            config.protocols.to_server_flags(),
+        )
+        .map_err(map_security_status)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_async(&mut stream, &mut session, None, &mut recv_buf).await?;
 

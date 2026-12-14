@@ -1,6 +1,6 @@
 use super::SecurityStatus;
 use alloc::vec::Vec;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 pub(super) const SECBUFFER_VERSION: u32 = 0;
 pub(super) const SECBUFFER_EMPTY: u32 = 0;
@@ -49,10 +49,54 @@ pub(super) const SCH_CRED_AUTO_CRED_VALIDATION: u32 = 0x0000_0020;
 pub(super) const SCH_USE_STRONG_CRYPTO: u32 = 0x0040_0000;
 
 pub(super) const SCHANNEL_SHUTDOWN: u32 = 1;
+pub(super) const SEC_E_NO_CREDENTIALS: SecurityStatus = 0x8009_030Eu32 as i32;
 
-const X509_ASN_ENCODING: u32 = 0x0000_0001;
-const CERT_X500_NAME_STR: u32 = 3;
-const ERROR_INVALID_PARAMETER: u32 = 87;
+pub(super) const X509_ASN_ENCODING: u32 = 0x0000_0001;
+pub(super) const PKCS_7_ASN_ENCODING: u32 = 0x0001_0000;
+pub(super) const ENCODING_BOTH: u32 = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+pub(super) const CERT_X500_NAME_STR: u32 = 3;
+
+pub(super) const CERT_STORE_PROV_MEMORY: *const c_char = 2usize as *const c_char;
+pub(super) const CERT_STORE_ADD_ALWAYS: u32 = 4;
+pub(super) const CERT_CREATE_SELFSIGN_NO_KEY_INFO: u32 = 0x0000_0002;
+
+pub(super) const CERT_KEY_PROV_INFO_PROP_ID: u32 = 2;
+pub(super) const CERT_KEY_CONTEXT_PROP_ID: u32 = 5;
+pub(super) const CERT_NCRYPT_KEY_HANDLE_PROP_ID: u32 = 78;
+pub(super) const CERT_NCRYPT_KEY_SPEC: u32 = 0xFFFF_FFFF;
+
+pub(super) const CRYPT_ACQUIRE_SILENT_FLAG: u32 = 0x0000_0040;
+pub(super) const CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG: u32 = 0x0004_0000;
+pub(super) const CRYPT_DECODE_ALLOC_FLAG: u32 = 0x0000_8000;
+
+pub(super) const CRYPT_EXPORTABLE: u32 = 0x0000_0001;
+pub(super) const PKCS12_PREFER_CNG_KSP: u32 = 0x0000_0100;
+pub(super) const PKCS12_NO_PERSIST_KEY: u32 = 0x0000_8000;
+pub(super) const REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY: u32 = 0x0000_0002;
+pub(super) const EXPORT_PRIVATE_KEYS: u32 = 0x0000_0004;
+
+pub(super) const PKCS_RSA_PRIVATE_KEY: *const c_char = 43usize as *const c_char;
+
+pub(super) const NCRYPT_ALLOW_EXPORT_FLAG: u32 = 0x0000_0001;
+pub(super) const NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG: u32 = 0x0000_0002;
+pub(super) const NCRYPT_SILENT_FLAG: u32 = 0x0000_0040;
+pub(super) const NCRYPT_DO_NOT_FINALIZE_FLAG: u32 = 0x0000_0400;
+
+pub(super) const BCRYPT_ECDSA_PRIVATE_P256_MAGIC: u32 = 0x3253_4345;
+pub(super) const BCRYPT_ECDSA_PRIVATE_P384_MAGIC: u32 = 0x3453_4345;
+pub(super) const BCRYPT_PAD_PKCS1: u32 = 0x0000_0002;
+
+pub(super) const NCRYPTBUFFER_VERSION: u32 = 0;
+pub(super) const NCRYPTBUFFER_PKCS_ALG_OID: u32 = 41;
+pub(super) const NCRYPTBUFFER_PKCS_ALG_PARAM: u32 = 42;
+pub(super) const NCRYPTBUFFER_PKCS_KEY_NAME: u32 = 45;
+pub(super) const NCRYPTBUFFER_PKCS_SECRET: u32 = 46;
+
+pub(super) const ERROR_INVALID_PARAMETER: u32 = 87;
+pub(super) const CRYPT_E_BAD_ENCODE: u32 = 0x8009_2002;
+pub(super) const CRYPT_E_NOT_FOUND: u32 = 0x8009_2004;
+pub(super) const NTE_BAD_KEY: u32 = 0x8009_0003;
+pub(super) const NTE_FAIL: u32 = 0x8009_0020;
 
 // Microsoft Unified Security Protocol Provider (UTF-16 NULL終端)
 pub(super) const UNISP_NAME_W: &[u16] = &[
@@ -61,6 +105,46 @@ pub(super) const UNISP_NAME_W: &[u16] = &[
     0x0074, 0x0079, 0x0020, 0x0050, 0x0072, 0x006F, 0x0074, 0x006F, 0x0063, 0x006F, 0x006C, 0x0020,
     0x0050, 0x0072, 0x006F, 0x0076, 0x0069, 0x0064, 0x0065, 0x0072, 0x0000,
 ];
+
+// "Microsoft Software Key Storage Provider\0"
+pub(super) const MS_KEY_STORAGE_PROVIDER_W: &[u16] = &[
+    0x004D, 0x0069, 0x0063, 0x0072, 0x006F, 0x0073, 0x006F, 0x0066, 0x0074, 0x0020, 0x0053, 0x006F,
+    0x0066, 0x0074, 0x0077, 0x0061, 0x0072, 0x0065, 0x0020, 0x004B, 0x0065, 0x0079, 0x0020, 0x0053,
+    0x0074, 0x006F, 0x0072, 0x0061, 0x0067, 0x0065, 0x0020, 0x0050, 0x0072, 0x006F, 0x0076, 0x0069,
+    0x0064, 0x0065, 0x0072, 0x0000,
+];
+
+// "ECDSA_P256\0"
+pub(super) const ECDSA_P256_W: &[u16] = &[
+    0x0045, 0x0043, 0x0044, 0x0053, 0x0041, 0x005F, 0x0050, 0x0032, 0x0035, 0x0036, 0x0000,
+];
+
+// "Export Policy\0"
+pub(super) const EXPORT_POLICY_W: &[u16] = &[
+    0x0045, 0x0078, 0x0070, 0x006F, 0x0072, 0x0074, 0x0020, 0x0050, 0x006F, 0x006C, 0x0069, 0x0063,
+    0x0079, 0x0000,
+];
+
+// "ECCPRIVATEBLOB\0"
+pub(super) const ECCPRIVATEBLOB_W: &[u16] = &[
+    0x0045, 0x0043, 0x0043, 0x0050, 0x0052, 0x0049, 0x0056, 0x0041, 0x0054, 0x0045, 0x0042, 0x004C,
+    0x004F, 0x0042, 0x0000,
+];
+
+// "PKCS8_PRIVATEKEY\0"
+pub(super) const PKCS8_PRIVATEKEY_W: &[u16] = &[
+    0x0050, 0x004B, 0x0043, 0x0053, 0x0038, 0x005F, 0x0050, 0x0052, 0x0049, 0x0056, 0x0041, 0x0054,
+    0x0045, 0x004B, 0x0045, 0x0059, 0x0000,
+];
+
+// "CAPIPRIVATEBLOB\0"
+pub(super) const CAPIPRIVATEBLOB_W: &[u16] = &[
+    0x0043, 0x0041, 0x0050, 0x0049, 0x0050, 0x0052, 0x0049, 0x0056, 0x0041, 0x0054, 0x0045, 0x0042,
+    0x004C, 0x004F, 0x0042, 0x0000,
+];
+
+// "SHA256\0"
+pub(super) const SHA256_W: &[u16] = &[0x0053, 0x0048, 0x0041, 0x0032, 0x0035, 0x0036, 0x0000];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -142,10 +226,109 @@ pub(super) struct SecPkgContext_ConnectionInfo {
 }
 
 #[repr(C)]
-#[allow(dead_code)]
-struct CRYPTOAPI_BLOB {
-    cbData: u32,
-    pbData: *mut u8,
+pub(super) struct CRYPTOAPI_BLOB {
+    pub(super) cbData: u32,
+    pub(super) pbData: *mut u8,
+}
+
+#[repr(C)]
+pub(super) struct CRYPT_BIT_BLOB {
+    pub(super) cbData: u32,
+    pub(super) pbData: *mut u8,
+    pub(super) cUnusedBits: u32,
+}
+
+#[repr(C)]
+pub(super) struct CRYPT_ALGORITHM_IDENTIFIER {
+    pub(super) pszObjId: *mut c_char,
+    pub(super) Parameters: CRYPTOAPI_BLOB,
+}
+
+#[repr(C)]
+pub(super) struct CERT_PUBLIC_KEY_INFO {
+    pub(super) Algorithm: CRYPT_ALGORITHM_IDENTIFIER,
+    pub(super) PublicKey: CRYPT_BIT_BLOB,
+}
+
+#[repr(C)]
+pub(super) struct CERT_FILETIME {
+    pub(super) dwLowDateTime: u32,
+    pub(super) dwHighDateTime: u32,
+}
+
+#[repr(C)]
+pub(super) struct CERT_INFO {
+    pub(super) dwVersion: u32,
+    pub(super) SerialNumber: CRYPTOAPI_BLOB,
+    pub(super) SignatureAlgorithm: CRYPT_ALGORITHM_IDENTIFIER,
+    pub(super) Issuer: CRYPTOAPI_BLOB,
+    pub(super) NotBefore: CERT_FILETIME,
+    pub(super) NotAfter: CERT_FILETIME,
+    pub(super) Subject: CRYPTOAPI_BLOB,
+    pub(super) SubjectPublicKeyInfo: CERT_PUBLIC_KEY_INFO,
+    pub(super) IssuerUniqueId: CRYPT_BIT_BLOB,
+    pub(super) SubjectUniqueId: CRYPT_BIT_BLOB,
+    pub(super) cExtension: u32,
+    pub(super) rgExtension: *mut c_void,
+}
+
+#[repr(C)]
+pub(super) struct CERT_CONTEXT {
+    pub(super) dwCertEncodingType: u32,
+    pub(super) pbCertEncoded: *mut u8,
+    pub(super) cbCertEncoded: u32,
+    pub(super) pCertInfo: *mut CERT_INFO,
+    pub(super) hCertStore: *mut c_void,
+}
+
+#[repr(C)]
+pub(super) struct CERT_KEY_CONTEXT {
+    pub(super) cbSize: u32,
+    pub(super) hCryptProvOrNCryptKey: usize,
+    pub(super) dwKeySpec: u32,
+}
+
+#[repr(C)]
+pub(super) struct CRYPT_KEY_PROV_INFO {
+    pub(super) pwszContainerName: *const u16,
+    pub(super) pwszProvName: *const u16,
+    pub(super) dwProvType: u32,
+    pub(super) dwFlags: u32,
+    pub(super) cProvParam: u32,
+    pub(super) rgProvParam: *mut c_void,
+    pub(super) dwKeySpec: u32,
+}
+
+#[repr(C)]
+pub(super) struct NCryptBuffer {
+    pub(super) cbBuffer: u32,
+    pub(super) BufferType: u32,
+    pub(super) pvBuffer: *mut c_void,
+}
+
+#[repr(C)]
+pub(super) struct NCryptBufferDesc {
+    pub(super) ulVersion: u32,
+    pub(super) cBuffers: u32,
+    pub(super) pBuffers: *mut NCryptBuffer,
+}
+
+#[repr(C)]
+pub(super) struct BCRYPT_ECCKEY_BLOB {
+    pub(super) dwMagic: u32,
+    pub(super) cbKey: u32,
+}
+
+#[repr(C)]
+pub(super) struct BCRYPT_PKCS1_PADDING_INFO {
+    pub(super) pszAlgId: *const u16,
+}
+
+#[repr(C)]
+pub(super) struct Pkcs12PbeParamsWithSalt {
+    pub(super) i_iterations: i32,
+    pub(super) cb_salt: u32,
+    pub(super) salt: [u8; 8],
 }
 
 #[link(name = "secur32")]
@@ -227,7 +410,7 @@ unsafe extern "system" {
 
 #[link(name = "crypt32")]
 unsafe extern "system" {
-    fn CertStrToNameW(
+    pub(super) fn CertStrToNameW(
         dwCertEncodingType: u32,
         pszX500: *const u16,
         dwStrType: u32,
@@ -237,23 +420,195 @@ unsafe extern "system" {
         ppszError: *mut *const u16,
     ) -> i32;
 
-    fn CertCreateSelfSignCertificate(
+    pub(super) fn CertCreateSelfSignCertificate(
         hCryptProvOrNCryptKey: usize,
         pSubjectIssuerBlob: *const CRYPTOAPI_BLOB,
         dwFlags: u32,
         pKeyProvInfo: *const c_void,
-        pSignatureAlgorithm: *const c_void,
+        pSignatureAlgorithm: *const CRYPT_ALGORITHM_IDENTIFIER,
         pStartTime: *const c_void,
         pEndTime: *const c_void,
         pExtensions: *const c_void,
     ) -> *const c_void;
 
-    fn CertFreeCertificateContext(pCertContext: *const c_void) -> i32;
+    pub(super) fn CertFreeCertificateContext(pCertContext: *const c_void) -> i32;
+    pub(super) fn CertDuplicateCertificateContext(pCertContext: *const c_void) -> *const c_void;
+
+    pub(super) fn CertOpenStore(
+        lpszStoreProvider: *const c_char,
+        dwEncodingType: u32,
+        hCryptProv: usize,
+        dwFlags: u32,
+        pvPara: *const c_void,
+    ) -> *mut c_void;
+
+    pub(super) fn CertCloseStore(hCertStore: *mut c_void, dwFlags: u32) -> i32;
+
+    pub(super) fn CertAddEncodedCertificateToStore(
+        hCertStore: *mut c_void,
+        dwCertEncodingType: u32,
+        pbCertEncoded: *const u8,
+        cbCertEncoded: u32,
+        dwAddDisposition: u32,
+        ppCertContext: *mut *const c_void,
+    ) -> i32;
+
+    pub(super) fn CertEnumCertificatesInStore(
+        hCertStore: *mut c_void,
+        pPrevCertContext: *const c_void,
+    ) -> *const c_void;
+
+    pub(super) fn CertGetCertificateContextProperty(
+        pCertContext: *const c_void,
+        dwPropId: u32,
+        pvData: *mut c_void,
+        pcbData: *mut u32,
+    ) -> i32;
+
+    pub(super) fn CertSetCertificateContextProperty(
+        pCertContext: *const c_void,
+        dwPropId: u32,
+        dwFlags: u32,
+        pvData: *const c_void,
+    ) -> i32;
+
+    pub(super) fn CryptAcquireCertificatePrivateKey(
+        pCert: *const c_void,
+        dwFlags: u32,
+        pvParameters: *mut c_void,
+        phCryptProvOrNCryptKey: *mut usize,
+        pdwKeySpec: *mut u32,
+        pfCallerFreeProvOrNCryptKey: *mut i32,
+    ) -> i32;
+
+    pub(super) fn CryptDecodeObjectEx(
+        dwCertEncodingType: u32,
+        lpszStructType: *const c_char,
+        pbEncoded: *const u8,
+        cbEncoded: u32,
+        dwFlags: u32,
+        pDecodePara: *mut c_void,
+        pvStructInfo: *mut c_void,
+        pcbStructInfo: *mut u32,
+    ) -> i32;
+
+    pub(super) fn CryptImportPublicKeyInfoEx2(
+        dwCertEncodingType: u32,
+        pInfo: *const CERT_PUBLIC_KEY_INFO,
+        dwFlags: u32,
+        pvAuxInfo: *mut c_void,
+        phKey: *mut *mut c_void,
+    ) -> i32;
+
+    pub(super) fn PFXImportCertStore(
+        pPFX: *mut CRYPTOAPI_BLOB,
+        szPassword: *const u16,
+        dwFlags: u32,
+    ) -> *mut c_void;
+
+    pub(super) fn PFXExportCertStoreEx(
+        hStore: *mut c_void,
+        pPFX: *mut CRYPTOAPI_BLOB,
+        szPassword: *const u16,
+        pvReserved: *mut c_void,
+        dwFlags: u32,
+    ) -> i32;
+}
+
+#[link(name = "ncrypt")]
+unsafe extern "system" {
+    pub(super) fn NCryptOpenStorageProvider(
+        phProvider: *mut usize,
+        pszProviderName: *const u16,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptCreatePersistedKey(
+        hProvider: usize,
+        phKey: *mut usize,
+        pszAlgId: *const u16,
+        pszKeyName: *const u16,
+        dwLegacyKeySpec: u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptSetProperty(
+        hObject: usize,
+        pszProperty: *const u16,
+        pbInput: *const u8,
+        cbInput: u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptFinalizeKey(hKey: usize, dwFlags: u32) -> i32;
+
+    pub(super) fn NCryptImportKey(
+        hProvider: usize,
+        hImportKey: usize,
+        pszBlobType: *const u16,
+        pParameterList: *const NCryptBufferDesc,
+        phKey: *mut usize,
+        pbData: *const u8,
+        cbData: u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptExportKey(
+        hKey: usize,
+        hExportKey: usize,
+        pszBlobType: *const u16,
+        pParameterList: *const NCryptBufferDesc,
+        pbOutput: *mut u8,
+        cbOutput: u32,
+        pcbResult: *mut u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptSignHash(
+        hKey: usize,
+        pPaddingInfo: *const c_void,
+        pbHashValue: *const u8,
+        cbHashValue: u32,
+        pbSignature: *mut u8,
+        cbSignature: u32,
+        pcbResult: *mut u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn NCryptFreeObject(hObject: usize) -> i32;
+    pub(super) fn NCryptOpenKey(
+        hProvider: usize,
+        phKey: *mut usize,
+        pszKeyName: *const u16,
+        dwLegacyKeySpec: u32,
+        dwFlags: u32,
+    ) -> i32;
+    pub(super) fn NCryptDeleteKey(hKey: usize, dwFlags: u32) -> i32;
+}
+
+#[link(name = "bcrypt")]
+unsafe extern "system" {
+    pub(super) fn BCryptVerifySignature(
+        hKey: *mut c_void,
+        pPaddingInfo: *const c_void,
+        pbHash: *const u8,
+        cbHash: u32,
+        pbSignature: *const u8,
+        cbSignature: u32,
+        dwFlags: u32,
+    ) -> i32;
+
+    pub(super) fn BCryptDestroyKey(hKey: *mut c_void) -> i32;
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetLastError() -> u32;
+    pub(super) fn LocalFree(hMem: *mut c_void) -> *mut c_void;
+}
+
+pub(super) fn last_win32_error() -> u32 {
+    unsafe { GetLastError() }
 }
 
 pub(super) fn to_wide_null(s: &str) -> Result<Vec<u16>, u32> {
@@ -265,84 +620,10 @@ pub(super) fn to_wide_null(s: &str) -> Result<Vec<u16>, u32> {
     Ok(wide)
 }
 
-/// テストやローカルサーバー用の自己署名証明書（Drop で自動解放）
-pub struct CertificateContext {
-    pub(super) ptr: *const c_void,
-}
-
-unsafe impl Send for CertificateContext {}
-unsafe impl Sync for CertificateContext {}
-
-impl CertificateContext {
-    /// X.500 識別名（例: `"CN=localhost"`）から自己署名証明書を生成します。
-    pub fn create_self_signed(subject_x500: &str) -> Result<Self, u32> {
-        let subject_w = to_wide_null(subject_x500)?;
-        let mut encoded_len: u32 = 0;
-        let ok1 = unsafe {
-            CertStrToNameW(
-                X509_ASN_ENCODING,
-                subject_w.as_ptr(),
-                CERT_X500_NAME_STR,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                &mut encoded_len,
-                core::ptr::null_mut(),
-            )
-        };
-        if ok1 == 0 || encoded_len == 0 {
-            return Err(unsafe { GetLastError() });
-        }
-
-        let mut encoded = alloc::vec![0u8; encoded_len as usize];
-        let ok2 = unsafe {
-            CertStrToNameW(
-                X509_ASN_ENCODING,
-                subject_w.as_ptr(),
-                CERT_X500_NAME_STR,
-                core::ptr::null_mut(),
-                encoded.as_mut_ptr(),
-                &mut encoded_len,
-                core::ptr::null_mut(),
-            )
-        };
-        if ok2 == 0 {
-            return Err(unsafe { GetLastError() });
-        }
-
-        let blob = CRYPTOAPI_BLOB {
-            cbData: encoded_len,
-            pbData: encoded.as_mut_ptr(),
-        };
-        let cert = unsafe {
-            CertCreateSelfSignCertificate(
-                0,
-                &blob,
-                0,
-                core::ptr::null(),
-                core::ptr::null(),
-                core::ptr::null(),
-                core::ptr::null(),
-                core::ptr::null(),
-            )
-        };
-        if cert.is_null() {
-            Err(unsafe { GetLastError() })
-        } else {
-            Ok(Self { ptr: cert })
-        }
-    }
-}
-
-impl Drop for CertificateContext {
-    fn drop(&mut self) {
-        if !self.ptr.is_null() {
-            unsafe {
-                CertFreeCertificateContext(self.ptr);
-            }
-            self.ptr = core::ptr::null();
-        }
-    }
-}
-
+mod cert;
+mod key;
+mod pem;
 mod session;
+
+pub use cert::{CertificateContext, RootCertStore};
 pub use session::TlsSession;

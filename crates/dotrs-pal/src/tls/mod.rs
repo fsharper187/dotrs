@@ -51,9 +51,9 @@ mod windows;
 mod linux;
 
 #[cfg(target_os = "windows")]
-pub use windows::{CertificateContext, TlsSession};
+pub use windows::{CertificateContext, RootCertStore, TlsSession};
 
 #[cfg(target_os = "linux")]
-pub use linux::{CertificateContext, TlsSession};
+pub use linux::{CertificateContext, RootCertStore, TlsSession};
 
 pub type SchannelSession = TlsSession;

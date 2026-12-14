@@ -1,9 +1,9 @@
 use super::{
     Bio, CertificateContext, MAX_TLS_PLAINTEXT, MAX_TLS_RECORD_PAYLOAD,
-    SSL_CTRL_SET_MAX_PROTO_VERSION, SSL_CTRL_SET_MIN_PROTO_VERSION, SSL_CTRL_SET_TLSEXT_HOSTNAME,
-    SSL_ERROR_WANT_READ, SSL_ERROR_WANT_WRITE, SSL_ERROR_ZERO_RETURN, SSL_VERIFY_NONE,
-    SSL_VERIFY_PEER, Ssl, SslCtx, TLS1_2_VERSION, TLS1_3_VERSION, TLSEXT_NAMETYPE_HOST_NAME,
-    clear_openssl_errors, ffi, map_openssl_error,
+    SSL_CTRL_EXTRA_CHAIN_CERT, SSL_CTRL_SET_MAX_PROTO_VERSION, SSL_CTRL_SET_MIN_PROTO_VERSION,
+    SSL_CTRL_SET_TLSEXT_HOSTNAME, SSL_ERROR_WANT_READ, SSL_ERROR_WANT_WRITE,
+    SSL_ERROR_ZERO_RETURN, SSL_VERIFY_NONE, SSL_VERIFY_PEER, Ssl, SslCtx, TLS1_2_VERSION,
+    TLS1_3_VERSION, TLSEXT_NAMETYPE_HOST_NAME, clear_openssl_errors, ffi, map_openssl_error,
 };
 use crate::tls::{
     DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_INVALID_TOKEN,
@@ -360,6 +360,28 @@ impl TlsSession {
         {
             clear_openssl_errors();
             return Err(SEC_E_INVALID_TOKEN);
+        }
+
+        for &ca in &cert.chain {
+            if unsafe { ffi::X509_up_ref(ca) } != 1 {
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
+            if unsafe {
+                ffi::SSL_CTX_ctrl(
+                    ctx_guard.0,
+                    SSL_CTRL_EXTRA_CHAIN_CERT,
+                    0,
+                    ca.cast(),
+                )
+            } != 1
+            {
+                unsafe {
+                    ffi::X509_free(ca);
+                }
+                clear_openssl_errors();
+                return Err(SEC_E_INVALID_TOKEN);
+            }
         }
 
         let state = create_ssl_state(ctx_guard.0, TlsRole::Server)?;

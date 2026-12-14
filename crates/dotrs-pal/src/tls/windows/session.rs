@@ -1,20 +1,22 @@
+use super::cert::SchannelBinding;
 use super::{
     ASC_FLAGS, AcceptSecurityContext, AcquireCredentialsHandleW, ApplyControlToken,
     CertificateContext, CompleteAuthToken, DecryptMessage, DeleteSecurityContext, EncryptMessage,
     FreeContextBuffer, FreeCredentialsHandle, ISC_FLAGS, InitializeSecurityContextW,
     QueryContextAttributesW, SCH_CRED_AUTO_CRED_VALIDATION, SCH_CRED_MANUAL_CRED_VALIDATION,
     SCH_CRED_NO_DEFAULT_CREDS, SCH_CRED_NO_SERVERNAME_CHECK, SCH_USE_STRONG_CRYPTO, SCHANNEL_CRED,
-    SCHANNEL_CRED_VERSION, SCHANNEL_SHUTDOWN, SECBUFFER_DATA, SECBUFFER_EMPTY, SECBUFFER_EXTRA,
-    SECBUFFER_STREAM_HEADER, SECBUFFER_STREAM_TRAILER, SECBUFFER_TOKEN, SECBUFFER_VERSION,
-    SECPKG_ATTR_CONNECTION_INFO, SECPKG_ATTR_STREAM_SIZES, SECPKG_CRED_INBOUND,
-    SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP, SecBuffer, SecBufferDesc, SecHandle,
-    SecPkgContext_ConnectionInfo, SecPkgContext_StreamSizes, UNISP_NAME_W, to_wide_null,
+    SCHANNEL_CRED_VERSION, SCHANNEL_SHUTDOWN, SEC_E_NO_CREDENTIALS, SECBUFFER_DATA,
+    SECBUFFER_EMPTY, SECBUFFER_EXTRA, SECBUFFER_STREAM_HEADER, SECBUFFER_STREAM_TRAILER,
+    SECBUFFER_TOKEN, SECBUFFER_VERSION, SECPKG_ATTR_CONNECTION_INFO, SECPKG_ATTR_STREAM_SIZES,
+    SECPKG_CRED_INBOUND, SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP, SecBuffer, SecBufferDesc,
+    SecHandle, SecPkgContext_ConnectionInfo, SecPkgContext_StreamSizes, UNISP_NAME_W, to_wide_null,
 };
 use crate::tls::{
     DecryptStep, HandshakeStep, SEC_E_INCOMPLETE_MESSAGE, SEC_E_INVALID_TOKEN, SEC_E_OK,
     SEC_I_COMPLETE_AND_CONTINUE, SEC_I_COMPLETE_NEEDED, SEC_I_CONTEXT_EXPIRED,
     SEC_I_CONTINUE_NEEDED, SEC_I_RENEGOTIATE, SecurityStatus, TlsRole,
 };
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -25,6 +27,7 @@ pub struct TlsSession {
     cred: SecHandle,
     context: SecHandle,
     stream_sizes: SecPkgContext_StreamSizes,
+    _cert_binding: Option<Arc<SchannelBinding>>,
 }
 
 unsafe impl Send for TlsSession {}
@@ -82,6 +85,7 @@ impl TlsSession {
             cred,
             context: SecHandle::invalid(),
             stream_sizes: SecPkgContext_StreamSizes::default(),
+            _cert_binding: None,
         })
     }
 
@@ -90,7 +94,15 @@ impl TlsSession {
         cert: &CertificateContext,
         enabled_protocols: u32,
     ) -> Result<Self, SecurityStatus> {
-        let cert_ptr = cert.ptr;
+        let binding = cert.acquire_schannel_binding().map_err(|err| {
+            let code = err as SecurityStatus;
+            if code < 0 {
+                code
+            } else {
+                SEC_E_NO_CREDENTIALS
+            }
+        })?;
+        let cert_ptr = binding.cert_ptr;
         let mut cred_data = SCHANNEL_CRED {
             dwVersion: SCHANNEL_CRED_VERSION,
             cCreds: 1,
@@ -132,6 +144,7 @@ impl TlsSession {
             cred,
             context: SecHandle::invalid(),
             stream_sizes: SecPkgContext_StreamSizes::default(),
+            _cert_binding: Some(binding),
         })
     }
 
@@ -589,5 +602,6 @@ impl Drop for TlsSession {
             }
             self.cred = SecHandle::invalid();
         }
+        self._cert_binding = None;
     }
 }
