@@ -14,6 +14,8 @@ mod tcp;
 mod tls;
 mod udp;
 mod uri;
+#[cfg(feature = "ws")]
+mod ws;
 
 pub mod System {
     pub use crate::uri::{QueryParams, Uri, UriBuilder, UriError};
@@ -61,6 +63,15 @@ pub mod System {
                 primary_local_ipv4, primary_local_ipv6,
             };
             pub use crate::udp::UdpSocket;
+        }
+
+        #[cfg(feature = "ws")]
+        pub mod WebSockets {
+            pub use crate::ws::{
+                WebSocketCloseStatus, WebSocketCodec, WebSocketFrameOptions, WebSocketMessage,
+                WebSocketOpcode, WebSocketRole, apply_mask, compute_websocket_accept,
+                generate_websocket_key, verify_websocket_accept,
+            };
         }
     }
 }
