@@ -1,38 +1,30 @@
 mod builder;
 mod pool;
+mod response_stream;
 
 pub use builder::HttpClientBuilder;
+pub use response_stream::HttpResponseStream;
 
-#[cfg(feature = "tls")]
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::net::SocketAddr;
 use core::time::Duration;
-use dotrs_core::System::IO::{IoError, IoErrorKind};
+use dotrs_async::CancellationToken;
 #[cfg(feature = "json")]
 use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize};
 
 use builder::ClientInner;
-use pool::{
-    ActiveConnection, HttpStream, PoolKey, compute_connect_timeout, duration_to_micros,
-    is_timeout_error, remaining_timeout, should_retry_after_read_error,
-};
+use pool::{CancellableHttpStream, duration_to_micros};
 
-use super::http1::{read_response, read_response_async, write_request, write_request_async};
+use super::http1::{read_body_from_head_async, read_body_from_head_sync};
 use super::{
     HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseMessage,
     HttpResult, HttpStatusCode,
 };
-use crate::dns::Dns;
-use crate::tcp::TcpStream;
-#[cfg(feature = "tls")]
-use crate::tls::TlsStream;
 use crate::uri::Uri;
 
-enum RedirectAction {
+pub(super) enum RedirectAction {
     Return,
     Follow,
 }
@@ -131,7 +123,12 @@ impl HttpClient {
 
         loop {
             let response = self.send_hop_sync(&request, deadline)?;
-            match self.prepare_redirect(&mut request, &response, &mut redirects)? {
+            match self.prepare_redirect_head(
+                &mut request,
+                response.status_code(),
+                response.headers(),
+                &mut redirects,
+            )? {
                 RedirectAction::Follow => continue,
                 RedirectAction::Return => return Ok(response),
             }
@@ -259,21 +256,38 @@ impl HttpClient {
     }
 
     // ========================================================================
-    // 非同期 API
+    // 非同期 API ＆ キャンセラブル API
     // ========================================================================
 
     /// `HttpRequestMessage` を非同期送信し、レスポンスを返します。
-    pub async fn send_async(
+    pub async fn send_async(&self, request: HttpRequestMessage) -> HttpResult<HttpResponseMessage> {
+        self.send_with_token_async(request, &CancellationToken::none())
+            .await
+    }
+
+    /// `CancellationToken` 監視付きで `HttpRequestMessage` を非同期送信し、レスポンスを返します。
+    pub async fn send_with_token_async(
         &self,
         mut request: HttpRequestMessage,
+        token: &CancellationToken,
     ) -> HttpResult<HttpResponseMessage> {
+        if token.is_cancellation_requested() {
+            return Err(HttpError::canceled());
+        }
         self.apply_default_headers(&mut request);
         let deadline = self.compute_deadline();
         let mut redirects = 0usize;
 
         loop {
-            let response = self.send_hop_async(&request, deadline).await?;
-            match self.prepare_redirect(&mut request, &response, &mut redirects)? {
+            let response = self
+                .send_hop_with_token_async(&request, deadline, token)
+                .await?;
+            match self.prepare_redirect_head(
+                &mut request,
+                response.status_code(),
+                response.headers(),
+                &mut redirects,
+            )? {
                 RedirectAction::Follow => continue,
                 RedirectAction::Return => return Ok(response),
             }
@@ -281,20 +295,52 @@ impl HttpClient {
     }
 
     pub async fn get_async(&self, uri: &str) -> HttpResult<HttpResponseMessage> {
+        self.get_with_token_async(uri, &CancellationToken::none())
+            .await
+    }
+
+    pub async fn get_with_token_async(
+        &self,
+        uri: &str,
+        token: &CancellationToken,
+    ) -> HttpResult<HttpResponseMessage> {
+        if token.is_cancellation_requested() {
+            return Err(HttpError::canceled());
+        }
         let req = self.new_request(HttpMethod::Get, uri)?;
-        self.send_async(req).await
+        self.send_with_token_async(req, token).await
     }
 
     /// GET を非同期実行し、成功ステータス（200-299）を確認したうえでボディのバイト列を返します。
     pub async fn get_bytes_async(&self, uri: &str) -> HttpResult<Vec<u8>> {
-        let res = self.get_async(uri).await?;
+        self.get_bytes_with_token_async(uri, &CancellationToken::none())
+            .await
+    }
+
+    /// キャンセル監視付きで GET を非同期実行し、成功ステータス確認後にバイト列を返します。
+    pub async fn get_bytes_with_token_async(
+        &self,
+        uri: &str,
+        token: &CancellationToken,
+    ) -> HttpResult<Vec<u8>> {
+        let res = self.get_with_token_async(uri, token).await?;
         res.ensure_success_status_code()?;
         Ok(res.into_content().into_bytes())
     }
 
     /// GET を非同期実行し、成功ステータス（200-299）を確認したうえで UTF-8 文字列を返します。
     pub async fn get_string_async(&self, uri: &str) -> HttpResult<String> {
-        let res = self.get_async(uri).await?;
+        self.get_string_with_token_async(uri, &CancellationToken::none())
+            .await
+    }
+
+    /// キャンセル監視付きで GET を非同期実行し、成功ステータス確認後に UTF-8 文字列を返します。
+    pub async fn get_string_with_token_async(
+        &self,
+        uri: &str,
+        token: &CancellationToken,
+    ) -> HttpResult<String> {
+        let res = self.get_with_token_async(uri, token).await?;
         res.ensure_success_status_code()?;
         res.into_content().into_string()
     }
@@ -304,10 +350,23 @@ impl HttpClient {
         uri: &str,
         content: HttpContent,
     ) -> HttpResult<HttpResponseMessage> {
+        self.post_with_token_async(uri, content, &CancellationToken::none())
+            .await
+    }
+
+    pub async fn post_with_token_async(
+        &self,
+        uri: &str,
+        content: HttpContent,
+        token: &CancellationToken,
+    ) -> HttpResult<HttpResponseMessage> {
+        if token.is_cancellation_requested() {
+            return Err(HttpError::canceled());
+        }
         let req = self
             .new_request(HttpMethod::Post, uri)?
             .with_content(content);
-        self.send_async(req).await
+        self.send_with_token_async(req, token).await
     }
 
     pub async fn put_async(
@@ -413,16 +472,16 @@ impl HttpClient {
     }
 
     // ========================================================================
-    // 内部実装（プール管理・再接続・リダイレクト）
+    // 内部実装（共通ヘッダ適用・ホップ送受信・リダイレクト整合）
     // ========================================================================
 
-    fn compute_deadline(&self) -> Option<u64> {
+    pub(super) fn compute_deadline(&self) -> Option<u64> {
         self.inner
             .timeout
             .map(|d| dotrs_pal::now_micros().saturating_add(duration_to_micros(d)))
     }
 
-    fn apply_default_headers(&self, request: &mut HttpRequestMessage) {
+    pub(super) fn apply_default_headers(&self, request: &mut HttpRequestMessage) {
         if self.inner.default_headers.is_empty() {
             return;
         }
@@ -439,222 +498,62 @@ impl HttpClient {
         *request.headers_mut() = merged;
     }
 
-    fn checkout_connection(&self, key: &PoolKey) -> Option<ActiveConnection> {
-        if self.inner.max_connections_per_server == 0 {
-            return None;
-        }
-        let now = dotrs_pal::now_micros();
-        self.inner.pool.lock().take(
-            key,
-            now,
-            self.inner.pooled_connection_lifetime,
-            self.inner.pooled_connection_idle_timeout,
-        )
-    }
-
-    fn checkin_connection(&self, key: PoolKey, conn: ActiveConnection) {
-        let now = dotrs_pal::now_micros();
-        self.inner.pool.lock().put(
-            key,
-            conn,
-            now,
-            self.inner.max_connections_per_server,
-            self.inner.pooled_connection_lifetime,
-            self.inner.pooled_connection_idle_timeout,
-        );
-    }
-
-    fn open_connection_sync(
-        &self,
-        key: &PoolKey,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<ActiveConnection> {
-        #[cfg(not(feature = "tls"))]
-        if key.is_https {
-            return Err(HttpError::UnsupportedScheme);
-        }
-
-        let _ = remaining_timeout(deadline_micros)?;
-        let addrs = Dns::lookup_host(&key.host, key.port)?;
-        let tcp = connect_tcp_sync(&addrs, self.inner.connect_timeout, deadline_micros)?;
-        let _ = tcp.set_nodelay(true);
-
-        let rw_timeout = remaining_timeout(deadline_micros)?;
-        tcp.set_read_timeout(rw_timeout)?;
-        tcp.set_write_timeout(rw_timeout)?;
-
-        #[cfg(feature = "tls")]
-        let stream = if key.is_https {
-            let tls = TlsStream::connect_with_config(tcp, &key.host, &self.inner.tls_config)?;
-            HttpStream::Tls(Box::new(tls))
-        } else {
-            HttpStream::Plain(tcp)
-        };
-        #[cfg(not(feature = "tls"))]
-        let stream = HttpStream::Plain(tcp);
-
-        Ok(ActiveConnection {
-            stream,
-            read_buf: Vec::new(),
-            created_at_micros: dotrs_pal::now_micros(),
-        })
-    }
-
-    async fn open_connection_async(
-        &self,
-        key: &PoolKey,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<ActiveConnection> {
-        #[cfg(not(feature = "tls"))]
-        if key.is_https {
-            return Err(HttpError::UnsupportedScheme);
-        }
-
-        let _ = remaining_timeout(deadline_micros)?;
-        let addrs = Dns::lookup_host_async(&key.host, key.port).await?;
-        let tcp = connect_tcp_async(&addrs, self.inner.connect_timeout, deadline_micros).await?;
-        let _ = tcp.set_nodelay(true);
-
-        let rw_timeout = remaining_timeout(deadline_micros)?;
-        tcp.set_read_timeout(rw_timeout)?;
-        tcp.set_write_timeout(rw_timeout)?;
-
-        #[cfg(feature = "tls")]
-        let stream = if key.is_https {
-            let tls = TlsStream::connect_with_config_async(tcp, &key.host, &self.inner.tls_config)
-                .await?;
-            HttpStream::Tls(Box::new(tls))
-        } else {
-            HttpStream::Plain(tcp)
-        };
-        #[cfg(not(feature = "tls"))]
-        let stream = HttpStream::Plain(tcp);
-
-        Ok(ActiveConnection {
-            stream,
-            read_buf: Vec::new(),
-            created_at_micros: dotrs_pal::now_micros(),
-        })
-    }
-
     fn send_hop_sync(
         &self,
         request: &HttpRequestMessage,
         deadline_micros: Option<u64>,
     ) -> HttpResult<HttpResponseMessage> {
-        let key = PoolKey::from_uri(request.uri())?;
-        let want_keep_alive =
-            self.inner.keep_alive && request.headers().keep_alive(request.version());
-
-        if let Some(mut pooled) = self.checkout_connection(&key) {
-            let rw_timeout = remaining_timeout(deadline_micros)?;
-            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
-                match write_request(&mut pooled.stream, request, want_keep_alive) {
-                    Ok(()) => {
-                        match read_response(
-                            &mut pooled.stream,
-                            &mut pooled.read_buf,
-                            request.method(),
-                            &self.inner.http1_options,
-                        ) {
-                            Ok((response, server_keep_alive)) => {
-                                if want_keep_alive && server_keep_alive {
-                                    self.checkin_connection(key, pooled);
-                                }
-                                return Ok(response);
-                            }
-                            Err(err)
-                                if pooled.read_buf.is_empty()
-                                    && should_retry_after_read_error(&err) => {}
-                            Err(err) => return Err(err),
-                        }
-                    }
-                    Err(err) if !is_timeout_error(&err) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-
-        let mut fresh = self.open_connection_sync(&key, deadline_micros)?;
-        write_request(&mut fresh.stream, request, want_keep_alive)?;
-        let (response, server_keep_alive) = read_response(
-            &mut fresh.stream,
-            &mut fresh.read_buf,
-            request.method(),
+        let (head, mut conn, key, want_keep_alive) =
+            self.send_head_hop_sync(request, deadline_micros)?;
+        let (response, server_keep_alive) = read_body_from_head_sync(
+            &mut conn.stream,
+            &mut conn.read_buf,
+            head,
             &self.inner.http1_options,
         )?;
         if want_keep_alive && server_keep_alive {
-            self.checkin_connection(key, fresh);
+            self.inner.checkin_connection(key, conn);
         }
         Ok(response)
     }
 
-    async fn send_hop_async(
+    async fn send_hop_with_token_async(
         &self,
         request: &HttpRequestMessage,
         deadline_micros: Option<u64>,
+        token: &CancellationToken,
     ) -> HttpResult<HttpResponseMessage> {
-        let key = PoolKey::from_uri(request.uri())?;
-        let want_keep_alive =
-            self.inner.keep_alive && request.headers().keep_alive(request.version());
-
-        if let Some(mut pooled) = self.checkout_connection(&key) {
-            let rw_timeout = remaining_timeout(deadline_micros)?;
-            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
-                match write_request_async(&mut pooled.stream, request, want_keep_alive).await {
-                    Ok(()) => {
-                        match read_response_async(
-                            &mut pooled.stream,
-                            &mut pooled.read_buf,
-                            request.method(),
-                            &self.inner.http1_options,
-                        )
-                        .await
-                        {
-                            Ok((response, server_keep_alive)) => {
-                                if want_keep_alive && server_keep_alive {
-                                    self.checkin_connection(key, pooled);
-                                }
-                                return Ok(response);
-                            }
-                            Err(err)
-                                if pooled.read_buf.is_empty()
-                                    && should_retry_after_read_error(&err) => {}
-                            Err(err) => return Err(err),
-                        }
-                    }
-                    Err(err) if !is_timeout_error(&err) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-
-        let mut fresh = self.open_connection_async(&key, deadline_micros).await?;
-        write_request_async(&mut fresh.stream, request, want_keep_alive).await?;
-        let (response, server_keep_alive) = read_response_async(
-            &mut fresh.stream,
-            &mut fresh.read_buf,
-            request.method(),
+        let (head, mut conn, key, want_keep_alive) = self
+            .send_head_hop_with_token_async(request, deadline_micros, token)
+            .await?;
+        let mut wrapped = CancellableHttpStream {
+            stream: &mut conn.stream,
+            token,
+        };
+        let (response, server_keep_alive) = read_body_from_head_async(
+            &mut wrapped,
+            &mut conn.read_buf,
+            head,
             &self.inner.http1_options,
         )
         .await?;
         if want_keep_alive && server_keep_alive {
-            self.checkin_connection(key, fresh);
+            self.inner.checkin_connection(key, conn);
         }
         Ok(response)
     }
 
-    fn prepare_redirect(
+    pub(super) fn prepare_redirect_head(
         &self,
         request: &mut HttpRequestMessage,
-        response: &HttpResponseMessage,
+        status: HttpStatusCode,
+        headers: &HttpHeaders,
         redirects_followed: &mut usize,
     ) -> HttpResult<RedirectAction> {
         if !self.inner.allow_auto_redirect {
             return Ok(RedirectAction::Return);
         }
 
-        let status = response.status_code();
         let is_redirect_status = matches!(
             status,
             HttpStatusCode::MOVED_PERMANENTLY
@@ -667,7 +566,7 @@ impl HttpClient {
             return Ok(RedirectAction::Return);
         }
 
-        let Some(location) = response.headers().get("Location") else {
+        let Some(location) = headers.get("Location") else {
             return Ok(RedirectAction::Return);
         };
 
@@ -706,72 +605,19 @@ impl HttpClient {
         if convert_to_get {
             request.set_method(HttpMethod::Get);
             *request.content_mut() = None;
+            *request.stream_content_mut() = None;
             request.headers_mut().remove("Content-Length");
             request.headers_mut().remove("Content-Type");
             request.headers_mut().remove("Transfer-Encoding");
+        } else if let Some(stream) = request.stream_content()
+            && (!stream.is_replayable() || !stream.can_open())
+        {
+            return Err(HttpError::InvalidProtocol(
+                "再送不可の StreamContent を含むリクエストはボディ維持リダイレクトできません",
+            ));
         }
 
         request.set_uri(next_uri);
         Ok(RedirectAction::Follow)
     }
-}
-
-fn connect_tcp_sync(
-    addrs: &[SocketAddr],
-    connect_timeout: Option<Duration>,
-    deadline_micros: Option<u64>,
-) -> HttpResult<TcpStream> {
-    if addrs.is_empty() {
-        return Err(HttpError::Io(IoError::new(
-            IoErrorKind::InvalidInput,
-            "接続先アドレスが見つかりません",
-        )));
-    }
-    let mut last_err = None;
-    for addr in addrs {
-        let rem = remaining_timeout(deadline_micros)?;
-        let step_timeout = compute_connect_timeout(connect_timeout, rem);
-        let res = match step_timeout {
-            Some(dur) => TcpStream::connect_timeout(addr, dur.max(Duration::from_micros(1))),
-            None => TcpStream::connect(*addr),
-        };
-        match res {
-            Ok(stream) => return Ok(stream),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(HttpError::Io(last_err.unwrap_or_else(|| {
-        IoError::new(IoErrorKind::InvalidInput, "接続先アドレスが見つかりません")
-    })))
-}
-
-async fn connect_tcp_async(
-    addrs: &[SocketAddr],
-    connect_timeout: Option<Duration>,
-    deadline_micros: Option<u64>,
-) -> HttpResult<TcpStream> {
-    if addrs.is_empty() {
-        return Err(HttpError::Io(IoError::new(
-            IoErrorKind::InvalidInput,
-            "接続先アドレスが見つかりません",
-        )));
-    }
-    let mut last_err = None;
-    for &addr in addrs {
-        let rem = remaining_timeout(deadline_micros)?;
-        let step_timeout = compute_connect_timeout(connect_timeout, rem);
-        let res = match step_timeout {
-            Some(dur) => {
-                TcpStream::connect_timeout_async(addr, dur.max(Duration::from_micros(1))).await
-            }
-            None => TcpStream::connect_async(addr).await,
-        };
-        match res {
-            Ok(stream) => return Ok(stream),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(HttpError::Io(last_err.unwrap_or_else(|| {
-        IoError::new(IoErrorKind::InvalidInput, "接続先アドレスが見つかりません")
-    })))
 }

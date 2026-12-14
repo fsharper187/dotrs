@@ -1,9 +1,10 @@
 use alloc::string::String;
 use core::fmt;
-use dotrs_core::System::IO::IoError;
+use dotrs_core::System::IO::{IoError, IoErrorKind};
 #[cfg(feature = "json")]
 use dotrs_core::System::Text::Json::JsonError;
 
+use super::HttpHeaders;
 use crate::uri::UriError;
 
 /// HTTP 通信・解析に関する結果型
@@ -43,6 +44,21 @@ pub enum HttpError {
 }
 
 impl HttpError {
+    pub const fn canceled() -> Self {
+        Self::Io(IoError::new(
+            IoErrorKind::OperationCanceled,
+            "HTTP 操作はキャンセルされました",
+        ))
+    }
+
+    pub const fn is_canceled(&self) -> bool {
+        matches!(self, Self::Io(err) if matches!(err.kind(), IoErrorKind::OperationCanceled))
+    }
+
+    pub const fn is_timeout(&self) -> bool {
+        matches!(self, Self::Io(err) if matches!(err.kind(), IoErrorKind::TimedOut))
+    }
+
     pub const fn is_connection_closed(&self) -> bool {
         matches!(self, Self::ConnectionClosed)
     }
@@ -96,6 +112,56 @@ impl From<UriError> for HttpError {
 impl From<IoError> for HttpError {
     fn from(err: IoError) -> Self {
         Self::Io(err)
+    }
+}
+
+impl From<dotrs_async::OperationCanceledError> for HttpError {
+    fn from(_: dotrs_async::OperationCanceledError) -> Self {
+        Self::canceled()
+    }
+}
+
+impl From<dotrs_async::TimeoutError> for HttpError {
+    fn from(err: dotrs_async::TimeoutError) -> Self {
+        Self::Io(IoError::from(err))
+    }
+}
+
+impl From<HttpError> for IoError {
+    fn from(err: HttpError) -> Self {
+        match err {
+            HttpError::Io(io_err) => io_err,
+            HttpError::ConnectionClosed => Self::new(
+                IoErrorKind::UnexpectedEof,
+                "HTTP レスポンス受信前に接続が閉じられました",
+            ),
+            HttpError::HeadersTooLarge => {
+                Self::new(IoErrorKind::InvalidData, "HTTP レスポンスヘッダーが上限サイズを超えました")
+            }
+            HttpError::BodyTooLarge => {
+                Self::new(IoErrorKind::InvalidData, "HTTP レスポンスボディが上限サイズを超えました")
+            }
+            HttpError::InvalidHeader(msg) => Self::new(IoErrorKind::InvalidData, msg),
+            HttpError::InvalidProtocol(msg) => Self::new(IoErrorKind::InvalidData, msg),
+            HttpError::TooManyRedirects => {
+                Self::new(IoErrorKind::InvalidData, "HTTP リダイレクト回数が上限を超えました")
+            }
+            HttpError::InvalidUtf8 => {
+                Self::new(IoErrorKind::InvalidUtf8, "HTTP ボディが有効な UTF-8 ではありません")
+            }
+            HttpError::InvalidUri(_) => Self::new(IoErrorKind::InvalidInput, "URI の形式が不正です"),
+            HttpError::UnsupportedScheme => Self::new(
+                IoErrorKind::InvalidInput,
+                "未対応の URI スキームです (http / https のみ対応)",
+            ),
+            HttpError::StatusCode { .. } => {
+                Self::new(IoErrorKind::Other, "HTTP エラーステータスを受信しました")
+            }
+            #[cfg(feature = "json")]
+            HttpError::Json(_) => {
+                Self::new(IoErrorKind::InvalidData, "HTTP JSON の解析または変換に失敗しました")
+            }
+        }
     }
 }
 
@@ -314,6 +380,51 @@ impl fmt::Display for HttpStatusCode {
             write!(f, "{}", self.0)
         } else {
             write!(f, "{} {}", self.0, reason)
+        }
+    }
+}
+
+/// HTTP/1.x メッセージボディのフレーミング種別（クライアント・サーバー共用）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyFraming {
+    Empty,
+    ContentLength(u64),
+    Chunked,
+    UntilEof,
+}
+
+/// 解析済み HTTP/1.x リクエストヘッダ（将来の HTTP サーバー・WS テストサーバー共用）
+#[derive(Clone, Debug)]
+pub struct HttpRequestHead {
+    pub method: HttpMethod,
+    pub raw_target: String,
+    pub version: HttpVersion,
+    pub headers: HttpHeaders,
+    pub framing: BodyFraming,
+    pub keep_alive: bool,
+}
+
+/// 解析済み HTTP/1.x レスポンスヘッダ
+#[derive(Clone, Debug)]
+pub struct HttpResponseHead {
+    pub version: HttpVersion,
+    pub status_code: HttpStatusCode,
+    pub reason_phrase: String,
+    pub headers: HttpHeaders,
+    pub framing: BodyFraming,
+    pub keep_alive: bool,
+}
+
+impl HttpResponseHead {
+    /// 指定ステータスコードに対する既定の HTTP/1.1 レスポンスヘッダを生成します。
+    pub fn new(status_code: HttpStatusCode) -> Self {
+        Self {
+            version: HttpVersion::HTTP_11,
+            status_code,
+            reason_phrase: String::from(status_code.reason_phrase()),
+            headers: HttpHeaders::new(),
+            framing: BodyFraming::Empty,
+            keep_alive: true,
         }
     }
 }

@@ -18,6 +18,7 @@ mod encoding_ebcdic_test;
 mod encoding_test;
 mod env_test;
 mod facade_test;
+mod http_client_stream_test;
 mod http_client_test;
 mod http_test;
 mod io_ext_test;
@@ -444,6 +445,7 @@ fn suite_main() -> u32 {
     tls_test::run();
     http_test::run();
     http_client_test::run();
+    http_client_stream_test::run();
     json_test::run();
     text_formats_test::run();
     encoding_test::run();

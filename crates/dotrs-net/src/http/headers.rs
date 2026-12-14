@@ -1,5 +1,7 @@
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use dotrs_core::System::Convert;
 
 use super::{HttpError, HttpResult, HttpVersion};
 
@@ -182,6 +184,56 @@ impl HttpHeaders {
             has_keep_alive
         }
     }
+
+    /// `Authorization: Basic <base64(username:password)>` ヘッダーを設定します。
+    pub fn set_basic_auth(&mut self, username: &str, password: &str) -> HttpResult<()> {
+        let header_val = build_basic_auth_value(username, password)?;
+        self.set("Authorization", &header_val)
+    }
+
+    /// `Proxy-Authorization: Basic <base64(username:password)>` ヘッダーを設定します。
+    pub fn set_proxy_basic_auth(&mut self, username: &str, password: &str) -> HttpResult<()> {
+        let header_val = build_basic_auth_value(username, password)?;
+        self.set("Proxy-Authorization", &header_val)
+    }
+
+    /// `Authorization: Bearer <token>` ヘッダーを設定します。
+    pub fn set_bearer_auth(&mut self, token: &str) -> HttpResult<()> {
+        if token.is_empty()
+            || token
+                .as_bytes()
+                .iter()
+                .any(|&b| b <= 0x20 || b == 0x7F)
+        {
+            return Err(HttpError::InvalidHeader("Bearer トークンの形式が不正です"));
+        }
+        let value = format!("Bearer {}", token);
+        self.set("Authorization", &value)
+    }
+}
+
+fn build_basic_auth_value(username: &str, password: &str) -> HttpResult<String> {
+    if username.contains(':') {
+        return Err(HttpError::InvalidHeader(
+            "Basic 認証のユーザー名に ':' は使用できません",
+        ));
+    }
+    if username
+        .as_bytes()
+        .iter()
+        .chain(password.as_bytes().iter())
+        .any(|&b| b < 0x20 || b == 0x7F)
+    {
+        return Err(HttpError::InvalidHeader(
+            "Basic 認証の資格情報に制御文字が含まれています",
+        ));
+    }
+    let mut raw = Vec::with_capacity(username.len().saturating_add(1).saturating_add(password.len()));
+    raw.extend_from_slice(username.as_bytes());
+    raw.push(b':');
+    raw.extend_from_slice(password.as_bytes());
+    let encoded = Convert::to_base64_string(&raw);
+    Ok(format!("Basic {}", encoded))
 }
 
 pub(super) fn validate_header_name(name: &str) -> HttpResult<()> {

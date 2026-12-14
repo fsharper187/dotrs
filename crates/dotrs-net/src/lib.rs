@@ -26,14 +26,16 @@ pub mod System {
         };
 
         pub mod Http {
-            pub use crate::http::client::{HttpClient, HttpClientBuilder};
+            pub use crate::http::client::{HttpClient, HttpClientBuilder, HttpResponseStream};
             pub use crate::http::http1::{
-                Http1Options, read_response, read_response_async, write_request,
-                write_request_async,
+                Http1Options, read_request_head, read_request_head_async, read_response,
+                read_response_async, read_response_head, read_response_head_async, write_request,
+                write_request_async, write_response_head, write_response_head_async,
             };
             pub use crate::http::{
-                HeaderValues, HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage,
-                HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+                BodyFraming, HeaderValues, HttpContent, HttpError, HttpHeaders, HttpMethod,
+                HttpRequestHead, HttpRequestMessage, HttpResponseHead, HttpResponseMessage,
+                HttpResult, HttpStatusCode, HttpVersion, StreamContent,
             };
         }
 

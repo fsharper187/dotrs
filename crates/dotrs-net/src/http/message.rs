@@ -1,11 +1,18 @@
+use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt;
+use dotrs_core::System::IO::{IoError, IoErrorKind, IoResult, Read};
 #[cfg(feature = "json")]
 use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize, JsonSerializer, JsonValue};
+use dotrs_pal::Mutex;
 
 use super::headers::validate_header_value;
-use super::{HttpError, HttpHeaders, HttpMethod, HttpResult, HttpStatusCode, HttpVersion};
-use crate::uri::Uri;
+use super::{
+    HttpError, HttpHeaders, HttpMethod, HttpResponseHead, HttpResult, HttpStatusCode, HttpVersion,
+};
+use crate::uri::{QueryParams, Uri};
 
 /// HTTP リクエストまたはレスポンスのボディ本体（.NET の HttpContent 系クラス群を値型へ統合）
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,6 +104,11 @@ impl HttpContent {
         String::from_utf8(self.body).map_err(|_| HttpError::InvalidUtf8)
     }
 
+    /// `application/x-www-form-urlencoded` 形式のボディを解析します。
+    pub fn parse_form_urlencoded(&self) -> HttpResult<QueryParams> {
+        Ok(QueryParams::parse_form_urlencoded(self.as_str()?)?)
+    }
+
     /// `JsonValue` から `application/json; charset=utf-8` のボディを生成します。
     #[cfg(feature = "json")]
     pub fn json_value(value: &JsonValue) -> Self {
@@ -123,6 +135,103 @@ impl HttpContent {
     }
 }
 
+type BoxedReader = Box<dyn Read + Send>;
+type StreamFactory = dyn Fn() -> IoResult<BoxedReader> + Send + Sync;
+
+#[derive(Clone)]
+enum StreamSource {
+    Single(Arc<Mutex<Option<BoxedReader>>>),
+    Factory(Arc<StreamFactory>),
+}
+
+/// 大容量ボディをインメモリ展開せず逐次送信するためのストリーミングコンテンツ
+#[derive(Clone)]
+pub struct StreamContent {
+    source: StreamSource,
+    content_type: Option<String>,
+    content_length: Option<u64>,
+}
+
+impl fmt::Debug for StreamContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamContent")
+            .field("replayable", &self.is_replayable())
+            .field("content_type", &self.content_type)
+            .field("content_length", &self.content_length)
+            .finish()
+    }
+}
+
+impl StreamContent {
+    /// 長さ不明のリーダーからチャンク転送 (`Transfer-Encoding: chunked`) 用 `StreamContent` を生成します。
+    pub fn from_reader<R: Read + Send + 'static>(reader: R) -> Self {
+        Self {
+            source: StreamSource::Single(Arc::new(Mutex::new(Some(Box::new(reader))))),
+            content_type: None,
+            content_length: None,
+        }
+    }
+
+    /// 固定長 (`Content-Length`) リーダーから `StreamContent` を生成します。
+    pub fn from_sized_reader<R: Read + Send + 'static>(reader: R, content_length: u64) -> Self {
+        Self {
+            source: StreamSource::Single(Arc::new(Mutex::new(Some(Box::new(reader))))),
+            content_type: None,
+            content_length: Some(content_length),
+        }
+    }
+
+    /// リダイレクトやリトライ時にも再送可能なファクトリ関数から `StreamContent` を生成します。
+    pub fn from_factory<F>(factory: F, content_length: Option<u64>) -> Self
+    where
+        F: Fn() -> IoResult<Box<dyn Read + Send>> + Send + Sync + 'static,
+    {
+        Self {
+            source: StreamSource::Factory(Arc::new(factory)),
+            content_type: None,
+            content_length,
+        }
+    }
+
+    /// `Content-Type` ヘッダー値を設定します。
+    pub fn with_content_type(mut self, content_type: &str) -> HttpResult<Self> {
+        validate_header_value(content_type)?;
+        self.content_type = Some(String::from(content_type));
+        Ok(self)
+    }
+
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
+    }
+
+    pub const fn content_length(&self) -> Option<u64> {
+        self.content_length
+    }
+
+    pub const fn is_replayable(&self) -> bool {
+        matches!(self.source, StreamSource::Factory(_))
+    }
+
+    pub(crate) fn can_open(&self) -> bool {
+        match &self.source {
+            StreamSource::Single(slot) => slot.lock().is_some(),
+            StreamSource::Factory(_) => true,
+        }
+    }
+
+    pub(crate) fn open_reader(&self) -> HttpResult<Box<dyn Read + Send>> {
+        match &self.source {
+            StreamSource::Single(slot) => slot.lock().take().ok_or_else(|| {
+                HttpError::Io(IoError::new(
+                    IoErrorKind::InvalidInput,
+                    "1 回限りの StreamContent は既に消費されているため再送できません",
+                ))
+            }),
+            StreamSource::Factory(factory) => Ok(factory()?),
+        }
+    }
+}
+
 /// HTTP リクエストメッセージ（.NET の System.Net.Http.HttpRequestMessage に相当）
 #[derive(Clone, Debug)]
 pub struct HttpRequestMessage {
@@ -131,6 +240,7 @@ pub struct HttpRequestMessage {
     version: HttpVersion,
     headers: HttpHeaders,
     content: Option<HttpContent>,
+    stream_content: Option<StreamContent>,
 }
 
 impl HttpRequestMessage {
@@ -141,6 +251,7 @@ impl HttpRequestMessage {
             version: HttpVersion::HTTP_11,
             headers: HttpHeaders::new(),
             content: None,
+            stream_content: None,
         }
     }
 
@@ -170,8 +281,28 @@ impl HttpRequestMessage {
         Ok(self)
     }
 
+    /// `Authorization: Basic ...` ヘッダーを設定します。
+    pub fn with_basic_auth(mut self, username: &str, password: &str) -> HttpResult<Self> {
+        self.headers.set_basic_auth(username, password)?;
+        Ok(self)
+    }
+
+    /// `Authorization: Bearer ...` ヘッダーを設定します。
+    pub fn with_bearer_auth(mut self, token: &str) -> HttpResult<Self> {
+        self.headers.set_bearer_auth(token)?;
+        Ok(self)
+    }
+
     pub fn with_content(mut self, content: HttpContent) -> Self {
+        self.stream_content = None;
         self.content = Some(content);
+        self
+    }
+
+    /// ストリーミング送信用ボディ (`StreamContent`) を設定します。
+    pub fn with_stream_content(mut self, stream: StreamContent) -> Self {
+        self.content = None;
+        self.stream_content = Some(stream);
         self
     }
 
@@ -225,6 +356,14 @@ impl HttpRequestMessage {
     pub fn content_mut(&mut self) -> &mut Option<HttpContent> {
         &mut self.content
     }
+
+    pub const fn stream_content(&self) -> Option<&StreamContent> {
+        self.stream_content.as_ref()
+    }
+
+    pub fn stream_content_mut(&mut self) -> &mut Option<StreamContent> {
+        &mut self.stream_content
+    }
 }
 
 /// HTTP レスポンスメッセージ（.NET の System.Net.Http.HttpResponseMessage に相当）
@@ -248,18 +387,14 @@ impl HttpResponseMessage {
         }
     }
 
-    pub(super) fn from_parts(
-        version: HttpVersion,
-        status_code: HttpStatusCode,
-        reason_phrase: String,
-        headers: HttpHeaders,
-        content: HttpContent,
-    ) -> Self {
+    pub(super) fn from_head_and_body(head: HttpResponseHead, body: Vec<u8>) -> Self {
+        let content_type = head.headers.content_type().map(String::from);
+        let content = HttpContent::from_raw_parts(body, content_type);
         Self {
-            version,
-            status_code,
-            reason_phrase,
-            headers,
+            version: head.version,
+            status_code: head.status_code,
+            reason_phrase: head.reason_phrase,
+            headers: head.headers,
             content,
         }
     }
