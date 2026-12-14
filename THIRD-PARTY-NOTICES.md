@@ -268,3 +268,18 @@ met:
    contributors may be used to endorse or promote products derived from
    this software without specific prior written permission.
 ```
+
+---
+
+## 6. Networking, TLS, HTTP & WebSocket Reference Specifications (dotrs-net)
+
+`crates/dotrs-net` を含む `dotrs` 全 6 クレート（`dotrs-pal`, `dotrs-async`, `dotrs-core`, `dotrs-crypto`, `dotrs-net`, `dotrs`）は、すべて外部クレート依存ゼロ・Pure Safe Rust（`dotrs-pal` 除く）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。`dotrs-net` が準拠した公開標準仕様は以下のとおりです。
+
+- **IETF RFC 3986 / RFC 8089:** Uniform Resource Identifier (URI): Generic Syntax & The `"file"` URI Scheme（`Uri`, `UriBuilder`, `QueryParams`, `file://` パス相互変換）
+- **IETF RFC 4632 / RFC 4291:** Classless Inter-domain Routing (CIDR) & IP Version 6 Addressing Architecture（`IPNetwork`）
+- **IETF RFC 7301:** Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension（`TlsClientConfig` / `TlsServerConfig` / `TlsStream` ALPN）
+- **IETF RFC 7578:** Returning Values from Forms: `multipart/form-data`（`MultipartFormDataContent`）
+- **IETF RFC 9110 / RFC 9112:** HTTP Semantics & HTTP/1.1（`HttpClient`, `HttpResponseStream`, `StreamContent`, `ContentDecoder`, `HttpProxy` HTTP `CONNECT` トンネリング, `HttpRetryPolicy` `Retry-After` 解析）
+- **IETF RFC 6455:** The WebSocket Protocol（`WebSocketCodec`, `ClientWebSocket`, `ws://` / `wss://` Upgrade, フレームマスキング・断片化・Close/Ping/Pong）
+- **WHATWG HTML Living Standard (Server-Sent Events):** `text/event-stream` ストリーミング解析（`SseEvent`, `SseOptions`, `SseParser`, `SseReader`）
+  - **帰属表示・ライセンス:** `Copyright © WHATWG (Apple, Google, Mozilla, Microsoft)`。仕様文書は [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)、仕様内のアルゴリズムは [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) として提供されています。

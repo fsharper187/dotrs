@@ -571,8 +571,9 @@ pub(crate) fn build_and_verify(
         }
     }
     let split_idx = active_pages.len() / 2;
-    let hi_pages = active_pages.split_off(split_idx);
-    let lo_pages = active_pages;
+    let mut pages_iter = active_pages.into_iter();
+    let lo_pages: Vec<EncPage> = pages_iter.by_ref().take(split_idx).collect();
+    let hi_pages: Vec<EncPage> = pages_iter.collect();
 
     let tables = JisTables {
         jis0208_dec,

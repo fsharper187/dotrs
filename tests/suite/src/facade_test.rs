@@ -8,6 +8,116 @@ fn check(condition: bool, name: &str) {
     dotrs::System::Console::write_line(name);
 }
 
+type MockServer = (
+    dotrs::System::Net::SocketAddr,
+    Option<dotrs::System::Threading::ThreadHandle>,
+);
+type MockFlag = Option<alloc::sync::Arc<core::sync::atomic::AtomicBool>>;
+
+fn spawn_mock_ws_once(expected_msg: &'static str, reply_msg: &'static str) -> MockServer {
+    use dotrs::System::IO::{Read, Write};
+    use dotrs::System::Net::Http::{Http1Options, read_request_head};
+    use dotrs::System::Net::WebSockets::*;
+    let listener = dotrs::System::Net::Sockets::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let h = dotrs::System::Threading::spawn_thread(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut rbuf = alloc::vec::Vec::new();
+        let head = read_request_head(&mut s, &mut rbuf, &Http1Options::new()).unwrap();
+        let acc = compute_websocket_accept(head.headers.get("Sec-WebSocket-Key").unwrap());
+        let resp = alloc::format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n"
+        );
+        let _ = (s.write_all(resp.as_bytes()), s.flush());
+        let codec = WebSocketCodec::new(WebSocketRole::Server);
+        let mut dec =
+            WebSocketCodec::with_initial_buffer(WebSocketRole::Server, Default::default(), rbuf);
+        let mut tmp = [0u8; 512];
+        'ws: loop {
+            while let Some(m) = dec.try_decode_message().unwrap() {
+                let mut out = alloc::vec::Vec::new();
+                match m {
+                    WebSocketMessage::Text(ref t) if t == expected_msg => {
+                        codec.encode_text(reply_msg, &mut out).unwrap()
+                    }
+                    WebSocketMessage::Close(_) => {
+                        let _ = codec.encode_close(
+                            Some((WebSocketCloseStatus::NormalClosure, "")),
+                            &mut out,
+                        );
+                        let _ = (s.write_all(&out), s.flush());
+                        break 'ws;
+                    }
+                    _ => break 'ws,
+                }
+                let _ = (s.write_all(&out), s.flush());
+            }
+            let n = s.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            dec.push_bytes(&tmp[..n]).unwrap();
+        }
+    });
+    (addr, h)
+}
+
+fn spawn_mock_http_sse(
+    attempts: usize,
+    xor_key: Option<u8>,
+    sse_plain: &'static [u8],
+    saw_body: MockFlag,
+) -> MockServer {
+    use dotrs::System::IO::{Read, Write};
+    use dotrs::System::Net::Http::{BodyFraming, Http1Options, read_request_head};
+    let listener = dotrs::System::Net::Sockets::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let payload: alloc::vec::Vec<u8> = match xor_key {
+        Some(k) => sse_plain.iter().map(|&b| b ^ k).collect(),
+        None => sse_plain.to_vec(),
+    };
+    let h = dotrs::System::Threading::spawn_thread(move || {
+        for idx in 0..attempts {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = alloc::vec::Vec::new();
+            let head = read_request_head(&mut s, &mut buf, &Http1Options::new()).unwrap();
+            if let BodyFraming::ContentLength(len) = head.framing {
+                let target_len = len as usize;
+                let mut tmp = [0u8; 512];
+                while buf.len() < target_len {
+                    let n = s.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                if idx + 1 == attempts
+                    && let Some(flag) = &saw_body
+                {
+                    let body =
+                        core::str::from_utf8(&buf[..buf.len().min(target_len)]).unwrap_or("");
+                    flag.store(
+                        body.contains("値") && body.contains("stream-part"),
+                        core::sync::atomic::Ordering::SeqCst,
+                    );
+                }
+            }
+            if idx + 1 < attempts {
+                let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            } else {
+                let enc = xor_key.map_or("", |_| "Content-Encoding: x-xor\r\n");
+                let hdr = alloc::format!(
+                    "HTTP/1.1 200 OK\r\n{enc}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = (s.write_all(hdr.as_bytes()), s.write_all(&payload));
+            }
+            let _ = s.flush();
+        }
+    });
+    (addr, h)
+}
+
 mod unified_scope {
     use alloc::format;
     use alloc::string::String;
@@ -137,6 +247,7 @@ mod unified_scope {
             && disk_space.total_bytes > 0;
 
         let step11_ok = verify_step11_system();
+        let step12_ok = verify_step12_system();
 
         super::check(
             joined
@@ -151,8 +262,9 @@ mod unified_scope {
                 && glob_ok
                 && width_ok
                 && step10_ok
-                && step11_ok,
-            "dotrs::System 統合名前空間 (core / crypto / net / Threading / Json / Step 9-11 全機能横断)",
+                && step11_ok
+                && step12_ok,
+            "dotrs::System 統合名前空間 (core / crypto / net / Threading / Json / Step 9-12 全機能横断)",
         );
     }
 
@@ -161,11 +273,11 @@ mod unified_scope {
             Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoError, CryptoErrorKind, CryptoResult,
             Ed25519Signature, Ed25519SigningKey, Ed25519VerifyingKey, HkdfSha256, HkdfSha384,
             HkdfSha512, HmacSha1, HmacSha256, HmacSha384, HmacSha512, KeyAlgorithm, P256Signature,
-            P256SigningKey, P256VerifyingKey, Pbkdf2, PrivateKey, PublicKey,
-            RandomNumberGenerator, Ripemd160, Secp256k1Signature, Secp256k1SigningKey,
-            Secp256k1VerifyingKey, Sha1, Sha256, Sha384, Sha512, X25519PublicKey, X25519SecretKey,
-            Zeroize, Zeroizing, decode_pem, decode_pem_secret, encode_pem, encode_pem_secret,
-            fixed_time_eq, p256_ecdh, secp256k1_ecdh, x25519_diffie_hellman, zeroize_bytes,
+            P256SigningKey, P256VerifyingKey, Pbkdf2, PrivateKey, PublicKey, RandomNumberGenerator,
+            Ripemd160, Secp256k1Signature, Secp256k1SigningKey, Secp256k1VerifyingKey, Sha1,
+            Sha256, Sha384, Sha512, X25519PublicKey, X25519SecretKey, Zeroize, Zeroizing,
+            decode_pem, decode_pem_secret, encode_pem, encode_pem_secret, fixed_time_eq, p256_ecdh,
+            secp256k1_ecdh, x25519_diffie_hellman, zeroize_bytes,
         };
 
         let msg = b"dotrs-facade-step11-system";
@@ -274,6 +386,158 @@ mod unified_scope {
             && scratch.iter().all(|&b| b == 0)
             && raw_buf.iter().all(|&b| b == 0)
     }
+
+    fn verify_step12_system() -> bool {
+        use IO::{Cursor, IoResult, Path, Read, Write};
+        use Net::Http::*;
+        use Net::Security::*;
+        use Net::ServerSentEvents::{SseParser, SseReader};
+        use Net::Sockets::{TcpListener, TcpStream, UdpSocket, local_ip_for, primary_local_ip};
+        use Net::WebSockets::*;
+        use Net::{IPNetwork, IpNetworkError};
+        use core::sync::atomic::{AtomicBool, Ordering};
+
+        let net_v4 = IPNetwork::parse("10.20.30.99/24").unwrap();
+        let ip_ok = format!("{net_v4}") == "10.20.30.0/24"
+            && net_v4.contains("10.20.30.42".parse().unwrap())
+            && IPNetwork::parse("10.20.30.0") == Err(IpNetworkError::MissingPrefixLength);
+
+        let mut qp = QueryParams::parse("a=1&lang=%E6%97%A5%E6%9C%AC%E8%AA%9E").unwrap();
+        qp.set("mode", "v1");
+        let mut ub = UriBuilder::parse("http://127.0.0.1:8080/api").unwrap();
+        ub.append_path_segment("events").query_params(&qp);
+        let built = ub.build().unwrap();
+        let rqp = built.query_params().unwrap();
+        let tmp_file = Path::temp_dir().unwrap().join("dotrs facade step12.txt");
+        let file_uri = Uri::from_file_path(&tmp_file).unwrap();
+        let uri_ok = built.path() == "/api/events"
+            && rqp.get("lang") == Some("日本語")
+            && rqp.get("mode") == Some("v1")
+            && file_uri.is_file()
+            && file_uri.to_file_path().as_ref().map(|p| p.as_str()) == Ok(tmp_file.as_str());
+
+        let lo_addr: Net::SocketAddr = "127.0.0.1:80".parse().unwrap();
+        let lo_ip_ok = local_ip_for(&lo_addr) == Ok(Net::IpAddr::V4(Net::Ipv4Addr::LOCALHOST));
+        let primary_ok = primary_local_ip().map_or(true, |ip| !ip.is_unspecified());
+        let u1 = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let u2 = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sent_udp = u1.send_to(b"udp-step12", u2.local_addr().unwrap()).unwrap();
+        let mut ubuf = [0u8; 32];
+        let (recv_udp, _) = u2.recv_from(&mut ubuf).unwrap();
+        let udp_ok = lo_ip_ok && primary_ok && sent_udp == 10 && &ubuf[..recv_udp] == b"udp-step12";
+
+        let srv_cert = TlsCertificate::create_self_signed("CN=localhost").unwrap();
+        let cli_cert = TlsCertificate::create_self_signed("CN=client").unwrap();
+        let (srv_pem, cli_pem) = (
+            srv_cert.to_cert_pem().unwrap(),
+            cli_cert.to_cert_pem().unwrap(),
+        );
+        let srv_cfg = TlsServerConfig::from_certificate(srv_cert)
+            .with_client_auth(ClientAuthPolicy::Required)
+            .add_client_ca_pem(&cli_pem)
+            .unwrap()
+            .with_alpn_protocols(&["http/1.1"])
+            .unwrap();
+        let cli_cfg = TlsClientConfig::new()
+            .add_root_certificate_pem(&srv_pem)
+            .unwrap()
+            .with_client_certificate(cli_cert)
+            .with_alpn_protocols(&["http/1.1"])
+            .unwrap();
+        let tls_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tls_addr = tls_listener.local_addr().unwrap();
+        let tls_srv_ok = Arc::new(AtomicBool::new(false));
+        let tls_flag = Arc::clone(&tls_srv_ok);
+        let tls_srv = Threading::spawn_thread(move || {
+            let mut ts = TlsStream::accept(tls_listener.accept().unwrap().0, &srv_cfg).unwrap();
+            let mut b = [0u8; 16];
+            let n = ts.read(&mut b).unwrap();
+            let _ = (ts.write_all(&b[..n]), ts.flush(), ts.shutdown_tls());
+            tls_flag.store(
+                ts.peer_certificate_present() && ts.negotiated_alpn_str() == Some("http/1.1"),
+                Ordering::SeqCst,
+            );
+        });
+        let mut tls_cli = TlsStream::connect_with_config(
+            TcpStream::connect(tls_addr).unwrap(),
+            "localhost",
+            &cli_cfg,
+        )
+        .unwrap();
+        let _ = (tls_cli.write_all(b"mtls-ok"), tls_cli.flush());
+        let mut tbuf = [0u8; 16];
+        let tn = tls_cli.read(&mut tbuf).unwrap();
+        let _ = tls_cli.shutdown_tls();
+        let tls_ok = tls_srv.is_some_and(|h| h.join())
+            && tls_srv_ok.load(Ordering::SeqCst)
+            && &tbuf[..tn] == b"mtls-ok"
+            && tls_cli.negotiated_alpn_str() == Some("http/1.1")
+            && tls_cli.peer_certificate_present();
+
+        struct XorDecoder(u8);
+        impl ContentDecoder for XorDecoder {
+            fn decode(
+                &mut self,
+                input: &[u8],
+                output: &mut alloc::vec::Vec<u8>,
+                _eof: bool,
+            ) -> IoResult<usize> {
+                output.extend(input.iter().map(|&b| b ^ self.0));
+                Ok(input.len())
+            }
+        }
+        let saw_body = Arc::new(AtomicBool::new(false));
+        let sse_raw = "event: update\nid: 1\ndata: 完了\n\n".as_bytes();
+        let (proxy_addr, http_srv) =
+            super::spawn_mock_http_sse(2, Some(0x5A), sse_raw, Some(Arc::clone(&saw_body)));
+        let proxy = HttpProxy::parse(&format!("http://{proxy_addr}")).unwrap();
+        let proxy = proxy.with_no_proxy(&["192.168.0.0/16"]);
+        let bypass_ok = proxy.should_bypass(&Uri::parse("http://192.168.1.1/").unwrap());
+        let mut mp = MultipartFormDataContent::with_boundary("dotrs-step12").unwrap();
+        mp.add_text("field", "値").unwrap();
+        let sc = StreamContent::from_factory(
+            || Ok(alloc::boxed::Box::new(Cursor::new(b"stream-part".to_vec()))),
+            Some(11),
+        );
+        mp.add_stream("bin", Some("a.bin"), None, sc).unwrap();
+        let mut retry = HttpRetryPolicy::standard().with_max_retries(1);
+        retry.initial_backoff = core::time::Duration::from_millis(5);
+        retry.retry_non_idempotent = true;
+        let builder = HttpClient::builder().proxy(proxy).retry_policy(retry);
+        let http_client = builder
+            .register_content_decoder("x-xor", || Ok(alloc::boxed::Box::new(XorDecoder(0x5A))))
+            .unwrap()
+            .build();
+        let req = http_client
+            .new_request(HttpMethod::Post, "http://127.0.0.1:80/upload")
+            .unwrap()
+            .with_multipart(mp)
+            .unwrap();
+        let resp_stream: HttpResponseStream = http_client.send_streaming(req).unwrap();
+        let mut sse_reader = SseReader::new(resp_stream);
+        let sse_ev = sse_reader.next_event().unwrap().unwrap();
+        let mut parser = SseParser::new();
+        parser.push_bytes(b"data: ping\n\n").unwrap();
+        let http_sse_ok = bypass_ok
+            && http_srv.is_some_and(|h| h.join())
+            && saw_body.load(Ordering::SeqCst)
+            && sse_ev.event_type() == "update"
+            && sse_ev.last_event_id() == Some("1")
+            && sse_ev.data() == "完了"
+            && parser.pop_event().unwrap().data() == "ping";
+
+        let (ws_addr, ws_srv) = super::spawn_mock_ws_once("hello-ws", "ws-ack");
+        let mut ws = ClientWebSocket::connect(&format!("ws://{ws_addr}/chat")).unwrap();
+        ws.send_text("hello-ws").unwrap();
+        let ws_recv = ws.receive().unwrap();
+        ws.close(WebSocketCloseStatus::NormalClosure, "bye")
+            .unwrap();
+        let ws_ok = ws_srv.is_some_and(|h| h.join())
+            && matches!(ws_recv, WebSocketMessage::Text(ref t) if t == "ws-ack")
+            && ws.state() == WebSocketState::Closed;
+
+        ip_ok && uri_ok && udp_ok && tls_ok && http_sse_ok && ws_ok
+    }
 }
 
 mod prelude_scope {
@@ -370,6 +634,7 @@ mod prelude_scope {
         drop(p_tdir);
 
         let p_step11_ok = verify_step11_prelude();
+        let p_step12_ok = verify_step12_prelude();
 
         super::check(
             result == Ok(true)
@@ -383,8 +648,9 @@ mod prelude_scope {
                 && sjis_restored == "prelude変換"
                 && regex_ok
                 && p_step10_ok
-                && p_step11_ok,
-            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Crypto・Step 9-11全機能完結)",
+                && p_step11_ok
+                && p_step12_ok,
+            "dotrs::prelude / runtime (単一インポートでの非同期IO・Task・Json・Crypto・Net・Step 9-12全機能完結)",
         );
     }
 
@@ -399,10 +665,18 @@ mod prelude_scope {
         let nonce = RandomNumberGenerator::get_array::<12>().unwrap();
         let plain = b"dotrs-prelude-crypto";
 
-        let c128 = Aes128Gcm::new(&key16).encrypt(&nonce, b"aad", plain).unwrap();
-        let p128 = Aes128Gcm::new(&key16).decrypt(&nonce, b"aad", &c128).unwrap();
-        let c256 = Aes256Gcm::new(&key32).encrypt(&nonce, b"aad", plain).unwrap();
-        let p256 = Aes256Gcm::new(&key32).decrypt(&nonce, b"aad", &c256).unwrap();
+        let c128 = Aes128Gcm::new(&key16)
+            .encrypt(&nonce, b"aad", plain)
+            .unwrap();
+        let p128 = Aes128Gcm::new(&key16)
+            .decrypt(&nonce, b"aad", &c128)
+            .unwrap();
+        let c256 = Aes256Gcm::new(&key32)
+            .encrypt(&nonce, b"aad", plain)
+            .unwrap();
+        let p256 = Aes256Gcm::new(&key32)
+            .decrypt(&nonce, b"aad", &c256)
+            .unwrap();
         let c_cc = ChaCha20Poly1305::new(&key32)
             .encrypt(&nonce, b"aad", plain)
             .unwrap();
@@ -427,7 +701,11 @@ mod prelude_scope {
         let pub_key = PublicKey::from_spki_pem(&priv_key.public_key().to_spki_pem()).unwrap();
         let err_sample: CryptoResult<Vec<u8>> =
             Aes128Gcm::new(&key16).decrypt(&nonce, b"bad", &c128);
-        let is_crypto_err = err_sample.as_ref().err().map(CryptoError::message).is_some();
+        let is_crypto_err = err_sample
+            .as_ref()
+            .err()
+            .map(CryptoError::message)
+            .is_some();
 
         p128 == plain
             && p256 == plain
@@ -438,6 +716,76 @@ mod prelude_scope {
             && p256_vk.verify(plain, &p256_sig).is_ok()
             && pub_key == priv_key.public_key()
             && is_crypto_err
+    }
+
+    fn verify_step12_prelude() -> bool {
+        let net = IPNetwork::parse("172.16.5.20/16").unwrap();
+        let bad_ip: Result<IPNetwork, IpNetworkError> = IPNetwork::parse("bad");
+        let mut qp = QueryParams::new();
+        qp.append("k", "v");
+        let mut ub = UriBuilder::new();
+        ub.host("127.0.0.1");
+        ub.port(Some(8080)).path("/sse").query_params(&qp);
+        let built_uri = ub.build().unwrap();
+        let bad_uri: Result<Uri, UriError> = Uri::parse("no-scheme");
+        let srv_cert = TlsCertificate::create_self_signed("CN=localhost").unwrap();
+        let _srv_cfg = TlsServerConfig::from_certificate(srv_cert)
+            .with_protocols(SslProtocols::Tls12Or13)
+            .with_client_auth(ClientAuthPolicy::Optional);
+        let _cli_cfg = TlsClientConfig::new().with_protocols(SslProtocols::SystemDefault);
+        let _tls_marker: Option<TlsStream<TcpStream>> = None;
+        let _dec_marker: Option<&dyn ContentDecoder> = None;
+
+        let async_ok = block_on(async {
+            let u_rx = UdpSocket::bind_async("127.0.0.1:0").await.unwrap();
+            let u_tx = UdpSocket::bind_async("127.0.0.1:0").await.unwrap();
+            let u_dst = u_rx.local_addr().unwrap();
+            u_tx.send_to_async(b"pre-udp", u_dst).await.unwrap();
+            let mut ubuf = [0u8; 16];
+            let (un, _) = u_rx.recv_from_async(&mut ubuf).await.unwrap();
+
+            let sse_bytes = b"event: p\ndata: ok\n\n";
+            let (http_addr, http_srv) = super::spawn_mock_http_sse(1, None, sse_bytes, None);
+            let mut mp = MultipartFormDataContent::create().unwrap();
+            let sc = StreamContent::from_sized_reader(Cursor::new(b"abc".to_vec()), 3);
+            mp.add_stream("s", None, None, sc).unwrap();
+            let proxy = HttpProxy::parse(&format!("http://{http_addr}")).unwrap();
+            let cb = HttpClient::builder().proxy(proxy);
+            let client = cb.retry_policy(HttpRetryPolicy::none()).build();
+            let req =
+                HttpRequestMessage::post("http://127.0.0.1:80/p", HttpContent::empty()).unwrap();
+            let req = req.with_multipart(mp).unwrap();
+            let stream: HttpResponseStream = client.send_streaming_async(req).await.unwrap();
+            let mut sse_reader = SseReader::new(stream);
+            let ev: SseEvent = sse_reader.next_event_async().await.unwrap().unwrap();
+            let mut parser = SseParser::new();
+            parser.push_bytes(b"data: pre\n\n").unwrap();
+
+            let (ws_addr, ws_handle) = super::spawn_mock_ws_once("pre-ping", "pre-pong");
+            let ws_opts = ClientWebSocketOptions::new().with_auto_pong(true);
+            let ws_url = format!("ws://{ws_addr}/");
+            let fut = ClientWebSocket::connect_with_options_async(&ws_url, &ws_opts);
+            let mut ws = fut.await.unwrap();
+            ws.send_text_async("pre-ping").await.unwrap();
+            let ws_msg = ws.receive_async().await.unwrap();
+            let cf = ws.close_async(WebSocketCloseStatus::NormalClosure, "");
+            cf.await.unwrap();
+
+            &ubuf[..un] == b"pre-udp"
+                && http_srv.is_some_and(|h| h.join())
+                && ev.event_type() == "p"
+                && ev.data() == "ok"
+                && parser.pop_event().unwrap().data() == "pre"
+                && ws_handle.is_some_and(|h| h.join())
+                && matches!(ws_msg, WebSocketMessage::Text(ref t) if t == "pre-pong")
+                && ws.state() == WebSocketState::Closed
+        });
+
+        net.to_string() == "172.16.0.0/16"
+            && bad_ip.is_err()
+            && built_uri.as_str() == "http://127.0.0.1:8080/sse?k=v"
+            && bad_uri.is_err()
+            && async_ok
     }
 }
 

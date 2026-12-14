@@ -18,7 +18,7 @@ pub mod System {
     #[cfg(feature = "crypto")]
     pub use dotrs_crypto::System::Security;
     #[cfg(feature = "net")]
-    pub use dotrs_net::System::{Net, Uri, UriError};
+    pub use dotrs_net::System::{Net, QueryParams, Uri, UriBuilder, UriError};
 }
 
 pub mod prelude {
@@ -51,15 +51,32 @@ pub mod prelude {
     pub use crate::System::Logging::{LogLevel, Logger};
     #[cfg(feature = "net")]
     pub use crate::System::Net::Http::{
-        HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders, HttpMethod,
-        HttpRequestMessage, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+        ContentDecoder, HttpClient, HttpClientBuilder, HttpContent, HttpError, HttpHeaders,
+        HttpMethod, HttpProxy, HttpRequestMessage, HttpResponseMessage, HttpResponseStream,
+        HttpResult, HttpRetryPolicy, HttpStatusCode, HttpVersion, MultipartFormDataContent,
+        StreamContent,
     };
+    #[cfg(all(feature = "net", feature = "tls"))]
+    pub use crate::System::Net::Security::{
+        ClientAuthPolicy, SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig, TlsStream,
+    };
+    #[cfg(feature = "net")]
+    pub use crate::System::Net::ServerSentEvents::{SseEvent, SseParser, SseReader};
+    #[cfg(feature = "net")]
+    pub use crate::System::Net::Sockets::{TcpListener, TcpStream, UdpSocket};
+    #[cfg(feature = "ws")]
+    pub use crate::System::Net::WebSockets::{
+        ClientWebSocket, ClientWebSocketOptions, WebSocketCloseStatus, WebSocketMessage,
+        WebSocketState,
+    };
+    #[cfg(feature = "net")]
+    pub use crate::System::Net::{IPNetwork, IpNetworkError};
     #[cfg(feature = "crypto")]
     pub use crate::System::Security::Cryptography::{
         Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoError, CryptoResult, Ed25519SigningKey,
-        Ed25519VerifyingKey, HkdfSha256, HmacSha256, HmacSha512, P256SigningKey,
-        P256VerifyingKey, PrivateKey, PublicKey, RandomNumberGenerator, Sha256, Sha512,
-        X25519PublicKey, X25519SecretKey, Zeroizing,
+        Ed25519VerifyingKey, HkdfSha256, HmacSha256, HmacSha512, P256SigningKey, P256VerifyingKey,
+        PrivateKey, PublicKey, RandomNumberGenerator, Sha256, Sha512, X25519PublicKey,
+        X25519SecretKey, Zeroizing,
     };
     #[cfg(feature = "json")]
     pub use crate::System::Text::Json::*;
@@ -81,7 +98,7 @@ pub mod prelude {
         UtcDateTime, Version,
     };
     #[cfg(feature = "net")]
-    pub use crate::System::{Uri, UriError};
+    pub use crate::System::{QueryParams, Uri, UriBuilder, UriError};
 }
 
 pub mod runtime {
