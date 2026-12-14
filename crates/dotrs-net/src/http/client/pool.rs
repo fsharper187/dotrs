@@ -9,6 +9,7 @@ use dotrs_async::{CancellationToken, Either2, Task};
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
 
 use super::builder::ClientInner;
+use super::proxy::HttpProxy;
 use crate::dns::Dns;
 use crate::http::{BodyFraming, HttpError, HttpResponseHead, HttpResult};
 #[cfg(feature = "tls")]
@@ -193,10 +194,12 @@ pub(super) struct PoolKey {
     pub(super) is_https: bool,
     pub(super) host: String,
     pub(super) port: u16,
+    pub(super) proxy_authority: Option<String>,
+    pub(super) proxy_auth_tag: Option<u64>,
 }
 
 impl PoolKey {
-    pub(super) fn from_uri(uri: &Uri) -> HttpResult<Self> {
+    pub(super) fn from_uri_and_proxy(uri: &Uri, proxy: Option<&HttpProxy>) -> HttpResult<Self> {
         let is_https = if uri.is_http() {
             false
         } else if uri.is_https() {
@@ -211,6 +214,8 @@ impl PoolKey {
             is_https,
             host: String::from(uri.host()),
             port,
+            proxy_authority: proxy.map(HttpProxy::authority_key),
+            proxy_auth_tag: proxy.and_then(HttpProxy::auth_tag),
         })
     }
 }
@@ -337,94 +342,6 @@ impl ClientInner {
             self.pooled_connection_idle_timeout,
         );
     }
-
-    pub(super) fn open_connection_sync(
-        &self,
-        key: &PoolKey,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<ActiveConnection> {
-        #[cfg(not(feature = "tls"))]
-        if key.is_https {
-            return Err(HttpError::UnsupportedScheme);
-        }
-
-        let _ = remaining_timeout(deadline_micros)?;
-        let addrs = Dns::lookup_host(&key.host, key.port)?;
-        let tcp = connect_tcp_sync(&addrs, self.connect_timeout, deadline_micros)?;
-        let _ = tcp.set_nodelay(true);
-
-        let rw_timeout = remaining_timeout(deadline_micros)?;
-        tcp.set_read_timeout(rw_timeout)?;
-        tcp.set_write_timeout(rw_timeout)?;
-
-        #[cfg(feature = "tls")]
-        let stream = if key.is_https {
-            let tls = TlsStream::connect_with_config(tcp, &key.host, &self.tls_config)?;
-            HttpStream::Tls(Box::new(tls))
-        } else {
-            HttpStream::Plain(tcp)
-        };
-        #[cfg(not(feature = "tls"))]
-        let stream = HttpStream::Plain(tcp);
-
-        Ok(ActiveConnection {
-            stream,
-            read_buf: Vec::new(),
-            created_at_micros: dotrs_pal::now_micros(),
-        })
-    }
-
-    pub(super) async fn open_connection_with_token_async(
-        &self,
-        key: &PoolKey,
-        deadline_micros: Option<u64>,
-        token: &CancellationToken,
-    ) -> HttpResult<ActiveConnection> {
-        if token.is_cancellation_requested() {
-            return Err(HttpError::canceled());
-        }
-        #[cfg(not(feature = "tls"))]
-        if key.is_https {
-            return Err(HttpError::UnsupportedScheme);
-        }
-
-        let _ = remaining_timeout(deadline_micros)?;
-        let addrs = lookup_host_with_token_async(&key.host, key.port, token).await?;
-        let tcp =
-            connect_tcp_with_token_async(&addrs, self.connect_timeout, deadline_micros, token)
-                .await?;
-        let _ = tcp.set_nodelay(true);
-
-        let rw_timeout = remaining_timeout(deadline_micros)?;
-        tcp.set_read_timeout(rw_timeout)?;
-        tcp.set_write_timeout(rw_timeout)?;
-
-        #[cfg(feature = "tls")]
-        let stream = if key.is_https {
-            let tcp_abort = if token.can_be_canceled() {
-                tcp.try_clone().ok()
-            } else {
-                None
-            };
-            let hs_fut = TlsStream::connect_with_config_async(tcp, &key.host, &self.tls_config);
-            let tls = if token.can_be_canceled() {
-                run_tls_cancellable(tcp_abort, hs_fut, token).await?
-            } else {
-                hs_fut.await?
-            };
-            HttpStream::Tls(Box::new(tls))
-        } else {
-            HttpStream::Plain(tcp)
-        };
-        #[cfg(not(feature = "tls"))]
-        let stream = HttpStream::Plain(tcp);
-
-        Ok(ActiveConnection {
-            stream,
-            read_buf: Vec::new(),
-            created_at_micros: dotrs_pal::now_micros(),
-        })
-    }
 }
 
 fn canceled_io_error() -> IoError {
@@ -432,7 +349,7 @@ fn canceled_io_error() -> IoError {
 }
 
 #[cfg(feature = "tls")]
-async fn run_tls_cancellable<T, F>(
+pub(super) async fn run_tls_cancellable<T, F>(
     tcp_abort: Option<TcpStream>,
     fut: F,
     token: &CancellationToken,
@@ -451,7 +368,7 @@ where
     }
 }
 
-async fn lookup_host_with_token_async(
+pub(super) async fn lookup_host_with_token_async(
     host: &str,
     port: u16,
     token: &CancellationToken,
@@ -471,7 +388,7 @@ async fn lookup_host_with_token_async(
     }
 }
 
-fn connect_tcp_sync(
+pub(super) fn connect_tcp_sync(
     addrs: &[SocketAddr],
     connect_timeout: Option<Duration>,
     deadline_micros: Option<u64>,
@@ -500,7 +417,7 @@ fn connect_tcp_sync(
     })))
 }
 
-async fn connect_tcp_with_token_async(
+pub(super) async fn connect_tcp_with_token_async(
     addrs: &[SocketAddr],
     connect_timeout: Option<Duration>,
     deadline_micros: Option<u64>,

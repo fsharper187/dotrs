@@ -1,9 +1,13 @@
 mod builder;
 mod pool;
+mod proxy;
 mod response_stream;
+mod retry;
 
 pub use builder::HttpClientBuilder;
+pub use proxy::HttpProxy;
 pub use response_stream::HttpResponseStream;
+pub use retry::HttpRetryPolicy;
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -15,17 +19,11 @@ use dotrs_async::CancellationToken;
 use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize};
 
 use builder::ClientInner;
-use pool::{
-    ActiveConnection, CancellableHttpStream, PoolKey, duration_to_micros, remaining_timeout,
-    should_retry_after_read_error,
-};
+use pool::duration_to_micros;
 
-use super::http1::{
-    read_body_from_head_async, read_body_from_head_sync, read_response_head, write_request,
-};
 use super::{
-    HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseHead,
-    HttpResponseMessage, HttpResult, HttpStatusCode, StreamContent,
+    HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseMessage,
+    HttpResult, HttpStatusCode,
 };
 use crate::uri::Uri;
 
@@ -128,7 +126,11 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let mut response = self.send_hop_sync(&request, deadline)?;
+            let outcome = self.send_hop_with_retry_sync(&request, deadline)?;
+            if outcome.from_connect_rejection {
+                return Ok(outcome.response);
+            }
+            let mut response = outcome.response;
             match self.prepare_redirect_head(
                 &mut request,
                 response.status_code(),
@@ -288,9 +290,13 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let mut response = self
-                .send_hop_with_token_async(&request, deadline, token)
+            let outcome = self
+                .send_hop_with_retry_with_token_async(&request, deadline, token)
                 .await?;
+            if outcome.from_connect_rejection {
+                return Ok(outcome.response);
+            }
+            let mut response = outcome.response;
             match self.prepare_redirect_head(
                 &mut request,
                 response.status_code(),
@@ -532,103 +538,6 @@ impl HttpClient {
         let decoded = pipeline.decode_all(response.bytes())?;
         response.replace_body(decoded);
         Ok(())
-    }
-
-    fn send_head_hop_sync(
-        &self,
-        request: &HttpRequestMessage,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<(HttpResponseHead, ActiveConnection, PoolKey, bool)> {
-        let key = PoolKey::from_uri(request.uri())?;
-        let want_keep_alive =
-            self.inner.keep_alive && request.headers().keep_alive(request.version());
-
-        if let Some(mut pooled) = self.inner.checkout_connection(&key) {
-            let rw_timeout = remaining_timeout(deadline_micros)?;
-            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
-                match write_request(&mut pooled.stream, request, want_keep_alive) {
-                    Ok(()) => {
-                        match read_response_head(
-                            &mut pooled.stream,
-                            &mut pooled.read_buf,
-                            request.method(),
-                            &self.inner.http1_options,
-                        ) {
-                            Ok(head) => return Ok((head, pooled, key, want_keep_alive)),
-                            Err(err)
-                                if pooled.read_buf.is_empty()
-                                    && should_retry_after_read_error(&err)
-                                    && request
-                                        .stream_content()
-                                        .is_none_or(StreamContent::can_open) => {}
-                            Err(err) => return Err(err),
-                        }
-                    }
-                    Err(err)
-                        if !err.is_timeout()
-                            && !err.is_canceled()
-                            && request
-                                .stream_content()
-                                .is_none_or(StreamContent::can_open) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-
-        let mut fresh = self.inner.open_connection_sync(&key, deadline_micros)?;
-        write_request(&mut fresh.stream, request, want_keep_alive)?;
-        let head = read_response_head(
-            &mut fresh.stream,
-            &mut fresh.read_buf,
-            request.method(),
-            &self.inner.http1_options,
-        )?;
-        Ok((head, fresh, key, want_keep_alive))
-    }
-
-    fn send_hop_sync(
-        &self,
-        request: &HttpRequestMessage,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<HttpResponseMessage> {
-        let (head, mut conn, key, want_keep_alive) =
-            self.send_head_hop_sync(request, deadline_micros)?;
-        let (response, server_keep_alive) = read_body_from_head_sync(
-            &mut conn.stream,
-            &mut conn.read_buf,
-            head,
-            &self.inner.http1_options,
-        )?;
-        if want_keep_alive && server_keep_alive {
-            self.inner.checkin_connection(key, conn);
-        }
-        Ok(response)
-    }
-
-    async fn send_hop_with_token_async(
-        &self,
-        request: &HttpRequestMessage,
-        deadline_micros: Option<u64>,
-        token: &CancellationToken,
-    ) -> HttpResult<HttpResponseMessage> {
-        let (head, mut conn, key, want_keep_alive) = self
-            .send_head_hop_with_token_async(request, deadline_micros, token)
-            .await?;
-        let mut wrapped = CancellableHttpStream {
-            stream: &mut conn.stream,
-            token,
-        };
-        let (response, server_keep_alive) = read_body_from_head_async(
-            &mut wrapped,
-            &mut conn.read_buf,
-            head,
-            &self.inner.http1_options,
-        )
-        .await?;
-        if want_keep_alive && server_keep_alive {
-            self.inner.checkin_connection(key, conn);
-        }
-        Ok(response)
     }
 
     pub(super) fn prepare_redirect_head(

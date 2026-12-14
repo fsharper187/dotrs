@@ -6,18 +6,14 @@ use dotrs_core::System::IO::{AsyncRead, IoError, IoErrorKind, IoResult, Read};
 
 use super::builder::ClientInner;
 use super::pool::{
-    ActiveConnection, CancellableHttpStream, PoolKey, drain_redirect_conn_sync,
-    drain_redirect_conn_with_token_async, remaining_timeout, should_retry_after_read_error,
+    ActiveConnection, PoolKey, drain_redirect_conn_sync, drain_redirect_conn_with_token_async,
 };
 use super::{HttpClient, RedirectAction};
 use crate::http::decoder::{DecompressPipeline, PumpStatus};
-use crate::http::http1::{
-    ChunkStep, ChunkedDecoder, Http1Options, read_response_head_async,
-    write_request_with_token_async,
-};
+use crate::http::http1::{ChunkStep, ChunkedDecoder, Http1Options};
 use crate::http::{
     BodyFraming, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseHead,
-    HttpResult, HttpStatusCode, HttpVersion, StreamContent,
+    HttpResult, HttpStatusCode, HttpVersion,
 };
 
 pub(super) struct PoolContext {
@@ -573,25 +569,39 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let (head, conn, key, want_keep_alive) =
-                self.send_head_hop_sync(&request, deadline)?;
+            let outcome = self.send_head_with_retry_sync(&request, deadline)?;
+            if outcome.from_connect_rejection {
+                return self.build_response_stream(
+                    request.method(),
+                    outcome.head,
+                    outcome.conn,
+                    outcome.key,
+                    outcome.want_keep_alive,
+                );
+            }
             match self.prepare_redirect_head(
                 &mut request,
-                head.status_code,
-                &head.headers,
+                outcome.head.status_code,
+                &outcome.head.headers,
                 &mut redirects,
             )? {
                 RedirectAction::Follow => {
-                    drain_redirect_conn_sync(&self.inner, &head, conn, key, want_keep_alive);
+                    drain_redirect_conn_sync(
+                        &self.inner,
+                        &outcome.head,
+                        outcome.conn,
+                        outcome.key,
+                        outcome.want_keep_alive,
+                    );
                     continue;
                 }
                 RedirectAction::Return => {
                     return self.build_response_stream(
                         request.method(),
-                        head,
-                        conn,
-                        key,
-                        want_keep_alive,
+                        outcome.head,
+                        outcome.conn,
+                        outcome.key,
+                        outcome.want_keep_alive,
                     );
                 }
             }
@@ -621,22 +631,31 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let (head, conn, key, want_keep_alive) = self
-                .send_head_hop_with_token_async(&request, deadline, token)
+            let outcome = self
+                .send_head_with_retry_with_token_async(&request, deadline, token)
                 .await?;
+            if outcome.from_connect_rejection {
+                return self.build_response_stream(
+                    request.method(),
+                    outcome.head,
+                    outcome.conn,
+                    outcome.key,
+                    outcome.want_keep_alive,
+                );
+            }
             match self.prepare_redirect_head(
                 &mut request,
-                head.status_code,
-                &head.headers,
+                outcome.head.status_code,
+                &outcome.head.headers,
                 &mut redirects,
             )? {
                 RedirectAction::Follow => {
                     drain_redirect_conn_with_token_async(
                         &self.inner,
-                        &head,
-                        conn,
-                        key,
-                        want_keep_alive,
+                        &outcome.head,
+                        outcome.conn,
+                        outcome.key,
+                        outcome.want_keep_alive,
                         token,
                     )
                     .await?;
@@ -645,10 +664,10 @@ impl HttpClient {
                 RedirectAction::Return => {
                     return self.build_response_stream(
                         request.method(),
-                        head,
-                        conn,
-                        key,
-                        want_keep_alive,
+                        outcome.head,
+                        outcome.conn,
+                        outcome.key,
+                        outcome.want_keep_alive,
                     );
                 }
             }
@@ -682,84 +701,5 @@ impl HttpClient {
         let stream = self.send_streaming_with_token_async(req, token).await?;
         stream.ensure_success_status_code()?;
         Ok(stream)
-    }
-
-    pub(super) async fn send_head_hop_with_token_async(
-        &self,
-        request: &HttpRequestMessage,
-        deadline_micros: Option<u64>,
-        token: &CancellationToken,
-    ) -> HttpResult<(HttpResponseHead, ActiveConnection, PoolKey, bool)> {
-        if token.is_cancellation_requested() {
-            return Err(HttpError::canceled());
-        }
-        let key = PoolKey::from_uri(request.uri())?;
-        let want_keep_alive =
-            self.inner.keep_alive && request.headers().keep_alive(request.version());
-
-        if let Some(mut pooled) = self.inner.checkout_connection(&key) {
-            let rw_timeout = remaining_timeout(deadline_micros)?;
-            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
-                let mut wrapped = CancellableHttpStream {
-                    stream: &mut pooled.stream,
-                    token,
-                };
-                match write_request_with_token_async(
-                    &mut wrapped,
-                    request,
-                    want_keep_alive,
-                    token,
-                )
-                .await
-                {
-                    Ok(()) => {
-                        match read_response_head_async(
-                            &mut wrapped,
-                            &mut pooled.read_buf,
-                            request.method(),
-                            &self.inner.http1_options,
-                        )
-                        .await
-                        {
-                            Ok(head) => return Ok((head, pooled, key, want_keep_alive)),
-                            Err(err)
-                                if !err.is_canceled()
-                                    && !err.is_timeout()
-                                    && pooled.read_buf.is_empty()
-                                    && should_retry_after_read_error(&err)
-                                    && request
-                                        .stream_content()
-                                        .is_none_or(StreamContent::can_open) => {}
-                            Err(err) => return Err(err),
-                        }
-                    }
-                    Err(err)
-                        if !err.is_timeout()
-                            && !err.is_canceled()
-                            && request
-                                .stream_content()
-                                .is_none_or(StreamContent::can_open) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-
-        let mut fresh = self
-            .inner
-            .open_connection_with_token_async(&key, deadline_micros, token)
-            .await?;
-        let mut wrapped = CancellableHttpStream {
-            stream: &mut fresh.stream,
-            token,
-        };
-        write_request_with_token_async(&mut wrapped, request, want_keep_alive, token).await?;
-        let head = read_response_head_async(
-            &mut wrapped,
-            &mut fresh.read_buf,
-            request.method(),
-            &self.inner.http1_options,
-        )
-        .await?;
-        Ok((head, fresh, key, want_keep_alive))
     }
 }

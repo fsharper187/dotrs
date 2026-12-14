@@ -58,10 +58,27 @@ impl Http1Options {
     }
 }
 
-fn serialize_request_head(request: &HttpRequestMessage, keep_alive: bool) -> HttpResult<Vec<u8>> {
+/// HTTP/1.1 リクエスト書込時のプロキシ・認証ヘッダ制御オプション
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RequestWriteOptions<'a> {
+    pub(crate) use_absolute_form: bool,
+    pub(crate) proxy_authorization: Option<&'a str>,
+    pub(crate) strip_proxy_authorization: bool,
+}
+
+fn serialize_request_head_with_options(
+    request: &HttpRequestMessage,
+    keep_alive: bool,
+    opts: RequestWriteOptions<'_>,
+) -> HttpResult<Vec<u8>> {
     let mut head = String::with_capacity(512);
     head.push_str(request.method().as_str());
     head.push(' ');
+    if opts.use_absolute_form {
+        head.push_str(request.uri().scheme());
+        head.push_str("://");
+        head.push_str(request.uri().host_header());
+    }
     head.push_str(request.uri().path_and_query());
     let _ = write!(head, " {}\r\n", request.version());
 
@@ -73,9 +90,22 @@ fn serialize_request_head(request: &HttpRequestMessage, keep_alive: bool) -> Htt
     }
 
     for (name, val) in headers.iter() {
+        if opts.strip_proxy_authorization && name.eq_ignore_ascii_case("Proxy-Authorization") {
+            continue;
+        }
         head.push_str(name);
         head.push_str(": ");
         head.push_str(val);
+        head.push_str("\r\n");
+    }
+
+    if !opts.strip_proxy_authorization
+        && !headers.contains("Proxy-Authorization")
+        && let Some(proxy_auth) = opts.proxy_authorization
+    {
+        super::headers::validate_header_value(proxy_auth)?;
+        head.push_str("Proxy-Authorization: ");
+        head.push_str(proxy_auth);
         head.push_str("\r\n");
     }
 
@@ -149,8 +179,9 @@ fn write_request_dyn(
     stream: &mut dyn Write,
     request: &HttpRequestMessage,
     keep_alive: bool,
+    opts: RequestWriteOptions<'_>,
 ) -> HttpResult<()> {
-    let mut wire = serialize_request_head(request, keep_alive)?;
+    let mut wire = serialize_request_head_with_options(request, keep_alive, opts)?;
     if let Some(body_stream) = request.stream_content() {
         return write_stream_request_sync(stream, &wire, body_stream);
     }
@@ -174,13 +205,23 @@ fn write_request_dyn(
     Ok(())
 }
 
+/// HTTP/1.1 リクエストをオプション指定付きでストリームへ同期送信します。
+pub(crate) fn write_request_with_options<W: Write>(
+    stream: &mut W,
+    request: &HttpRequestMessage,
+    keep_alive: bool,
+    opts: RequestWriteOptions<'_>,
+) -> HttpResult<()> {
+    write_request_dyn(stream, request, keep_alive, opts)
+}
+
 /// HTTP/1.1 リクエストをストリームへ同期送信します。
 pub fn write_request<W: Write>(
     stream: &mut W,
     request: &HttpRequestMessage,
     keep_alive: bool,
 ) -> HttpResult<()> {
-    write_request_dyn(stream, request, keep_alive)
+    write_request_dyn(stream, request, keep_alive, RequestWriteOptions::default())
 }
 
 /// HTTP/1.1 リクエストをストリームへ非同期送信します。
@@ -198,10 +239,27 @@ pub(crate) async fn write_request_with_token_async<W: AsyncWrite>(
     keep_alive: bool,
     token: &CancellationToken,
 ) -> HttpResult<()> {
+    write_request_with_options_with_token_async(
+        stream,
+        request,
+        keep_alive,
+        RequestWriteOptions::default(),
+        token,
+    )
+    .await
+}
+
+pub(crate) async fn write_request_with_options_with_token_async<W: AsyncWrite>(
+    stream: &mut W,
+    request: &HttpRequestMessage,
+    keep_alive: bool,
+    opts: RequestWriteOptions<'_>,
+    token: &CancellationToken,
+) -> HttpResult<()> {
     if token.is_cancellation_requested() {
         return Err(HttpError::canceled());
     }
-    let mut wire = serialize_request_head(request, keep_alive)?;
+    let mut wire = serialize_request_head_with_options(request, keep_alive, opts)?;
     if let Some(body_stream) = request.stream_content() {
         return write_stream_request_with_token_async(stream, &wire, body_stream, token).await;
     }

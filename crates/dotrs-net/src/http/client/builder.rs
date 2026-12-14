@@ -6,6 +6,8 @@ use dotrs_pal::Mutex;
 
 use super::HttpClient;
 use super::pool::ConnectionPool;
+use super::proxy::{HttpProxy, ProxyMode, ProxySelection};
+use super::retry::HttpRetryPolicy;
 use crate::http::decoder::{ContentDecoder, DecoderRegistry};
 use crate::http::http1::Http1Options;
 use crate::http::{HttpError, HttpHeaders, HttpResult};
@@ -36,6 +38,8 @@ pub(super) struct ClientInner {
     pub(super) http1_options: Http1Options,
     pub(super) decoders: DecoderRegistry,
     pub(super) auto_decompress: bool,
+    pub(super) proxy_mode: ProxyMode,
+    pub(super) retry_policy: HttpRetryPolicy,
     pub(super) pool: Mutex<ConnectionPool>,
 }
 
@@ -57,6 +61,9 @@ pub struct HttpClientBuilder {
     http1_options: Http1Options,
     decoders: DecoderRegistry,
     auto_decompress: bool,
+    proxy: Option<HttpProxy>,
+    proxy_selection: ProxySelection,
+    retry_policy: HttpRetryPolicy,
 }
 
 impl Default for HttpClientBuilder {
@@ -85,6 +92,9 @@ impl HttpClientBuilder {
             http1_options: Http1Options::new(),
             decoders: DecoderRegistry::new(),
             auto_decompress: true,
+            proxy: None,
+            proxy_selection: ProxySelection::Disabled,
+            retry_policy: HttpRetryPolicy::none(),
         }
     }
 
@@ -223,8 +233,42 @@ impl HttpClientBuilder {
         self
     }
 
+    /// 明示的なプロキシ設定を適用します（環境変数解決は無効化）。
+    pub fn proxy(mut self, proxy: HttpProxy) -> Self {
+        self.proxy = Some(proxy);
+        self.proxy_selection = ProxySelection::Explicit;
+        self
+    }
+
+    /// 明示的にプロキシを使用しない設定にします。
+    pub const fn no_proxy(mut self) -> Self {
+        self.proxy_selection = ProxySelection::Disabled;
+        self
+    }
+
+    /// 環境変数 (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` および小文字版) からの自動解決を有効化します（既定: `false`）。
+    pub const fn proxy_from_env(mut self, enabled: bool) -> Self {
+        self.proxy_selection = if enabled {
+            ProxySelection::FromEnv
+        } else {
+            ProxySelection::Disabled
+        };
+        self
+    }
+
+    /// 一時的ネットワーク障害や 429 / 503 応答時の最小リトライポリシーを設定します（既定: `HttpRetryPolicy::none()`）。
+    pub const fn retry_policy(mut self, policy: HttpRetryPolicy) -> Self {
+        self.retry_policy = policy;
+        self
+    }
+
     /// 設定を確定して `HttpClient` インスタンスを生成します。
     pub fn build(self) -> HttpClient {
+        let proxy_mode = match (self.proxy_selection, self.proxy) {
+            (ProxySelection::Explicit, Some(p)) => ProxyMode::Explicit(p),
+            (ProxySelection::FromEnv, _) => ProxyMode::FromEnv,
+            _ => ProxyMode::Disabled,
+        };
         HttpClient {
             inner: Arc::new(ClientInner {
                 base_address: self.base_address,
@@ -242,6 +286,8 @@ impl HttpClientBuilder {
                 http1_options: self.http1_options,
                 decoders: self.decoders,
                 auto_decompress: self.auto_decompress,
+                proxy_mode,
+                retry_policy: self.retry_policy,
                 pool: Mutex::new(ConnectionPool::new()),
             }),
         }
