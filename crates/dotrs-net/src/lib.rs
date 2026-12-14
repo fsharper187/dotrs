@@ -8,6 +8,7 @@ mod addr;
 mod dns;
 mod http;
 mod ip_network;
+mod sse;
 mod tcp;
 #[cfg(feature = "tls")]
 mod tls;
@@ -48,6 +49,10 @@ pub mod System {
                 ClientAuthPolicy, SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig,
                 TlsStream,
             };
+        }
+
+        pub mod ServerSentEvents {
+            pub use crate::sse::{SseEvent, SseOptions, SseParser, SseReader};
         }
 
         pub mod Sockets {

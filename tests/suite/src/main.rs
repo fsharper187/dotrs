@@ -28,6 +28,7 @@ mod json_test;
 mod net_test;
 mod process_test;
 mod regex_test;
+mod sse_test;
 mod text_formats_test;
 mod threading_async_test;
 mod tls_test;
@@ -448,6 +449,7 @@ fn suite_main() -> u32 {
     http_client_test::run();
     http_client_ext_test::run();
     http_client_stream_test::run();
+    sse_test::run();
     json_test::run();
     text_formats_test::run();
     encoding_test::run();
