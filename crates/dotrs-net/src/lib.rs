@@ -68,9 +68,10 @@ pub mod System {
         #[cfg(feature = "ws")]
         pub mod WebSockets {
             pub use crate::ws::{
-                WebSocketCloseStatus, WebSocketCodec, WebSocketFrameOptions, WebSocketMessage,
-                WebSocketOpcode, WebSocketRole, apply_mask, compute_websocket_accept,
-                generate_websocket_key, verify_websocket_accept,
+                ClientWebSocket, ClientWebSocketOptions, WebSocketCloseStatus, WebSocketCodec,
+                WebSocketFrameOptions, WebSocketMessage, WebSocketOpcode, WebSocketRole,
+                WebSocketState, apply_mask, compute_websocket_accept, generate_websocket_key,
+                verify_websocket_accept,
             };
         }
     }

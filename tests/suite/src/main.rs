@@ -33,6 +33,7 @@ mod text_formats_test;
 mod threading_async_test;
 mod tls_test;
 mod udp_test;
+mod ws_client_test;
 mod ws_test;
 
 use alloc::format;
@@ -452,6 +453,7 @@ fn suite_main() -> u32 {
     http_client_stream_test::run();
     sse_test::run();
     ws_test::run();
+    ws_client_test::run();
     json_test::run();
     text_formats_test::run();
     encoding_test::run();
