@@ -10,9 +10,10 @@ use super::pool::{
     drain_redirect_conn_with_token_async, remaining_timeout, should_retry_after_read_error,
 };
 use super::{HttpClient, RedirectAction};
+use crate::http::decoder::{DecompressPipeline, PumpStatus};
 use crate::http::http1::{
-    ChunkStep, ChunkedDecoder, Http1Options, read_response_head, read_response_head_async,
-    write_request, write_request_with_token_async,
+    ChunkStep, ChunkedDecoder, Http1Options, read_response_head_async,
+    write_request_with_token_async,
 };
 use crate::http::{
     BodyFraming, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseHead,
@@ -36,7 +37,7 @@ enum StreamBodyState {
 enum PreReadAction {
     ReturnBytes(usize),
     NeedContentLengthRead(usize),
-    NeedChunkRead,
+    NeedBufferedRead(usize),
     NeedEofRead,
 }
 
@@ -49,6 +50,7 @@ pub struct HttpResponseStream {
     body_state: StreamBodyState,
     decoded_buf: Vec<u8>,
     decoded_pos: usize,
+    decompressor: Option<DecompressPipeline>,
     aborted: bool,
 }
 
@@ -70,6 +72,7 @@ impl HttpResponseStream {
         conn: ActiveConnection,
         pool_ctx: PoolContext,
         http1_options: Http1Options,
+        decompressor: Option<DecompressPipeline>,
     ) -> Self {
         let body_state = match head.framing {
             BodyFraming::Empty | BodyFraming::ContentLength(0) => StreamBodyState::Empty,
@@ -87,9 +90,13 @@ impl HttpResponseStream {
             body_state,
             decoded_buf: Vec::new(),
             decoded_pos: 0,
+            decompressor,
             aborted: false,
         };
         if matches!(stream.body_state, StreamBodyState::Empty) {
+            if let Some(p) = stream.decompressor.as_mut() {
+                p.mark_eof();
+            }
             stream.finish_and_maybe_return_to_pool();
         }
         stream
@@ -155,7 +162,16 @@ impl HttpResponseStream {
         self.aborted = true;
         self.conn = None;
         self.pool_ctx = None;
+        self.decompressor = None;
         self.body_state = StreamBodyState::Finished;
+    }
+
+    fn lost_connection_err(&mut self) -> IoError {
+        self.abort_connection();
+        IoError::new(
+            IoErrorKind::NotConnected,
+            "HTTP レスポンス接続が失われました",
+        )
     }
 
     fn take_decoded_into(&mut self, dst: &mut [u8]) -> Option<usize> {
@@ -189,6 +205,24 @@ impl HttpResponseStream {
         }
     }
 
+    fn finish_raw_framing(&mut self) {
+        if let Some(p) = self.decompressor.as_mut() {
+            self.body_state = StreamBodyState::Empty;
+            p.mark_eof();
+        } else {
+            self.finish_and_maybe_return_to_pool();
+        }
+    }
+
+    fn flush_decoded_to_decompressor(&mut self) {
+        if !self.decoded_buf.is_empty()
+            && let Some(p) = self.decompressor.as_mut()
+        {
+            p.push_input(&self.decoded_buf);
+            self.decoded_buf.clear();
+        }
+    }
+
     fn prepare_read_step(&mut self, buf: &mut [u8]) -> IoResult<PreReadAction> {
         if self.aborted {
             return Err(IoError::new(
@@ -201,49 +235,102 @@ impl HttpResponseStream {
         }
 
         loop {
-            if let Some(n) = self.take_decoded_into(buf) {
+            if let Some(pipeline) = self.decompressor.as_mut() {
+                if let Some(n) = pipeline.take_output_into(buf) {
+                    return Ok(PreReadAction::ReturnBytes(n));
+                }
+                match pipeline.pump() {
+                    Ok(PumpStatus::OutputReady) => {
+                        if matches!(
+                            self.body_state,
+                            StreamBodyState::Empty | StreamBodyState::Finished
+                        ) && self.conn.is_some()
+                        {
+                            self.finish_and_maybe_return_to_pool();
+                        }
+                        if let Some(p) = self.decompressor.as_mut()
+                            && let Some(n) = p.take_output_into(buf)
+                        {
+                            return Ok(PreReadAction::ReturnBytes(n));
+                        }
+                        return Ok(PreReadAction::ReturnBytes(0));
+                    }
+                    Ok(PumpStatus::Finished) => {
+                        self.decompressor = None;
+                        self.finish_and_maybe_return_to_pool();
+                        return Ok(PreReadAction::ReturnBytes(0));
+                    }
+                    Ok(PumpStatus::NeedMoreInput) => {}
+                    Err(e) => {
+                        self.abort_connection();
+                        return Err(e.into_io_error());
+                    }
+                }
+            } else if let Some(n) = self.take_decoded_into(buf) {
                 return Ok(PreReadAction::ReturnBytes(n));
             }
+
+            let has_decompressor = self.decompressor.is_some();
             match &mut self.body_state {
                 StreamBodyState::Empty | StreamBodyState::Finished => {
+                    if let Some(p) = self.decompressor.as_mut() {
+                        p.mark_eof();
+                        continue;
+                    }
                     return Ok(PreReadAction::ReturnBytes(0));
                 }
                 StreamBodyState::ContentLength { remaining } => {
                     if *remaining == 0 {
-                        self.finish_and_maybe_return_to_pool();
+                        self.finish_raw_framing();
+                        if has_decompressor {
+                            continue;
+                        }
                         return Ok(PreReadAction::ReturnBytes(0));
                     }
                     let Some(conn) = self.conn.as_mut() else {
-                        self.abort_connection();
-                        return Err(IoError::new(
-                            IoErrorKind::NotConnected,
-                            "HTTP レスポンス接続が失われました",
-                        ));
+                        return Err(self.lost_connection_err());
                     };
                     let max_take = usize::try_from(*remaining).unwrap_or(usize::MAX);
                     if !conn.read_buf.is_empty() {
-                        let copied = Self::copy_from_read_buf(&mut conn.read_buf, buf, max_take);
-                        *remaining = remaining.saturating_sub(copied as u64);
+                        let moved = if let Some(p) = self.decompressor.as_mut() {
+                            let take = conn.read_buf.len().min(max_take);
+                            if let Some(slice) = conn.read_buf.get(..take) {
+                                p.push_input(slice);
+                            }
+                            conn.read_buf.drain(..take);
+                            take
+                        } else {
+                            Self::copy_from_read_buf(&mut conn.read_buf, buf, max_take)
+                        };
+                        *remaining = remaining.saturating_sub(moved as u64);
                         if *remaining == 0 {
-                            self.finish_and_maybe_return_to_pool();
+                            self.finish_raw_framing();
                         }
-                        return Ok(PreReadAction::ReturnBytes(copied));
+                        if !has_decompressor {
+                            return Ok(PreReadAction::ReturnBytes(moved));
+                        }
+                    } else if has_decompressor {
+                        return Ok(PreReadAction::NeedBufferedRead(max_take.min(4096)));
+                    } else {
+                        return Ok(PreReadAction::NeedContentLengthRead(buf.len().min(max_take)));
                     }
-                    return Ok(PreReadAction::NeedContentLengthRead(buf.len().min(max_take)));
                 }
                 StreamBodyState::Chunked { decoder } => {
                     let Some(conn) = self.conn.as_mut() else {
-                        self.abort_connection();
-                        return Err(IoError::new(
-                            IoErrorKind::NotConnected,
-                            "HTTP レスポンス接続が失われました",
-                        ));
+                        return Err(self.lost_connection_err());
                     };
                     match decoder.feed(&mut conn.read_buf, &mut self.decoded_buf, &self.http1_options)
                     {
-                        Ok(ChunkStep::Finished) => self.finish_and_maybe_return_to_pool(),
-                        Ok(ChunkStep::Progress) => {}
-                        Ok(ChunkStep::NeedMoreData) => return Ok(PreReadAction::NeedChunkRead),
+                        Ok(ChunkStep::Finished) => {
+                            self.flush_decoded_to_decompressor();
+                            self.finish_raw_framing();
+                        }
+                        Ok(ChunkStep::Progress) => {
+                            self.flush_decoded_to_decompressor();
+                        }
+                        Ok(ChunkStep::NeedMoreData) => {
+                            return Ok(PreReadAction::NeedBufferedRead(4096));
+                        }
                         Err(e) => {
                             self.abort_connection();
                             return Err(IoError::from(e));
@@ -252,14 +339,26 @@ impl HttpResponseStream {
                 }
                 StreamBodyState::UntilEof => {
                     let Some(conn) = self.conn.as_mut() else {
-                        self.finish_and_maybe_return_to_pool();
+                        self.finish_raw_framing();
+                        if has_decompressor {
+                            continue;
+                        }
                         return Ok(PreReadAction::ReturnBytes(0));
                     };
                     if !conn.read_buf.is_empty() {
-                        let copied = Self::copy_from_read_buf(&mut conn.read_buf, buf, buf.len());
-                        return Ok(PreReadAction::ReturnBytes(copied));
+                        if let Some(p) = self.decompressor.as_mut() {
+                            p.push_input(&conn.read_buf);
+                            conn.read_buf.clear();
+                        } else {
+                            let copied =
+                                Self::copy_from_read_buf(&mut conn.read_buf, buf, buf.len());
+                            return Ok(PreReadAction::ReturnBytes(copied));
+                        }
+                    } else if has_decompressor {
+                        return Ok(PreReadAction::NeedBufferedRead(4096));
+                    } else {
+                        return Ok(PreReadAction::NeedEofRead);
                     }
-                    return Ok(PreReadAction::NeedEofRead);
                 }
             }
         }
@@ -290,19 +389,29 @@ impl HttpResponseStream {
         }
     }
 
-    fn finish_chunk_socket_read(&mut self, temp: &[u8], res: IoResult<usize>) -> IoResult<()> {
+    fn finish_buffered_socket_read(&mut self, temp: &[u8], res: IoResult<usize>) -> IoResult<()> {
         match res {
-            Ok(0) => {
-                let err = match &self.body_state {
-                    StreamBodyState::Chunked { decoder } => IoError::from(decoder.eof_error()),
-                    _ => IoError::new(
+            Ok(0) => match &self.body_state {
+                StreamBodyState::UntilEof => {
+                    self.body_state = StreamBodyState::Empty;
+                    if let Some(p) = self.decompressor.as_mut() {
+                        p.mark_eof();
+                    }
+                    Ok(())
+                }
+                StreamBodyState::Chunked { decoder } => {
+                    let err = IoError::from(decoder.eof_error());
+                    self.abort_connection();
+                    Err(err)
+                }
+                _ => {
+                    self.abort_connection();
+                    Err(IoError::new(
                         IoErrorKind::UnexpectedEof,
-                        "チャンクデータの途中で接続が切断されました",
-                    ),
-                };
-                self.abort_connection();
-                Err(err)
-            }
+                        "Content-Length 分のボディ受信完了前に接続が切断されました",
+                    ))
+                }
+            },
             Ok(n) => {
                 let Some(received) = temp.get(..n) else {
                     self.abort_connection();
@@ -355,29 +464,20 @@ impl HttpResponseStream {
                         (Some(conn), Some(target)) => {
                             conn.stream.read_with_token_async(target, token).await
                         }
-                        _ => {
-                            self.abort_connection();
-                            return Err(IoError::new(
-                                IoErrorKind::NotConnected,
-                                "HTTP レスポンス接続が失われました",
-                            ));
-                        }
+                        _ => return Err(self.lost_connection_err()),
                     };
                     return self.finish_content_length_read(res);
                 }
-                PreReadAction::NeedChunkRead => {
+                PreReadAction::NeedBufferedRead(limit) => {
                     let mut temp = [0u8; 4096];
-                    let res = match self.conn.as_mut() {
-                        Some(conn) => conn.stream.read_with_token_async(&mut temp, token).await,
-                        None => {
-                            self.abort_connection();
-                            return Err(IoError::new(
-                                IoErrorKind::NotConnected,
-                                "HTTP レスポンス接続が失われました",
-                            ));
+                    let cap = limit.clamp(1, temp.len());
+                    let res = match (self.conn.as_mut(), temp.get_mut(..cap)) {
+                        (Some(conn), Some(target)) => {
+                            conn.stream.read_with_token_async(target, token).await
                         }
+                        _ => return Err(self.lost_connection_err()),
                     };
-                    self.finish_chunk_socket_read(&temp, res)?;
+                    self.finish_buffered_socket_read(&temp, res)?;
                 }
                 PreReadAction::NeedEofRead => {
                     let res = match self.conn.as_mut() {
@@ -402,29 +502,18 @@ impl Read for HttpResponseStream {
                 PreReadAction::NeedContentLengthRead(to_read) => {
                     let res = match (self.conn.as_mut(), buf.get_mut(..to_read)) {
                         (Some(conn), Some(target)) => conn.stream.read(target),
-                        _ => {
-                            self.abort_connection();
-                            return Err(IoError::new(
-                                IoErrorKind::NotConnected,
-                                "HTTP レスポンス接続が失われました",
-                            ));
-                        }
+                        _ => return Err(self.lost_connection_err()),
                     };
                     return self.finish_content_length_read(res);
                 }
-                PreReadAction::NeedChunkRead => {
+                PreReadAction::NeedBufferedRead(limit) => {
                     let mut temp = [0u8; 4096];
-                    let res = match self.conn.as_mut() {
-                        Some(conn) => conn.stream.read(&mut temp),
-                        None => {
-                            self.abort_connection();
-                            return Err(IoError::new(
-                                IoErrorKind::NotConnected,
-                                "HTTP レスポンス接続が失われました",
-                            ));
-                        }
+                    let cap = limit.clamp(1, temp.len());
+                    let res = match (self.conn.as_mut(), temp.get_mut(..cap)) {
+                        (Some(conn), Some(target)) => conn.stream.read(target),
+                        _ => return Err(self.lost_connection_err()),
                     };
-                    self.finish_chunk_socket_read(&temp, res)?;
+                    self.finish_buffered_socket_read(&temp, res)?;
                 }
                 PreReadAction::NeedEofRead => {
                     let res = match self.conn.as_mut() {
@@ -449,6 +538,34 @@ impl AsyncRead for HttpResponseStream {
 }
 
 impl HttpClient {
+    fn build_response_stream(
+        &self,
+        method: HttpMethod,
+        mut head: HttpResponseHead,
+        conn: ActiveConnection,
+        key: PoolKey,
+        want_keep_alive: bool,
+    ) -> HttpResult<HttpResponseStream> {
+        let decompressor = self.inner.decoders.prepare_pipeline(
+            self.inner.auto_decompress,
+            method,
+            head.status_code,
+            &mut head.headers,
+            self.inner.http1_options.max_response_body_bytes,
+        )?;
+        Ok(HttpResponseStream::from_connection(
+            head,
+            conn,
+            PoolContext {
+                client: Arc::clone(&self.inner),
+                key,
+                want_keep_alive,
+            },
+            self.inner.http1_options,
+            decompressor,
+        ))
+    }
+
     /// リクエストを同期送信し、レスポンスヘッダ受信直後の `HttpResponseStream` を返します。
     pub fn send_streaming(&self, mut request: HttpRequestMessage) -> HttpResult<HttpResponseStream> {
         self.apply_default_headers(&mut request);
@@ -469,16 +586,13 @@ impl HttpClient {
                     continue;
                 }
                 RedirectAction::Return => {
-                    return Ok(HttpResponseStream::from_connection(
+                    return self.build_response_stream(
+                        request.method(),
                         head,
                         conn,
-                        PoolContext {
-                            client: Arc::clone(&self.inner),
-                            key,
-                            want_keep_alive,
-                        },
-                        self.inner.http1_options,
-                    ));
+                        key,
+                        want_keep_alive,
+                    );
                 }
             }
         }
@@ -529,16 +643,13 @@ impl HttpClient {
                     continue;
                 }
                 RedirectAction::Return => {
-                    return Ok(HttpResponseStream::from_connection(
+                    return self.build_response_stream(
+                        request.method(),
                         head,
                         conn,
-                        PoolContext {
-                            client: Arc::clone(&self.inner),
-                            key,
-                            want_keep_alive,
-                        },
-                        self.inner.http1_options,
-                    ));
+                        key,
+                        want_keep_alive,
+                    );
                 }
             }
         }
@@ -571,58 +682,6 @@ impl HttpClient {
         let stream = self.send_streaming_with_token_async(req, token).await?;
         stream.ensure_success_status_code()?;
         Ok(stream)
-    }
-
-    pub(super) fn send_head_hop_sync(
-        &self,
-        request: &HttpRequestMessage,
-        deadline_micros: Option<u64>,
-    ) -> HttpResult<(HttpResponseHead, ActiveConnection, PoolKey, bool)> {
-        let key = PoolKey::from_uri(request.uri())?;
-        let want_keep_alive =
-            self.inner.keep_alive && request.headers().keep_alive(request.version());
-
-        if let Some(mut pooled) = self.inner.checkout_connection(&key) {
-            let rw_timeout = remaining_timeout(deadline_micros)?;
-            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
-                match write_request(&mut pooled.stream, request, want_keep_alive) {
-                    Ok(()) => {
-                        match read_response_head(
-                            &mut pooled.stream,
-                            &mut pooled.read_buf,
-                            request.method(),
-                            &self.inner.http1_options,
-                        ) {
-                            Ok(head) => return Ok((head, pooled, key, want_keep_alive)),
-                            Err(err)
-                                if pooled.read_buf.is_empty()
-                                    && should_retry_after_read_error(&err)
-                                    && request
-                                        .stream_content()
-                                        .is_none_or(StreamContent::can_open) => {}
-                            Err(err) => return Err(err),
-                        }
-                    }
-                    Err(err)
-                        if !err.is_timeout()
-                            && !err.is_canceled()
-                            && request
-                                .stream_content()
-                                .is_none_or(StreamContent::can_open) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
-
-        let mut fresh = self.inner.open_connection_sync(&key, deadline_micros)?;
-        write_request(&mut fresh.stream, request, want_keep_alive)?;
-        let head = read_response_head(
-            &mut fresh.stream,
-            &mut fresh.read_buf,
-            request.method(),
-            &self.inner.http1_options,
-        )?;
-        Ok((head, fresh, key, want_keep_alive))
     }
 
     pub(super) async fn send_head_hop_with_token_async(

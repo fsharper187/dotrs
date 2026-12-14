@@ -1,9 +1,12 @@
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::time::Duration;
+use dotrs_core::System::IO::IoResult;
 use dotrs_pal::Mutex;
 
 use super::HttpClient;
 use super::pool::ConnectionPool;
+use crate::http::decoder::{ContentDecoder, DecoderRegistry};
 use crate::http::http1::Http1Options;
 use crate::http::{HttpError, HttpHeaders, HttpResult};
 #[cfg(feature = "tls")]
@@ -31,6 +34,8 @@ pub(super) struct ClientInner {
     #[cfg(feature = "tls")]
     pub(super) tls_config: TlsClientConfig,
     pub(super) http1_options: Http1Options,
+    pub(super) decoders: DecoderRegistry,
+    pub(super) auto_decompress: bool,
     pub(super) pool: Mutex<ConnectionPool>,
 }
 
@@ -50,6 +55,8 @@ pub struct HttpClientBuilder {
     #[cfg(feature = "tls")]
     tls_config: TlsClientConfig,
     http1_options: Http1Options,
+    decoders: DecoderRegistry,
+    auto_decompress: bool,
 }
 
 impl Default for HttpClientBuilder {
@@ -76,6 +83,8 @@ impl HttpClientBuilder {
             #[cfg(feature = "tls")]
             tls_config: TlsClientConfig::new(),
             http1_options: Http1Options::new(),
+            decoders: DecoderRegistry::new(),
+            auto_decompress: true,
         }
     }
 
@@ -195,6 +204,25 @@ impl HttpClientBuilder {
         self
     }
 
+    /// 指定した `Content-Encoding` 名（例: `"gzip"`, `"zstd"`）用の展開デコーダファクトリを登録します。
+    pub fn register_content_decoder<F>(
+        mut self,
+        encoding: &str,
+        factory: F,
+    ) -> HttpResult<Self>
+    where
+        F: Fn() -> IoResult<Box<dyn ContentDecoder>> + Send + Sync + 'static,
+    {
+        self.decoders.register(encoding, factory)?;
+        Ok(self)
+    }
+
+    /// レスポンス `Content-Encoding` の自動展開および `Accept-Encoding` 自動付与を制御します（既定: `true`）。
+    pub const fn auto_decompress(mut self, enabled: bool) -> Self {
+        self.auto_decompress = enabled;
+        self
+    }
+
     /// 設定を確定して `HttpClient` インスタンスを生成します。
     pub fn build(self) -> HttpClient {
         HttpClient {
@@ -212,6 +240,8 @@ impl HttpClientBuilder {
                 #[cfg(feature = "tls")]
                 tls_config: self.tls_config,
                 http1_options: self.http1_options,
+                decoders: self.decoders,
+                auto_decompress: self.auto_decompress,
                 pool: Mutex::new(ConnectionPool::new()),
             }),
         }

@@ -33,9 +33,10 @@ pub mod System {
                 write_request_async, write_response_head, write_response_head_async,
             };
             pub use crate::http::{
-                BodyFraming, HeaderValues, HttpContent, HttpError, HttpHeaders, HttpMethod,
-                HttpRequestHead, HttpRequestMessage, HttpResponseHead, HttpResponseMessage,
-                HttpResult, HttpStatusCode, HttpVersion, StreamContent,
+                BodyFraming, ContentDecoder, ContentDecoderFactory, HeaderValues, HttpContent,
+                HttpError, HttpHeaders, HttpMethod, HttpRequestHead, HttpRequestMessage,
+                HttpResponseHead, HttpResponseMessage, HttpResult, HttpStatusCode, HttpVersion,
+                MultipartFormDataContent, StreamContent,
             };
         }
 

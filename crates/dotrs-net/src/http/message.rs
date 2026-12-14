@@ -200,6 +200,11 @@ impl StreamContent {
         Ok(self)
     }
 
+    pub(super) fn with_validated_content_type(mut self, content_type: String) -> Self {
+        self.content_type = Some(content_type);
+        self
+    }
+
     pub fn content_type(&self) -> Option<&str> {
         self.content_type.as_deref()
     }
@@ -306,6 +311,15 @@ impl HttpRequestMessage {
         self
     }
 
+    /// `multipart/form-data` ボディを設定します（ストリームパートを含む場合は `StreamContent`、含まない場合は `HttpContent` として設定）。
+    pub fn with_multipart(self, multipart: super::MultipartFormDataContent) -> HttpResult<Self> {
+        if multipart.has_stream_parts() {
+            Ok(self.with_stream_content(multipart.into_stream_content()))
+        } else {
+            Ok(self.with_content(multipart.into_http_content()?))
+        }
+    }
+
     #[cfg(feature = "json")]
     pub fn with_json<T: JsonSerialize + ?Sized>(self, value: &T) -> HttpResult<Self> {
         Ok(self.with_content(HttpContent::from_json(value)?))
@@ -397,6 +411,11 @@ impl HttpResponseMessage {
             headers: head.headers,
             content,
         }
+    }
+
+    pub(crate) fn replace_body(&mut self, body: Vec<u8>) {
+        let content_type = self.headers.content_type().map(String::from);
+        self.content = HttpContent::from_raw_parts(body, content_type);
     }
 
     pub const fn version(&self) -> HttpVersion {

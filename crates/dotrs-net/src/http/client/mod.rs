@@ -15,12 +15,17 @@ use dotrs_async::CancellationToken;
 use dotrs_core::System::Text::Json::{JsonDeserialize, JsonSerialize};
 
 use builder::ClientInner;
-use pool::{CancellableHttpStream, duration_to_micros};
+use pool::{
+    ActiveConnection, CancellableHttpStream, PoolKey, duration_to_micros, remaining_timeout,
+    should_retry_after_read_error,
+};
 
-use super::http1::{read_body_from_head_async, read_body_from_head_sync};
+use super::http1::{
+    read_body_from_head_async, read_body_from_head_sync, read_response_head, write_request,
+};
 use super::{
-    HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseMessage,
-    HttpResult, HttpStatusCode,
+    HttpContent, HttpError, HttpHeaders, HttpMethod, HttpRequestMessage, HttpResponseHead,
+    HttpResponseMessage, HttpResult, HttpStatusCode, StreamContent,
 };
 use crate::uri::Uri;
 
@@ -51,6 +56,7 @@ impl fmt::Debug for HttpClient {
             .field("base_address", &self.inner.base_address)
             .field("timeout", &self.inner.timeout)
             .field("keep_alive", &self.inner.keep_alive)
+            .field("auto_decompress", &self.inner.auto_decompress)
             .field("idle_connections", &self.idle_connection_count())
             .finish()
     }
@@ -122,7 +128,7 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let response = self.send_hop_sync(&request, deadline)?;
+            let mut response = self.send_hop_sync(&request, deadline)?;
             match self.prepare_redirect_head(
                 &mut request,
                 response.status_code(),
@@ -130,7 +136,10 @@ impl HttpClient {
                 &mut redirects,
             )? {
                 RedirectAction::Follow => continue,
-                RedirectAction::Return => return Ok(response),
+                RedirectAction::Return => {
+                    self.maybe_decompress_response(request.method(), &mut response)?;
+                    return Ok(response);
+                }
             }
         }
     }
@@ -279,7 +288,7 @@ impl HttpClient {
         let mut redirects = 0usize;
 
         loop {
-            let response = self
+            let mut response = self
                 .send_hop_with_token_async(&request, deadline, token)
                 .await?;
             match self.prepare_redirect_head(
@@ -289,7 +298,10 @@ impl HttpClient {
                 &mut redirects,
             )? {
                 RedirectAction::Follow => continue,
-                RedirectAction::Return => return Ok(response),
+                RedirectAction::Return => {
+                    self.maybe_decompress_response(request.method(), &mut response)?;
+                    return Ok(response);
+                }
             }
         }
     }
@@ -482,20 +494,96 @@ impl HttpClient {
     }
 
     pub(super) fn apply_default_headers(&self, request: &mut HttpRequestMessage) {
-        if self.inner.default_headers.is_empty() {
-            return;
-        }
-        let mut merged =
-            HttpHeaders::with_capacity(self.inner.default_headers.len() + request.headers().len());
-        for (k, v) in self.inner.default_headers.iter() {
-            if !request.headers().contains(k) {
+        if !self.inner.default_headers.is_empty() {
+            let mut merged = HttpHeaders::with_capacity(
+                self.inner.default_headers.len() + request.headers().len(),
+            );
+            for (k, v) in self.inner.default_headers.iter() {
+                if !request.headers().contains(k) {
+                    let _ = merged.try_add(k, v);
+                }
+            }
+            for (k, v) in request.headers().iter() {
                 let _ = merged.try_add(k, v);
             }
+            *request.headers_mut() = merged;
         }
-        for (k, v) in request.headers().iter() {
-            let _ = merged.try_add(k, v);
+        self.inner
+            .decoders
+            .apply_accept_encoding(self.inner.auto_decompress, request.headers_mut());
+    }
+
+    fn maybe_decompress_response(
+        &self,
+        request_method: HttpMethod,
+        response: &mut HttpResponseMessage,
+    ) -> HttpResult<()> {
+        let status = response.status_code();
+        let Some(mut pipeline) = self.inner.decoders.prepare_pipeline(
+            self.inner.auto_decompress,
+            request_method,
+            status,
+            response.headers_mut(),
+            self.inner.http1_options.max_response_body_bytes,
+        )?
+        else {
+            return Ok(());
+        };
+        let decoded = pipeline.decode_all(response.bytes())?;
+        response.replace_body(decoded);
+        Ok(())
+    }
+
+    fn send_head_hop_sync(
+        &self,
+        request: &HttpRequestMessage,
+        deadline_micros: Option<u64>,
+    ) -> HttpResult<(HttpResponseHead, ActiveConnection, PoolKey, bool)> {
+        let key = PoolKey::from_uri(request.uri())?;
+        let want_keep_alive =
+            self.inner.keep_alive && request.headers().keep_alive(request.version());
+
+        if let Some(mut pooled) = self.inner.checkout_connection(&key) {
+            let rw_timeout = remaining_timeout(deadline_micros)?;
+            if pooled.stream.apply_rw_timeout(rw_timeout).is_ok() {
+                match write_request(&mut pooled.stream, request, want_keep_alive) {
+                    Ok(()) => {
+                        match read_response_head(
+                            &mut pooled.stream,
+                            &mut pooled.read_buf,
+                            request.method(),
+                            &self.inner.http1_options,
+                        ) {
+                            Ok(head) => return Ok((head, pooled, key, want_keep_alive)),
+                            Err(err)
+                                if pooled.read_buf.is_empty()
+                                    && should_retry_after_read_error(&err)
+                                    && request
+                                        .stream_content()
+                                        .is_none_or(StreamContent::can_open) => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    Err(err)
+                        if !err.is_timeout()
+                            && !err.is_canceled()
+                            && request
+                                .stream_content()
+                                .is_none_or(StreamContent::can_open) => {}
+                    Err(err) => return Err(err),
+                }
+            }
         }
-        *request.headers_mut() = merged;
+
+        let mut fresh = self.inner.open_connection_sync(&key, deadline_micros)?;
+        write_request(&mut fresh.stream, request, want_keep_alive)?;
+        let head = read_response_head(
+            &mut fresh.stream,
+            &mut fresh.read_buf,
+            request.method(),
+            &self.inner.http1_options,
+        )?;
+        Ok((head, fresh, key, want_keep_alive))
     }
 
     fn send_hop_sync(
