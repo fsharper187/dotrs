@@ -177,7 +177,7 @@ impl HttpClientBuilder {
 
     /// HTTPS 通信で使用する TLS クライアント設定を指定します。
     #[cfg(feature = "tls")]
-    pub const fn tls_config(mut self, config: TlsClientConfig) -> Self {
+    pub fn tls_config(mut self, config: TlsClientConfig) -> Self {
         self.tls_config = config;
         self
     }
@@ -185,7 +185,7 @@ impl HttpClientBuilder {
     /// 自己署名証明書などの未信頼サーバー証明書を許可するかどうかを設定します（テスト・開発用）。
     #[cfg(feature = "tls")]
     pub const fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
-        self.tls_config = self.tls_config.danger_accept_invalid_certs(accept);
+        self.tls_config.set_verify_certificates(!accept);
         self
     }
 

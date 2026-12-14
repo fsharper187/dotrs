@@ -9,23 +9,31 @@ pub(super) const SECBUFFER_TOKEN: u32 = 2;
 pub(super) const SECBUFFER_EXTRA: u32 = 5;
 pub(super) const SECBUFFER_STREAM_TRAILER: u32 = 6;
 pub(super) const SECBUFFER_STREAM_HEADER: u32 = 7;
+pub(super) const SECBUFFER_APPLICATION_PROTOCOLS: u32 = 18;
 
 pub(super) const SECPKG_CRED_INBOUND: u32 = 0x0000_0001;
 pub(super) const SECPKG_CRED_OUTBOUND: u32 = 0x0000_0002;
 pub(super) const SECURITY_NATIVE_DREP: u32 = 0x0000_0010;
 
 pub(super) const SECPKG_ATTR_STREAM_SIZES: u32 = 4;
+pub(super) const SECPKG_ATTR_APPLICATION_PROTOCOL: u32 = 35;
+pub(super) const SECPKG_ATTR_REMOTE_CERT_CONTEXT: u32 = 83;
 pub(super) const SECPKG_ATTR_CONNECTION_INFO: u32 = 90;
+
+pub(super) const PROTO_NEGO_STATUS_SUCCESS: u32 = 1;
+pub(super) const PROTO_NEGO_EXT_ALPN: u32 = 2;
 
 const ISC_REQ_REPLAY_DETECT: u32 = 0x0000_0004;
 const ISC_REQ_SEQUENCE_DETECT: u32 = 0x0000_0008;
 const ISC_REQ_CONFIDENTIALITY: u32 = 0x0000_0010;
+const ISC_REQ_USE_SUPPLIED_CREDS: u32 = 0x0000_0080;
 const ISC_REQ_ALLOCATE_MEMORY: u32 = 0x0000_0100;
 const ISC_REQ_STREAM: u32 = 0x0000_8000;
 
 pub(super) const ISC_FLAGS: u32 = ISC_REQ_SEQUENCE_DETECT
     | ISC_REQ_REPLAY_DETECT
     | ISC_REQ_CONFIDENTIALITY
+    | ISC_REQ_USE_SUPPLIED_CREDS
     | ISC_REQ_ALLOCATE_MEMORY
     | ISC_REQ_STREAM;
 
@@ -34,6 +42,7 @@ const ASC_REQ_SEQUENCE_DETECT: u32 = 0x0000_0008;
 const ASC_REQ_CONFIDENTIALITY: u32 = 0x0000_0010;
 const ASC_REQ_ALLOCATE_MEMORY: u32 = 0x0000_0100;
 const ASC_REQ_STREAM: u32 = 0x0000_8000;
+pub(super) const ASC_REQ_MUTUAL_AUTH: u32 = 0x0000_0002;
 
 pub(super) const ASC_FLAGS: u32 = ASC_REQ_SEQUENCE_DETECT
     | ASC_REQ_REPLAY_DETECT
@@ -45,11 +54,24 @@ pub(super) const SCHANNEL_CRED_VERSION: u32 = 4;
 pub(super) const SCH_CRED_NO_SERVERNAME_CHECK: u32 = 0x0000_0004;
 pub(super) const SCH_CRED_MANUAL_CRED_VALIDATION: u32 = 0x0000_0008;
 pub(super) const SCH_CRED_NO_DEFAULT_CREDS: u32 = 0x0000_0010;
+pub(super) const SCH_CRED_USE_SUPPLIED_CREDS: u32 = 0x0000_0010;
 pub(super) const SCH_CRED_AUTO_CRED_VALIDATION: u32 = 0x0000_0020;
 pub(super) const SCH_USE_STRONG_CRYPTO: u32 = 0x0040_0000;
 
 pub(super) const SCHANNEL_SHUTDOWN: u32 = 1;
-pub(super) const SEC_E_NO_CREDENTIALS: SecurityStatus = 0x8009_030Eu32 as i32;
+pub(super) const SEC_I_INCOMPLETE_CREDENTIALS: SecurityStatus = 0x0009_0320;
+
+pub(super) const AUTHTYPE_CLIENT: u32 = 1;
+pub(super) const AUTHTYPE_SERVER: u32 = 2;
+pub(super) const CERT_CHAIN_POLICY_SSL: *const c_char = 4usize as *const c_char;
+pub(super) const CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL: u32 = 0x0000_0004;
+pub(super) const USAGE_MATCH_TYPE_AND: u32 = 0;
+
+pub(super) const CERT_E_EXPIRED: u32 = 0x800B_0101;
+pub(super) const CERT_E_UNTRUSTEDROOT: u32 = 0x800B_0109;
+pub(super) const CERT_E_CHAINING: u32 = 0x800B_010A;
+pub(super) const CERT_E_CN_NO_MATCH: u32 = 0x800B_010F;
+pub(super) const CERT_E_INVALID_NAME: u32 = 0x800B_0114;
 
 pub(super) const X509_ASN_ENCODING: u32 = 0x0000_0001;
 pub(super) const PKCS_7_ASN_ENCODING: u32 = 0x0001_0000;
@@ -223,6 +245,85 @@ pub(super) struct SecPkgContext_ConnectionInfo {
     pub(super) dwHashStrength: u32,
     pub(super) aiExch: u32,
     pub(super) dwExchStrength: u32,
+}
+
+#[repr(C)]
+pub(super) struct SecPkgContext_ApplicationProtocol {
+    pub(super) ProtoNegoStatus: u32,
+    pub(super) ProtoNegoExt: u32,
+    pub(super) ProtocolIdSize: u8,
+    pub(super) ProtocolId: [u8; 255],
+}
+
+impl Default for SecPkgContext_ApplicationProtocol {
+    fn default() -> Self {
+        Self {
+            ProtoNegoStatus: 0,
+            ProtoNegoExt: 0,
+            ProtocolIdSize: 0,
+            ProtocolId: [0u8; 255],
+        }
+    }
+}
+
+#[repr(C)]
+pub(super) struct CERT_ENHKEY_USAGE {
+    pub(super) cUsageIdentifier: u32,
+    pub(super) rgpszUsageIdentifier: *mut *mut c_char,
+}
+
+#[repr(C)]
+pub(super) struct CERT_USAGE_MATCH {
+    pub(super) dwType: u32,
+    pub(super) Usage: CERT_ENHKEY_USAGE,
+}
+
+#[repr(C)]
+pub(super) struct CERT_CHAIN_PARA {
+    pub(super) cbSize: u32,
+    pub(super) RequestedUsage: CERT_USAGE_MATCH,
+}
+
+#[repr(C)]
+pub(super) struct CERT_CHAIN_ENGINE_CONFIG {
+    pub(super) cbSize: u32,
+    pub(super) hRestrictedRoot: *mut c_void,
+    pub(super) hRestrictedTrust: *mut c_void,
+    pub(super) hRestrictedOther: *mut c_void,
+    pub(super) cAdditionalStore: u32,
+    pub(super) rghAdditionalStore: *mut *mut c_void,
+    pub(super) dwFlags: u32,
+    pub(super) dwUrlRetrievalTimeout: u32,
+    pub(super) MaximumCachedCertificates: u32,
+    pub(super) CycleDetectionModulus: u32,
+    pub(super) hExclusiveRoot: *mut c_void,
+    pub(super) hExclusiveTrustedPeople: *mut c_void,
+    pub(super) dwExclusiveFlags: u32,
+}
+
+#[repr(C)]
+pub(super) struct SSL_EXTRA_CERT_CHAIN_POLICY_PARA {
+    pub(super) cbSize: u32,
+    pub(super) dwAuthType: u32,
+    pub(super) fdwChecks: u32,
+    pub(super) pwszServerName: *mut u16,
+}
+
+#[repr(C)]
+pub(super) struct CERT_CHAIN_POLICY_PARA {
+    pub(super) cbSize: u32,
+    pub(super) dwFlags: u32,
+    pub(super) pvExtraPolicyPara: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct CERT_CHAIN_POLICY_STATUS {
+    pub(super) cbSize: u32,
+    pub(super) dwError: u32,
+    pub(super) lChainIndex: i32,
+    pub(super) lElementIndex: i32,
+    pub(super) pvExtraPolicyStatus: *mut c_void,
 }
 
 #[repr(C)]
@@ -443,6 +544,32 @@ unsafe extern "system" {
     ) -> *mut c_void;
 
     pub(super) fn CertCloseStore(hCertStore: *mut c_void, dwFlags: u32) -> i32;
+    pub(super) fn CertDuplicateStore(hCertStore: *mut c_void) -> *mut c_void;
+
+    pub(super) fn CertCreateCertificateChainEngine(
+        pConfig: *const CERT_CHAIN_ENGINE_CONFIG,
+        phChainEngine: *mut *mut c_void,
+    ) -> i32;
+    pub(super) fn CertFreeCertificateChainEngine(hChainEngine: *mut c_void);
+
+    pub(super) fn CertGetCertificateChain(
+        hChainEngine: *mut c_void,
+        pCertContext: *const c_void,
+        pTime: *const c_void,
+        hAdditionalStore: *mut c_void,
+        pChainPara: *const CERT_CHAIN_PARA,
+        dwFlags: u32,
+        pvReserved: *mut c_void,
+        ppChainContext: *mut *const c_void,
+    ) -> i32;
+    pub(super) fn CertFreeCertificateChain(pChainContext: *const c_void);
+
+    pub(super) fn CertVerifyCertificateChainPolicy(
+        pszPolicyOID: *const c_char,
+        pChainContext: *const c_void,
+        pPolicyPara: *const CERT_CHAIN_POLICY_PARA,
+        pPolicyStatus: *mut CERT_CHAIN_POLICY_STATUS,
+    ) -> i32;
 
     pub(super) fn CertAddEncodedCertificateToStore(
         hCertStore: *mut c_void,

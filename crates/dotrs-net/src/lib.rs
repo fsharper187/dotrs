@@ -40,7 +40,8 @@ pub mod System {
         #[cfg(feature = "tls")]
         pub mod Security {
             pub use crate::tls::{
-                SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig, TlsStream,
+                ClientAuthPolicy, SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig,
+                TlsStream,
             };
         }
 

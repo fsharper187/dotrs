@@ -1,8 +1,11 @@
 use crate::tls::{
-    SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN, SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED,
-    SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SecurityStatus,
+    SEC_E_APPLICATION_PROTOCOL_MISMATCH, SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN,
+    SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_NO_CREDENTIALS, SEC_E_UNTRUSTED_ROOT,
+    SEC_E_WRONG_PRINCIPAL, SecurityStatus,
 };
-use core::ffi::{c_char, c_int, c_long, c_void};
+use alloc::vec::Vec;
+use core::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_void};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const EIO: u32 = 5;
 pub(super) const EINVAL: u32 = 22;
@@ -17,6 +20,14 @@ pub(super) const TLS1_2_VERSION: c_long = 0x0303;
 pub(super) const TLS1_3_VERSION: c_long = 0x0304;
 pub(super) const SSL_VERIFY_NONE: c_int = 0x00;
 pub(super) const SSL_VERIFY_PEER: c_int = 0x01;
+pub(super) const SSL_VERIFY_FAIL_IF_NO_PEER_CERT: c_int = 0x02;
+
+pub(super) const SSL_TLSEXT_ERR_OK: c_int = 0;
+pub(super) const SSL_TLSEXT_ERR_ALERT_FATAL: c_int = 2;
+
+pub(super) const ERR_LIB_X509: u32 = 11;
+pub(super) const ERR_LIB_SSL: u32 = 20;
+pub(super) const X509_R_CERT_ALREADY_IN_HASH_TABLE: u32 = 101;
 
 pub(super) const SSL_ERROR_WANT_READ: c_int = 2;
 pub(super) const SSL_ERROR_WANT_WRITE: c_int = 3;
@@ -117,22 +128,38 @@ pub(super) struct OpenSslStack {
     _private: [u8; 0],
 }
 
+#[repr(C)]
+pub(super) struct X509Store {
+    _private: [u8; 0],
+}
+
 pub(super) type VerifyCallback = Option<unsafe extern "C" fn(c_int, *mut c_void) -> c_int>;
 pub(super) type PemPasswordCb =
     Option<unsafe extern "C" fn(*mut c_char, c_int, c_int, *mut c_void) -> c_int>;
+pub(super) type AlpnSelectCb = Option<
+    unsafe extern "C" fn(
+        *mut Ssl,
+        *mut *const c_uchar,
+        *mut c_uchar,
+        *const c_uchar,
+        c_uint,
+        *mut c_void,
+    ) -> c_int,
+>;
 
 pub(super) mod ffi {
     use super::{
-        Asn1Integer, Asn1Time, Bio, BioMethod, EvpMd, EvpPkey, EvpPkeyCtx, OpenSslStack,
-        PemPasswordCb, Pkcs12, Ssl, SslCtx, SslMethod, VerifyCallback, X509, X509Extension,
-        X509Name, X509VerifyParam,
+        AlpnSelectCb, Asn1Integer, Asn1Time, Bio, BioMethod, EvpMd, EvpPkey, EvpPkeyCtx,
+        OpenSslStack, PemPasswordCb, Pkcs12, Ssl, SslCtx, SslMethod, VerifyCallback, X509,
+        X509Extension, X509Name, X509Store, X509VerifyParam,
     };
-    use core::ffi::{c_char, c_int, c_long, c_uchar, c_void};
+    use core::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 
     #[link(name = "ssl")]
     #[link(name = "crypto")]
     unsafe extern "C" {
         pub fn ERR_clear_error();
+        pub fn ERR_peek_error() -> c_ulong;
 
         pub fn EVP_PKEY_CTX_new_id(id: c_int, e: *mut c_void) -> *mut EvpPkeyCtx;
         pub fn EVP_PKEY_CTX_free(ctx: *mut EvpPkeyCtx);
@@ -245,6 +272,15 @@ pub(super) mod ffi {
         ) -> c_long;
         pub fn SSL_CTX_set_default_verify_paths(ctx: *mut SslCtx) -> c_int;
         pub fn SSL_CTX_set_verify(ctx: *mut SslCtx, mode: c_int, callback: VerifyCallback);
+        pub fn SSL_CTX_get_cert_store(ctx: *const SslCtx) -> *mut X509Store;
+        pub fn X509_STORE_add_cert(store: *mut X509Store, x: *mut X509) -> c_int;
+        pub fn SSL_CTX_add_client_CA(ctx: *mut SslCtx, cacert: *mut X509) -> c_int;
+        pub fn SSL_CTX_set_alpn_protos(
+            ctx: *mut SslCtx,
+            protos: *const c_uchar,
+            protos_len: c_uint,
+        ) -> c_int;
+        pub fn SSL_CTX_set_alpn_select_cb(ctx: *mut SslCtx, cb: AlpnSelectCb, arg: *mut c_void);
         pub fn SSL_CTX_use_certificate(ctx: *mut SslCtx, x: *mut X509) -> c_int;
         pub fn SSL_CTX_use_PrivateKey(ctx: *mut SslCtx, pkey: *mut EvpPkey) -> c_int;
         pub fn SSL_CTX_check_private_key(ctx: *const SslCtx) -> c_int;
@@ -262,6 +298,12 @@ pub(super) mod ffi {
         pub fn SSL_get_error(s: *const Ssl, ret_code: c_int) -> c_int;
         pub fn SSL_version(ssl: *const Ssl) -> c_int;
         pub fn SSL_get_verify_result(ssl: *const Ssl) -> c_long;
+        pub fn SSL_get1_peer_certificate(ssl: *const Ssl) -> *mut X509;
+        pub fn SSL_get0_alpn_selected(
+            ssl: *const Ssl,
+            data: *mut *const c_uchar,
+            len: *mut c_uint,
+        );
         pub fn SSL_get0_param(ssl: *mut Ssl) -> *mut X509VerifyParam;
         pub fn SSL_set1_host(s: *mut Ssl, hostname: *const c_char) -> c_int;
         pub fn X509_VERIFY_PARAM_set1_ip_asc(
@@ -277,6 +319,69 @@ pub(super) fn clear_openssl_errors() {
     }
 }
 
+pub(super) struct AlpnServerState {
+    pub(super) wire: Vec<u8>,
+    pub(super) rejected: AtomicBool,
+}
+
+fn next_alpn_proto<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (&len_byte, after_len) = rest.split_first()?;
+    let len = usize::from(len_byte);
+    if len == 0 {
+        return None;
+    }
+    let proto = after_len.get(..len)?;
+    *rest = after_len.get(len..)?;
+    Some(proto)
+}
+
+fn parse_alpn_wire_list(mut wire: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut items = Vec::new();
+    while !wire.is_empty() {
+        let proto = next_alpn_proto(&mut wire)?;
+        items.push(proto);
+    }
+    Some(items)
+}
+
+pub(super) unsafe extern "C" fn alpn_select_callback(
+    _ssl: *mut Ssl,
+    out: *mut *const c_uchar,
+    outlen: *mut c_uchar,
+    in_ptr: *const c_uchar,
+    inlen: c_uint,
+    arg: *mut c_void,
+) -> c_int {
+    if arg.is_null() || out.is_null() || outlen.is_null() || in_ptr.is_null() || inlen == 0 {
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    let state = unsafe { &*(arg as *const AlpnServerState) };
+    let client_wire = unsafe { core::slice::from_raw_parts(in_ptr, inlen as usize) };
+    let Some(client_list) = parse_alpn_wire_list(client_wire) else {
+        state.rejected.store(true, Ordering::Release);
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    };
+    let Some(server_list) = parse_alpn_wire_list(&state.wire) else {
+        state.rejected.store(true, Ordering::Release);
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    };
+    for srv_proto in server_list {
+        for &cli_proto in &client_list {
+            if srv_proto == cli_proto
+                && let Ok(len_u8) = u8::try_from(cli_proto.len())
+            {
+                unsafe {
+                    *out = cli_proto.as_ptr();
+                    *outlen = len_u8;
+                }
+                return SSL_TLSEXT_ERR_OK;
+            }
+        }
+    }
+    state.rejected.store(true, Ordering::Release);
+    SSL_TLSEXT_ERR_ALERT_FATAL
+}
+
 pub(super) fn map_openssl_error(
     ssl: *const Ssl,
     verify_certs: bool,
@@ -287,6 +392,7 @@ pub(super) fn map_openssl_error(
     } else {
         unsafe { ffi::SSL_get_verify_result(ssl) }
     };
+    let peek = unsafe { ffi::ERR_peek_error() };
     clear_openssl_errors();
 
     if verify_certs && verify_res != X509_V_OK {
@@ -301,6 +407,21 @@ pub(super) fn map_openssl_error(
             | X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE => SEC_E_ISSUING_CA_UNTRUSTED,
             _ => SEC_E_CERT_UNKNOWN,
         };
+    }
+
+    if peek != 0 && (peek & 0x8000_0000) == 0 {
+        let lib = ((peek >> 23) & 0xFF) as u32;
+        let reason = (peek & 0x7F_FFFF) as u32;
+        if lib == ERR_LIB_SSL {
+            return match reason {
+                199 | 1116 => SEC_E_NO_CREDENTIALS,
+                134 | 1048 => SEC_E_UNTRUSTED_ROOT,
+                1045 => SEC_E_CERT_EXPIRED,
+                1042..=1044 | 1046 | 1049 => SEC_E_CERT_UNKNOWN,
+                235 | 1120 => SEC_E_APPLICATION_PROTOCOL_MISMATCH,
+                _ => SEC_E_INVALID_TOKEN,
+            };
+        }
     }
 
     SEC_E_INVALID_TOKEN

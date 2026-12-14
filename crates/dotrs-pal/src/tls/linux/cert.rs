@@ -705,6 +705,30 @@ impl RootCertStore {
     pub const fn is_empty(&self) -> bool {
         self.certs.is_empty()
     }
+
+    pub fn try_clone(&self) -> Result<Self, u32> {
+        let mut cloned = Vec::with_capacity(self.certs.len());
+        for &cert in &self.certs {
+            if cert.is_null() {
+                continue;
+            }
+            if unsafe { ffi::X509_up_ref(cert) } != 1 {
+                clear_openssl_errors();
+                for ptr in cloned {
+                    unsafe {
+                        ffi::X509_free(ptr);
+                    }
+                }
+                return Err(EIO);
+            }
+            cloned.push(cert);
+        }
+        Ok(Self { certs: cloned })
+    }
+
+    pub(super) fn certs(&self) -> &[*mut X509] {
+        &self.certs
+    }
 }
 
 impl Drop for RootCertStore {

@@ -2,10 +2,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use dotrs_core::System::IO::{IoError, IoResult};
+use dotrs_core::System::IO::{IoError, IoErrorKind, IoResult};
 use dotrs_pal::tls::{
-    CertificateContext, SP_PROT_TLS1_2_CLIENT, SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT,
-    SP_PROT_TLS1_3_SERVER,
+    CertificateContext, PalClientAuth, RootCertStore, SP_PROT_TLS1_2_CLIENT,
+    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER,
 };
 
 /// ネゴシエート対象または確立済みの TLS プロトコルバージョン（.NET の `SslProtocols` に相当）
@@ -111,11 +111,104 @@ impl TlsCertificate {
     }
 }
 
+/// TLS サーバーにおけるクライアント証明書要求・検証ポリシー
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClientAuthPolicy {
+    /// クライアント証明書を要求しません（既定）。
+    #[default]
+    None,
+    /// クライアント証明書を任意で受け入れます（提示された場合は検証し、未提示でも許可）。
+    Optional,
+    /// 有効なクライアント証明書の提示を必須とします（mTLS）。
+    Required,
+}
+
+impl ClientAuthPolicy {
+    pub(super) const fn to_pal(self) -> PalClientAuth {
+        match self {
+            Self::None => PalClientAuth::None,
+            Self::Optional => PalClientAuth::Optional,
+            Self::Required => PalClientAuth::Required,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SharedRootStore(Arc<RootCertStore>);
+
+impl fmt::Debug for SharedRootStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RootCertStore")
+            .field("count", &self.0.len())
+            .finish()
+    }
+}
+
+impl SharedRootStore {
+    pub(super) fn as_inner(&self) -> &RootCertStore {
+        &self.0
+    }
+
+    fn append_pem(slot: &mut Option<Self>, pem: &str) -> IoResult<()> {
+        if let Some(existing) = slot {
+            if let Some(mut_store) = Arc::get_mut(&mut existing.0) {
+                mut_store.add_pem(pem).map_err(IoError::from_os_error)?;
+            } else {
+                let mut cloned = existing.0.try_clone().map_err(IoError::from_os_error)?;
+                cloned.add_pem(pem).map_err(IoError::from_os_error)?;
+                existing.0 = Arc::new(cloned);
+            }
+            return Ok(());
+        }
+        let mut store = RootCertStore::new().map_err(IoError::from_os_error)?;
+        store.add_pem(pem).map_err(IoError::from_os_error)?;
+        *slot = Some(Self(Arc::new(store)));
+        Ok(())
+    }
+}
+
+fn encode_alpn_wire(protocols: &[&str]) -> IoResult<Vec<u8>> {
+    let mut total_len = 0usize;
+    for &proto in protocols {
+        let len = proto.len();
+        if len == 0 || len > 255 {
+            return Err(IoError::new(
+                IoErrorKind::InvalidInput,
+                "ALPN プロトコル名は 1〜255 バイトで指定してください",
+            ));
+        }
+        total_len = total_len
+            .checked_add(1 + len)
+            .filter(|&n| n <= usize::from(u16::MAX))
+            .ok_or_else(|| {
+                IoError::new(
+                    IoErrorKind::InvalidInput,
+                    "ALPN プロトコルリストの合計長が上限を超えています",
+                )
+            })?;
+    }
+    let mut wire = Vec::with_capacity(total_len);
+    for &proto in protocols {
+        let len_u8 = u8::try_from(proto.len()).map_err(|_| {
+            IoError::new(
+                IoErrorKind::InvalidInput,
+                "ALPN プロトコル名は 1〜255 バイトで指定してください",
+            )
+        })?;
+        wire.push(len_u8);
+        wire.extend_from_slice(proto.as_bytes());
+    }
+    Ok(wire)
+}
+
 /// TLS クライアント接続時の設定（.NET の `SslClientAuthenticationOptions` に相当）
 #[derive(Clone, Debug)]
 pub struct TlsClientConfig {
     pub(super) verify_certificates: bool,
     pub(super) protocols: SslProtocols,
+    pub(super) client_certificate: Option<TlsCertificate>,
+    pub(super) custom_roots: Option<SharedRootStore>,
+    pub(super) alpn_wire: Vec<u8>,
 }
 
 impl Default for TlsClientConfig {
@@ -130,6 +223,9 @@ impl TlsClientConfig {
         Self {
             verify_certificates: true,
             protocols: SslProtocols::SystemDefault,
+            client_certificate: None,
+            custom_roots: None,
+            alpn_wire: Vec::new(),
         }
     }
 
@@ -139,10 +235,32 @@ impl TlsClientConfig {
         self
     }
 
+    pub(crate) const fn set_verify_certificates(&mut self, verify: bool) {
+        self.verify_certificates = verify;
+    }
+
     /// 使用する TLS プロトコルバージョンを指定します。
     pub const fn with_protocols(mut self, protocols: SslProtocols) -> Self {
         self.protocols = protocols;
         self
+    }
+
+    /// mTLS 接続時にサーバーへ提示するクライアント証明書を設定します。
+    pub fn with_client_certificate(mut self, cert: TlsCertificate) -> Self {
+        self.client_certificate = Some(cert);
+        self
+    }
+
+    /// システムルート証明書に加えて信頼するカスタムルート CA 証明書（PEM 形式）を追加します。
+    pub fn add_root_certificate_pem(mut self, cert_pem: &str) -> IoResult<Self> {
+        SharedRootStore::append_pem(&mut self.custom_roots, cert_pem)?;
+        Ok(self)
+    }
+
+    /// ALPN（Application-Layer Protocol Negotiation）で提示するプロトコル一覧を設定します。
+    pub fn with_alpn_protocols(mut self, protocols: &[&str]) -> IoResult<Self> {
+        self.alpn_wire = encode_alpn_wire(protocols)?;
+        Ok(self)
     }
 }
 
@@ -151,6 +269,9 @@ impl TlsClientConfig {
 pub struct TlsServerConfig {
     pub(super) certificate: TlsCertificate,
     pub(super) protocols: SslProtocols,
+    pub(super) client_auth: ClientAuthPolicy,
+    pub(super) client_cas: Option<SharedRootStore>,
+    pub(super) alpn_wire: Vec<u8>,
 }
 
 impl TlsServerConfig {
@@ -159,6 +280,9 @@ impl TlsServerConfig {
         Self {
             certificate,
             protocols: SslProtocols::SystemDefault,
+            client_auth: ClientAuthPolicy::None,
+            client_cas: None,
+            alpn_wire: Vec::new(),
         }
     }
 
@@ -184,5 +308,23 @@ impl TlsServerConfig {
     pub const fn with_protocols(mut self, protocols: SslProtocols) -> Self {
         self.protocols = protocols;
         self
+    }
+
+    /// クライアント証明書の要求・検証ポリシー（mTLS）を設定します。
+    pub const fn with_client_auth(mut self, policy: ClientAuthPolicy) -> Self {
+        self.client_auth = policy;
+        self
+    }
+
+    /// mTLS 時にクライアント証明書を検証する信頼ルート CA 証明書（PEM 形式）を追加します。
+    pub fn add_client_ca_pem(mut self, ca_cert_pem: &str) -> IoResult<Self> {
+        SharedRootStore::append_pem(&mut self.client_cas, ca_cert_pem)?;
+        Ok(self)
+    }
+
+    /// サーバーが ALPN 交渉で受け入れるプロトコル一覧（優先順）を設定します。
+    pub fn with_alpn_protocols(mut self, protocols: &[&str]) -> IoResult<Self> {
+        self.alpn_wire = encode_alpn_wire(protocols)?;
+        Ok(self)
     }
 }

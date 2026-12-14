@@ -8,7 +8,7 @@ use dotrs_core::System::Console;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoErrorKind, IoResult, Read, Write};
 use dotrs_crypto::System::Security::Cryptography::{P256SigningKey, encode_pem};
 use dotrs_net::System::Net::Security::{
-    SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig, TlsStream,
+    ClientAuthPolicy, SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig, TlsStream,
 };
 use dotrs_net::System::Net::Sockets::{TcpListener, TcpStream};
 
@@ -414,5 +414,279 @@ pub fn run() {
             && mismatch_pkcs8_err
             && mismatch_sec1_nopub_err,
         "System::Net::Security::TlsCertificate (異常系: 誤パスワード・破損/暗号化PEM・別鍵ペア拒否)",
+    );
+
+    run_step12_05_tests();
+}
+
+fn verify_custom_sync(
+    server_cfg: &Arc<TlsServerConfig>,
+    client_cfg: &TlsClientConfig,
+    server_name: &str,
+) -> (IoResult<(Option<String>, bool)>, IoResult<(Option<String>, bool)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener bind 失敗");
+    let addr = listener.local_addr().expect("local_addr 取得失敗");
+    let srv_cfg = Arc::clone(server_cfg);
+    let srv_res = Arc::new(dotrs_pal::Mutex::new(None));
+    let srv_res_inner = Arc::clone(&srv_res);
+    let srv = dotrs_pal::spawn_thread(move || {
+        let (tcp, _) = listener.accept().expect("accept 失敗");
+        let res = match TlsStream::accept(tcp, &srv_cfg) {
+            Ok(mut tls_srv) => {
+                let alpn = tls_srv.negotiated_alpn_str().map(String::from);
+                let peer_ok = tls_srv.peer_certificate_present();
+                let mut req = [0u8; 4];
+                let io_res = tls_srv
+                    .read_exact(&mut req)
+                    .and_then(|()| {
+                        if &req != b"PING" {
+                            return Err(dotrs_core::System::IO::IoError::new(
+                                IoErrorKind::InvalidData,
+                                "PING 不一致",
+                            ));
+                        }
+                        tls_srv.write_all(b"PONG")?;
+                        tls_srv.flush()?;
+                        tls_srv.shutdown_tls()
+                    });
+                io_res.map(|()| (alpn, peer_ok))
+            }
+            Err(e) => Err(e),
+        };
+        *srv_res_inner.lock() = Some(res);
+    })
+    .expect("スレッド起動失敗");
+
+    let tcp_cli = TcpStream::connect(addr).expect("TCP 接続失敗");
+    let cli_res = match TlsStream::connect_with_config(tcp_cli, server_name, client_cfg) {
+        Ok(mut tls_cli) => {
+            let alpn = tls_cli.negotiated_alpn_str().map(String::from);
+            let peer_ok = tls_cli.peer_certificate_present();
+            let io_res = tls_cli.write_all(b"PING").and_then(|()| {
+                tls_cli.flush()?;
+                let mut resp = [0u8; 4];
+                tls_cli.read_exact(&mut resp)?;
+                if &resp != b"PONG" {
+                    return Err(dotrs_core::System::IO::IoError::new(
+                        IoErrorKind::InvalidData,
+                        "PONG 不一致",
+                    ));
+                }
+                let _ = tls_cli.shutdown_tls();
+                Ok(())
+            });
+            io_res.map(|()| (alpn, peer_ok))
+        }
+        Err(e) => Err(e),
+    };
+    let _ = srv.join();
+    let srv_final = srv_res.lock().take().expect("サーバー結果未設定");
+    (srv_final, cli_res)
+}
+
+fn run_step12_05_tests() {
+    // 7. カスタム信頼ルート CA ＋ ホスト名検証 (danger_accept_invalid_certs 不使用)
+    let srv_cert = TlsCertificate::create_self_signed("CN=localhost")
+        .expect("サーバー証明書生成失敗");
+    let srv_pem = srv_cert.to_cert_pem().expect("to_cert_pem 失敗");
+    let srv_cfg_root = Arc::new(TlsServerConfig::from_certificate(srv_cert));
+    let cli_cfg_root = TlsClientConfig::new()
+        .add_root_certificate_pem(&srv_pem)
+        .expect("add_root_certificate_pem 失敗");
+
+    let (srv_ok_res, cli_ok_res) = verify_custom_sync(&srv_cfg_root, &cli_cfg_root, "localhost");
+    let (srv_wrong_res, cli_wrong_res) =
+        verify_custom_sync(&srv_cfg_root, &cli_cfg_root, "wrong.example");
+    let _ = srv_wrong_res;
+    check(
+        srv_ok_res == Ok((None, false))
+            && cli_ok_res == Ok((None, true))
+            && cli_wrong_res
+                .as_ref()
+                .is_err_and(|e| e.kind() == IoErrorKind::AuthenticationFailed),
+        "System::Net::Security::TlsClientConfig (カスタムルートCA検証・ホスト名一致成功/不一致拒否)",
+    );
+
+    // 8. mTLS (相互 TLS: Required 成功 / 未提示拒否 / 別証明書拒否 / Optional 未提示許可)
+    let cli_cert = TlsCertificate::create_self_signed("CN=dotrs-client")
+        .expect("クライアント証明書生成失敗");
+    let cli_pem = cli_cert.to_cert_pem().expect("クライアント PEM 取得失敗");
+    let bogus_cli_cert = TlsCertificate::create_self_signed("CN=bogus-client")
+        .expect("無関係クライアント証明書生成失敗");
+
+    let mtls_req_srv = Arc::new(
+        TlsServerConfig::clone(&srv_cfg_root)
+            .with_client_auth(ClientAuthPolicy::Required)
+            .add_client_ca_pem(&cli_pem)
+            .expect("add_client_ca_pem 失敗"),
+    );
+    let mtls_valid_cli = cli_cfg_root.clone().with_client_certificate(cli_cert);
+    let (mtls_srv_ok, mtls_cli_ok) = verify_custom_sync(&mtls_req_srv, &mtls_valid_cli, "localhost");
+
+    let (nocert_srv_res, nocert_cli_res) =
+        verify_custom_sync(&mtls_req_srv, &cli_cfg_root, "localhost");
+    let mtls_bogus_cli = cli_cfg_root
+        .clone()
+        .with_client_certificate(bogus_cli_cert);
+    let (bogus_srv_res, bogus_cli_res) =
+        verify_custom_sync(&mtls_req_srv, &mtls_bogus_cli, "localhost");
+
+    let mtls_opt_srv = Arc::new(
+        TlsServerConfig::clone(&srv_cfg_root)
+            .with_client_auth(ClientAuthPolicy::Optional)
+            .add_client_ca_pem(&cli_pem)
+            .expect("Optional add_client_ca_pem 失敗"),
+    );
+    let (opt_srv_ok, opt_cli_ok) = verify_custom_sync(&mtls_opt_srv, &cli_cfg_root, "localhost");
+
+    let mtls_passed = mtls_srv_ok == Ok((None, true))
+        && mtls_cli_ok == Ok((None, true))
+        && nocert_srv_res
+            .as_ref()
+            .is_err_and(|e| e.kind() == IoErrorKind::AuthenticationFailed)
+        && nocert_cli_res.is_err()
+        && bogus_srv_res
+            .as_ref()
+            .is_err_and(|e| e.kind() == IoErrorKind::AuthenticationFailed)
+        && bogus_cli_res.is_err()
+        && opt_srv_ok == Ok((None, false))
+        && opt_cli_ok == Ok((None, true));
+    if !mtls_passed {
+        Console::write_line(&format!(
+            "DIAG mTLS: srv_ok={mtls_srv_ok:?}, cli_ok={mtls_cli_ok:?}, nocert_srv={nocert_srv_res:?}, nocert_cli={nocert_cli_res:?}, bogus_srv={bogus_srv_res:?}, bogus_cli={bogus_cli_res:?}, opt_srv={opt_srv_ok:?}, opt_cli={opt_cli_ok:?}"
+        ));
+    }
+    check(
+        mtls_passed,
+        "System::Net::Security::ClientAuthPolicy (mTLS Required 成功/未提示・不正証明書拒否 / Optional)",
+    );
+
+    // 9. ALPN ネゴシエーション (サーバー優先順選択・第2候補フォールバック・入力バリデーション)
+    let empty_alpn_err = TlsClientConfig::new()
+        .with_alpn_protocols(&[""])
+        .err()
+        .map(|e| e.kind())
+        == Some(IoErrorKind::InvalidInput)
+        && TlsServerConfig::clone(&srv_cfg_root)
+            .with_alpn_protocols(&[""])
+            .err()
+            .map(|e| e.kind())
+            == Some(IoErrorKind::InvalidInput);
+    let long_256 = "a".repeat(256);
+    let long_255 = "b".repeat(255);
+    let len_validation_ok = TlsClientConfig::new()
+        .with_alpn_protocols(&[&long_256])
+        .err()
+        .map(|e| e.kind())
+        == Some(IoErrorKind::InvalidInput)
+        && TlsServerConfig::clone(&srv_cfg_root)
+            .with_alpn_protocols(&[&long_256])
+            .err()
+            .map(|e| e.kind())
+            == Some(IoErrorKind::InvalidInput)
+        && TlsClientConfig::new().with_alpn_protocols(&[&long_255]).is_ok();
+
+    let srv_alpn_h2 = Arc::new(
+        TlsServerConfig::clone(&srv_cfg_root)
+            .with_alpn_protocols(&["h2", "http/1.1"])
+            .expect("サーバー ALPN 設定失敗"),
+    );
+    let cli_alpn_both = cli_cfg_root
+        .clone()
+        .with_alpn_protocols(&["http/1.1", "h2"])
+        .expect("クライアント ALPN 設定失敗");
+    let (alpn_srv_1, alpn_cli_1) = verify_custom_sync(&srv_alpn_h2, &cli_alpn_both, "localhost");
+
+    let srv_alpn_h1 = Arc::new(
+        TlsServerConfig::clone(&srv_cfg_root)
+            .with_alpn_protocols(&["http/1.1"])
+            .expect("サーバー ALPN h1 設定失敗"),
+    );
+    let cli_alpn_h2_first = cli_cfg_root
+        .clone()
+        .with_alpn_protocols(&["h2", "http/1.1"])
+        .expect("クライアント ALPN h2 設定失敗");
+    let (alpn_srv_2, alpn_cli_2) =
+        verify_custom_sync(&srv_alpn_h1, &cli_alpn_h2_first, "localhost");
+
+    check(
+        empty_alpn_err
+            && len_validation_ok
+            && alpn_srv_1 == Ok((Some(String::from("h2")), false))
+            && alpn_cli_1 == Ok((Some(String::from("h2")), true))
+            && alpn_srv_2 == Ok((Some(String::from("http/1.1")), false))
+            && alpn_cli_2 == Ok((Some(String::from("http/1.1")), true)),
+        "System::Net::Security::TlsStream (ALPN サーバー優先交渉・バリデーション)",
+    );
+
+    // 10. 非同期 accept_async / connect_with_config_async における mTLS + カスタムルート + ALPN 同時動作
+    let async_srv_cfg = Arc::new(
+        (*mtls_req_srv)
+            .clone()
+            .with_alpn_protocols(&["h2", "http/1.1"])
+            .expect("非同期 mTLS+ALPN サーバー設定失敗"),
+    );
+    let async_cli_cfg = mtls_valid_cli
+        .with_alpn_protocols(&["http/1.1", "h2"])
+        .expect("非同期 mTLS+ALPN クライアント設定失敗");
+
+    let async_combined_ok = dotrs_async::block_on(async {
+        let Ok(listener) = TcpListener::bind_async("127.0.0.1:0").await else {
+            return false;
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return false;
+        };
+        let srv_cfg_task = Arc::clone(&async_srv_cfg);
+        let server_task = dotrs_async::Task::run(move || -> bool {
+            dotrs_async::block_on(async move {
+                let Ok((tcp, _)) = listener.accept_async().await else {
+                    return false;
+                };
+                let Ok(mut tls_srv) = TlsStream::accept_async(tcp, &srv_cfg_task).await else {
+                    return false;
+                };
+                if tls_srv.negotiated_alpn() != Some(b"h2")
+                    || tls_srv.negotiated_alpn_str() != Some("h2")
+                    || !tls_srv.peer_certificate_present()
+                {
+                    return false;
+                }
+                let mut buf = [0u8; 9];
+                if tls_srv.read_exact_async(&mut buf).await.is_err() || &buf != b"MTLS_ALPN" {
+                    return false;
+                }
+                if tls_srv.write_all_async(b"MTLS_PASS").await.is_err()
+                    || tls_srv.flush_async().await.is_err()
+                {
+                    return false;
+                }
+                let mut eof = [0u8; 4];
+                matches!(tls_srv.read_async(&mut eof).await, Ok(0))
+            })
+        });
+
+        let Ok(raw_tcp) = TcpStream::connect_async(addr).await else {
+            return false;
+        };
+        let Ok(mut tls_cli) =
+            TlsStream::connect_with_config_async(raw_tcp, "localhost", &async_cli_cfg).await
+        else {
+            return false;
+        };
+        let alpn_ok = tls_cli.negotiated_alpn() == Some(b"h2")
+            && tls_cli.negotiated_alpn_str() == Some("h2")
+            && tls_cli.peer_certificate_present();
+        let io_ok = tls_cli.write_all_async(b"MTLS_ALPN").await.is_ok()
+            && tls_cli.flush_async().await.is_ok();
+        let mut ack = [0u8; 9];
+        let ack_ok = tls_cli.read_exact_async(&mut ack).await.is_ok() && &ack == b"MTLS_PASS";
+        let shut_ok = tls_cli.shutdown_tls_async().await.is_ok();
+        let srv_ok = server_task.await;
+        alpn_ok && io_ok && ack_ok && shut_ok && srv_ok
+    });
+    check(
+        async_combined_ok,
+        "System::Net::Security::TlsStream (非同期 mTLS + カスタムルートCA + ALPN 統合動作)",
     );
 }

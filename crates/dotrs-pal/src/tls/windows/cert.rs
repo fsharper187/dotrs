@@ -5,81 +5,74 @@ use super::key::{
 };
 use super::pem::{ZeroizeU16Vec, decode_pem_blocks, encode_pem_block};
 use super::{
-    CERT_CONTEXT, CERT_CREATE_SELFSIGN_NO_KEY_INFO, CERT_KEY_CONTEXT_PROP_ID,
-    CERT_KEY_PROV_INFO_PROP_ID, CERT_NCRYPT_KEY_HANDLE_PROP_ID, CERT_STORE_ADD_ALWAYS,
-    CERT_STORE_PROV_MEMORY, CERT_X500_NAME_STR, CRYPT_ALGORITHM_IDENTIFIER, CRYPT_E_BAD_ENCODE,
+    AUTHTYPE_CLIENT, AUTHTYPE_SERVER, CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL,
+    CERT_CHAIN_ENGINE_CONFIG, CERT_CHAIN_PARA, CERT_CHAIN_POLICY_PARA, CERT_CHAIN_POLICY_SSL,
+    CERT_CHAIN_POLICY_STATUS, CERT_CONTEXT, CERT_CREATE_SELFSIGN_NO_KEY_INFO, CERT_E_CHAINING,
+    CERT_E_CN_NO_MATCH, CERT_E_EXPIRED, CERT_E_INVALID_NAME, CERT_E_UNTRUSTEDROOT,
+    CERT_ENHKEY_USAGE, CERT_KEY_CONTEXT_PROP_ID, CERT_KEY_PROV_INFO_PROP_ID,
+    CERT_NCRYPT_KEY_HANDLE_PROP_ID, CERT_STORE_ADD_ALWAYS, CERT_STORE_PROV_MEMORY,
+    CERT_USAGE_MATCH, CERT_X500_NAME_STR, CRYPT_ALGORITHM_IDENTIFIER, CRYPT_E_BAD_ENCODE,
     CRYPT_E_NOT_FOUND, CRYPT_EXPORTABLE, CRYPT_KEY_PROV_INFO, CRYPTOAPI_BLOB,
-    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateSelfSignCertificate,
-    CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
-    CertGetCertificateContextProperty, CertOpenStore, CertSetCertificateContextProperty,
-    CertStrToNameW, ECDSA_P256_W, ERROR_INVALID_PARAMETER, EXPORT_PRIVATE_KEYS,
+    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateChainEngine,
+    CertCreateSelfSignCertificate, CertDuplicateCertificateContext, CertDuplicateStore,
+    CertEnumCertificatesInStore, CertFreeCertificateChain, CertFreeCertificateChainEngine,
+    CertFreeCertificateContext, CertGetCertificateChain, CertGetCertificateContextProperty,
+    CertOpenStore, CertSetCertificateContextProperty, CertStrToNameW,
+    CertVerifyCertificateChainPolicy, ECDSA_P256_W, ERROR_INVALID_PARAMETER, EXPORT_PRIVATE_KEYS,
     MS_KEY_STORAGE_PROVIDER_W, NCryptCreatePersistedKey, NTE_FAIL, PFXExportCertStoreEx,
     PFXImportCertStore, PKCS12_NO_PERSIST_KEY, PKCS12_PREFER_CNG_KSP,
-    REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY, X509_ASN_ENCODING, last_win32_error, to_wide_null,
+    REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY, SSL_EXTRA_CERT_CHAIN_POLICY_PARA, USAGE_MATCH_TYPE_AND,
+    X509_ASN_ENCODING, last_win32_error, to_wide_null,
+};
+use crate::tls::{
+    SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_UNTRUSTED_ROOT,
+    SEC_E_WRONG_PRINCIPAL, SecurityStatus,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::{c_char, c_void};
+use core::mem::size_of;
 
 const OID_ECDSA_SHA256_CSTR: &[u8] = b"1.2.840.10045.4.3.2\0";
 
-struct CertStoreGuard(*mut c_void);
+pub(super) struct CertStoreGuard(pub(super) *mut c_void);
 
 impl CertStoreGuard {
-    fn into_raw(mut self) -> *mut c_void {
-        let ptr = self.0;
-        self.0 = core::ptr::null_mut();
-        ptr
+    pub(super) fn into_raw(mut self) -> *mut c_void {
+        core::mem::replace(&mut self.0, core::ptr::null_mut())
     }
 }
 
 impl Drop for CertStoreGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe {
-                CertCloseStore(self.0, 0);
-            }
+            unsafe { CertCloseStore(self.0, 0) };
             self.0 = core::ptr::null_mut();
         }
     }
 }
 
-struct CertContextGuard(*const c_void);
+pub(super) struct CertContextGuard(pub(super) *const c_void);
 
 impl CertContextGuard {
-    fn into_raw(mut self) -> *const c_void {
-        let ptr = self.0;
-        self.0 = core::ptr::null();
-        ptr
+    pub(super) fn into_raw(mut self) -> *const c_void {
+        core::mem::replace(&mut self.0, core::ptr::null())
     }
 }
 
 impl Drop for CertContextGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe {
-                CertFreeCertificateContext(self.0);
-            }
+            unsafe { CertFreeCertificateContext(self.0) };
             self.0 = core::ptr::null();
         }
     }
 }
 
 fn open_memory_store() -> Result<CertStoreGuard, u32> {
-    let store = unsafe {
-        CertOpenStore(
-            CERT_STORE_PROV_MEMORY,
-            0,
-            0,
-            0,
-            core::ptr::null(),
-        )
-    };
-    if store.is_null() {
-        return Err(last_win32_error());
-    }
-    Ok(CertStoreGuard(store))
+    let store = unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, core::ptr::null()) };
+    if store.is_null() { Err(last_win32_error()) } else { Ok(CertStoreGuard(store)) }
 }
 
 fn cert_has_private_key_prop(cert_ptr: *const c_void) -> bool {
@@ -567,15 +560,221 @@ impl RootCertStore {
     pub const fn is_empty(&self) -> bool {
         self.count == 0
     }
+
+    pub fn try_clone(&self) -> Result<Self, u32> {
+        let store_guard = open_memory_store()?;
+        let mut count = 0usize;
+        if !self.store.is_null() {
+            let mut prev: *const c_void = core::ptr::null();
+            loop {
+                let cur = unsafe { CertEnumCertificatesInStore(self.store, prev) };
+                if cur.is_null() {
+                    break;
+                }
+                let ctx = unsafe { &*(cur as *const CERT_CONTEXT) };
+                if !ctx.pbCertEncoded.is_null() && ctx.cbCertEncoded > 0 {
+                    let ok = unsafe {
+                        CertAddEncodedCertificateToStore(
+                            store_guard.0,
+                            X509_ASN_ENCODING,
+                            ctx.pbCertEncoded,
+                            ctx.cbCertEncoded,
+                            CERT_STORE_ADD_ALWAYS,
+                            core::ptr::null_mut(),
+                        )
+                    };
+                    if ok == 0 {
+                        let err = last_win32_error();
+                        unsafe {
+                            CertFreeCertificateContext(cur);
+                        }
+                        return Err(err);
+                    }
+                    count = count.saturating_add(1);
+                }
+                prev = cur;
+            }
+        }
+        Ok(Self {
+            store: store_guard.into_raw(),
+            count,
+        })
+    }
+
+    pub(super) fn duplicate_store_handle(&self) -> Result<CertStoreGuard, u32> {
+        if self.store.is_null() {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        let dup = unsafe { CertDuplicateStore(self.store) };
+        if dup.is_null() {
+            return Err(last_win32_error());
+        }
+        Ok(CertStoreGuard(dup))
+    }
 }
 
 impl Drop for RootCertStore {
     fn drop(&mut self) {
         if !self.store.is_null() {
-            unsafe {
-                CertCloseStore(self.store, 0);
-            }
+            unsafe { CertCloseStore(self.store, 0) };
             self.store = core::ptr::null_mut();
         }
+    }
+}
+
+struct ChainEngineGuard(*mut c_void);
+
+impl Drop for ChainEngineGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CertFreeCertificateChainEngine(self.0) };
+            self.0 = core::ptr::null_mut();
+        }
+    }
+}
+
+struct CertChainGuard(*const c_void);
+
+impl Drop for CertChainGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CertFreeCertificateChain(self.0) };
+            self.0 = core::ptr::null();
+        }
+    }
+}
+
+fn map_chain_policy_error(dw_error: u32) -> SecurityStatus {
+    match dw_error {
+        CERT_E_CN_NO_MATCH | CERT_E_INVALID_NAME => SEC_E_WRONG_PRINCIPAL,
+        CERT_E_EXPIRED => SEC_E_CERT_EXPIRED,
+        CERT_E_UNTRUSTEDROOT => SEC_E_UNTRUSTED_ROOT,
+        CERT_E_CHAINING => SEC_E_ISSUING_CA_UNTRUSTED,
+        _ => SEC_E_CERT_UNKNOWN,
+    }
+}
+
+fn create_exclusive_chain_engine(root_store: *mut c_void) -> Result<ChainEngineGuard, SecurityStatus> {
+    let config = CERT_CHAIN_ENGINE_CONFIG {
+        cbSize: size_of::<CERT_CHAIN_ENGINE_CONFIG>() as u32,
+        hRestrictedRoot: core::ptr::null_mut(),
+        hRestrictedTrust: core::ptr::null_mut(),
+        hRestrictedOther: core::ptr::null_mut(),
+        cAdditionalStore: 0,
+        rghAdditionalStore: core::ptr::null_mut(),
+        dwFlags: CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL,
+        dwUrlRetrievalTimeout: 0,
+        MaximumCachedCertificates: 0,
+        CycleDetectionModulus: 0,
+        hExclusiveRoot: root_store,
+        hExclusiveTrustedPeople: core::ptr::null_mut(),
+        dwExclusiveFlags: 0,
+    };
+    let mut engine: *mut c_void = core::ptr::null_mut();
+    let ok = unsafe { CertCreateCertificateChainEngine(&config, &mut engine) };
+    if ok == 0 || engine.is_null() {
+        return Err(SEC_E_UNTRUSTED_ROOT);
+    }
+    Ok(ChainEngineGuard(engine))
+}
+
+fn verify_chain_with_engine(
+    engine: *mut c_void,
+    remote_cert: *const c_void,
+    auth_type: u32,
+    server_name_w: Option<&[u16]>,
+) -> Result<(), SecurityStatus> {
+    if remote_cert.is_null() {
+        return Err(SEC_E_UNTRUSTED_ROOT);
+    }
+    let cert_ctx = unsafe { &*(remote_cert as *const CERT_CONTEXT) };
+    let chain_para = CERT_CHAIN_PARA {
+        cbSize: size_of::<CERT_CHAIN_PARA>() as u32,
+        RequestedUsage: CERT_USAGE_MATCH {
+            dwType: USAGE_MATCH_TYPE_AND,
+            Usage: CERT_ENHKEY_USAGE {
+                cUsageIdentifier: 0,
+                rgpszUsageIdentifier: core::ptr::null_mut(),
+            },
+        },
+    };
+    let mut chain_ptr: *const c_void = core::ptr::null();
+    let ok_chain = unsafe {
+        CertGetCertificateChain(
+            engine,
+            remote_cert,
+            core::ptr::null(),
+            cert_ctx.hCertStore,
+            &chain_para,
+            CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL,
+            core::ptr::null_mut(),
+            &mut chain_ptr,
+        )
+    };
+    if ok_chain == 0 || chain_ptr.is_null() {
+        return Err(SEC_E_UNTRUSTED_ROOT);
+    }
+    let _chain_guard = CertChainGuard(chain_ptr);
+
+    let mut ssl_extra = SSL_EXTRA_CERT_CHAIN_POLICY_PARA {
+        cbSize: size_of::<SSL_EXTRA_CERT_CHAIN_POLICY_PARA>() as u32,
+        dwAuthType: auth_type,
+        fdwChecks: 0,
+        pwszServerName: server_name_w.map_or(core::ptr::null_mut(), |w| w.as_ptr() as *mut u16),
+    };
+    let policy_para = CERT_CHAIN_POLICY_PARA {
+        cbSize: size_of::<CERT_CHAIN_POLICY_PARA>() as u32,
+        dwFlags: 0,
+        pvExtraPolicyPara: (&mut ssl_extra as *mut SSL_EXTRA_CERT_CHAIN_POLICY_PARA).cast(),
+    };
+    let mut policy_status = CERT_CHAIN_POLICY_STATUS {
+        cbSize: size_of::<CERT_CHAIN_POLICY_STATUS>() as u32,
+        ..Default::default()
+    };
+    let ok_policy = unsafe {
+        CertVerifyCertificateChainPolicy(
+            CERT_CHAIN_POLICY_SSL,
+            chain_ptr,
+            &policy_para,
+            &mut policy_status,
+        )
+    };
+    if ok_policy == 0 {
+        return Err(SEC_E_CERT_UNKNOWN);
+    }
+    if policy_status.dwError != 0 {
+        return Err(map_chain_policy_error(policy_status.dwError));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_server_cert_with_roots(
+    remote_cert: *const c_void,
+    custom_store: *mut c_void,
+    server_name_w: &[u16],
+) -> Result<(), SecurityStatus> {
+    let engine = create_exclusive_chain_engine(custom_store)?;
+    match verify_chain_with_engine(engine.0, remote_cert, AUTHTYPE_SERVER, Some(server_name_w)) {
+        Ok(()) => Ok(()),
+        Err(SEC_E_UNTRUSTED_ROOT | SEC_E_ISSUING_CA_UNTRUSTED) => verify_chain_with_engine(
+            core::ptr::null_mut(),
+            remote_cert,
+            AUTHTYPE_SERVER,
+            Some(server_name_w),
+        ),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn verify_client_cert(
+    remote_cert: *const c_void,
+    client_ca_store: Option<*mut c_void>,
+) -> Result<(), SecurityStatus> {
+    match client_ca_store {
+        Some(store) => {
+            let engine = create_exclusive_chain_engine(store)?;
+            verify_chain_with_engine(engine.0, remote_cert, AUTHTYPE_CLIENT, None)
+        }
+        None => verify_chain_with_engine(core::ptr::null_mut(), remote_cert, AUTHTYPE_CLIENT, None),
     }
 }

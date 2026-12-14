@@ -1,15 +1,19 @@
 mod config;
 
-pub use config::{SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig};
+pub use config::{
+    ClientAuthPolicy, SslProtocols, TlsCertificate, TlsClientConfig, TlsServerConfig,
+};
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use dotrs_core::System::IO::{AsyncRead, AsyncWrite, IoError, IoErrorKind, IoResult, Read, Write};
 use dotrs_pal::tls::{
-    DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN,
-    SEC_E_INVALID_TOKEN, SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_MESSAGE_ALTERED, SEC_E_OUT_OF_SEQUENCE,
-    SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SecurityStatus, TlsSession,
+    DecryptStep, HandshakeStep, SEC_E_ALGORITHM_MISMATCH, SEC_E_APPLICATION_PROTOCOL_MISMATCH,
+    SEC_E_CERT_EXPIRED, SEC_E_CERT_UNKNOWN, SEC_E_ILLEGAL_MESSAGE, SEC_E_INVALID_TOKEN,
+    SEC_E_ISSUING_CA_UNTRUSTED, SEC_E_LOGON_DENIED, SEC_E_MESSAGE_ALTERED, SEC_E_NO_CREDENTIALS,
+    SEC_E_OUT_OF_SEQUENCE, SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL, SecurityStatus,
+    TlsClientSessionConfig, TlsServerSessionConfig, TlsSession,
 };
 
 use crate::System::Net::Sockets::TcpStream;
@@ -20,19 +24,48 @@ fn map_security_status(status: SecurityStatus) -> IoError {
         | SEC_E_CERT_EXPIRED
         | SEC_E_WRONG_PRINCIPAL
         | SEC_E_CERT_UNKNOWN
-        | SEC_E_ISSUING_CA_UNTRUSTED => IoError::new(
+        | SEC_E_ISSUING_CA_UNTRUSTED
+        | SEC_E_NO_CREDENTIALS
+        | SEC_E_LOGON_DENIED => IoError::new(
             IoErrorKind::AuthenticationFailed,
-            "TLS サーバー証明書の検証に失敗しました",
+            "TLS 証明書の検証または認証に失敗しました",
+        ),
+        SEC_E_APPLICATION_PROTOCOL_MISMATCH => IoError::new(
+            IoErrorKind::AuthenticationFailed,
+            "TLS ALPN アプリケーションプロトコルの交渉に失敗しました",
         ),
         SEC_E_INVALID_TOKEN
         | SEC_E_MESSAGE_ALTERED
         | SEC_E_OUT_OF_SEQUENCE
-        | SEC_E_ALGORITHM_MISMATCH => IoError::new(
+        | SEC_E_ALGORITHM_MISMATCH
+        | SEC_E_ILLEGAL_MESSAGE => IoError::new(
             IoErrorKind::InvalidData,
             "TLS プロトコルデータまたは暗号化メッセージが不正です",
         ),
         code => IoError::from_os_error(code as u32),
     }
+}
+
+fn new_client_session(config: &TlsClientConfig) -> IoResult<TlsSession> {
+    let pal_cfg = TlsClientSessionConfig {
+        verify_certs: config.verify_certificates,
+        enabled_protocols: config.protocols.to_client_flags(),
+        client_cert: config.client_certificate.as_ref().map(|c| &*c.inner),
+        custom_roots: config.custom_roots.as_ref().map(|r| r.as_inner()),
+        alpn_wire: &config.alpn_wire,
+    };
+    TlsSession::new_client_with_config(&pal_cfg).map_err(map_security_status)
+}
+
+fn new_server_session(config: &TlsServerConfig) -> IoResult<TlsSession> {
+    let pal_cfg = TlsServerSessionConfig {
+        cert: &config.certificate.inner,
+        enabled_protocols: config.protocols.to_server_flags(),
+        client_auth: config.client_auth.to_pal(),
+        client_cas: config.client_cas.as_ref().map(|r| r.as_inner()),
+        alpn_wire: &config.alpn_wire,
+    };
+    TlsSession::new_server_with_config(&pal_cfg).map_err(map_security_status)
 }
 
 fn consume_prefix(buf: &mut Vec<u8>, consumed: usize) {
@@ -76,6 +109,22 @@ impl<S> TlsStream<S> {
             .and_then(SslProtocols::from_os_flags)
     }
 
+    /// ネゴシエートされた ALPN プロトコル識別子（例: `b"h2"`, `b"http/1.1"`）を返します。
+    pub fn negotiated_alpn(&self) -> Option<&[u8]> {
+        self.session.negotiated_alpn()
+    }
+
+    /// ネゴシエートされた ALPN プロトコル識別子を UTF-8 文字列として返します。
+    pub fn negotiated_alpn_str(&self) -> Option<&str> {
+        self.negotiated_alpn()
+            .and_then(|bytes| core::str::from_utf8(bytes).ok())
+    }
+
+    /// ピアから証明書が提示され検証済みかを返します。
+    pub fn peer_certificate_present(&self) -> bool {
+        self.session.peer_certificate_present()
+    }
+
     pub const fn get_ref(&self) -> &S {
         &self.stream
     }
@@ -101,21 +150,21 @@ impl<S: Read + Write> TlsStream<S> {
         server_name: &str,
         config: &TlsClientConfig,
     ) -> IoResult<Self> {
-        let mut session = TlsSession::new_client(
-            config.verify_certificates,
-            config.protocols.to_client_flags(),
-        )
-        .map_err(map_security_status)?;
+        let mut session = new_client_session(config)?;
 
         let mut recv_buf = Vec::new();
         let mut out_token = Vec::new();
-        let initial = session
-            .step_handshake(Some(server_name), &[], &mut out_token)
-            .map_err(map_security_status)?;
+        let initial_res = session.step_handshake(Some(server_name), &[], &mut out_token);
         if !out_token.is_empty() {
-            stream.write_all(&out_token)?;
-            stream.flush()?;
+            if initial_res.is_ok() {
+                stream.write_all(&out_token)?;
+                stream.flush()?;
+            } else {
+                let _ = stream.write_all(&out_token);
+                let _ = stream.flush();
+            }
         }
+        let initial = initial_res.map_err(map_security_status)?;
         if !matches!(initial, HandshakeStep::Complete { .. }) {
             Self::drive_handshake_sync(
                 &mut stream,
@@ -138,11 +187,7 @@ impl<S: Read + Write> TlsStream<S> {
 
     /// サーバー側としてクライアントからの TLS ハンドシェイクを受け入れます（同期）。
     pub fn accept(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
-        let mut session = TlsSession::new_server(
-            &config.certificate.inner,
-            config.protocols.to_server_flags(),
-        )
-        .map_err(map_security_status)?;
+        let mut session = new_server_session(config)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_sync(&mut stream, &mut session, None, &mut recv_buf)?;
 
@@ -165,18 +210,22 @@ impl<S: Read + Write> TlsStream<S> {
     ) -> IoResult<()> {
         loop {
             let mut out_token = Vec::new();
-            let step = if recv_buf.is_empty() {
-                HandshakeStep::NeedMoreData
+            let step_res = if recv_buf.is_empty() {
+                Ok(HandshakeStep::NeedMoreData)
             } else {
-                session
-                    .step_handshake(target_name, recv_buf, &mut out_token)
-                    .map_err(map_security_status)?
+                session.step_handshake(target_name, recv_buf, &mut out_token)
             };
 
             if !out_token.is_empty() {
-                stream.write_all(&out_token)?;
-                stream.flush()?;
+                if step_res.is_ok() {
+                    stream.write_all(&out_token)?;
+                    stream.flush()?;
+                } else {
+                    let _ = stream.write_all(&out_token);
+                    let _ = stream.flush();
+                }
             }
+            let step = step_res.map_err(map_security_status)?;
 
             match step {
                 HandshakeStep::NeedMoreData => {
@@ -237,21 +286,21 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
         server_name: &str,
         config: &TlsClientConfig,
     ) -> IoResult<Self> {
-        let mut session = TlsSession::new_client(
-            config.verify_certificates,
-            config.protocols.to_client_flags(),
-        )
-        .map_err(map_security_status)?;
+        let mut session = new_client_session(config)?;
 
         let mut recv_buf = Vec::new();
         let mut out_token = Vec::new();
-        let initial = session
-            .step_handshake(Some(server_name), &[], &mut out_token)
-            .map_err(map_security_status)?;
+        let initial_res = session.step_handshake(Some(server_name), &[], &mut out_token);
         if !out_token.is_empty() {
-            stream.write_all_async(&out_token).await?;
-            stream.flush_async().await?;
+            if initial_res.is_ok() {
+                stream.write_all_async(&out_token).await?;
+                stream.flush_async().await?;
+            } else {
+                let _ = stream.write_all_async(&out_token).await;
+                let _ = stream.flush_async().await;
+            }
         }
+        let initial = initial_res.map_err(map_security_status)?;
         if !matches!(initial, HandshakeStep::Complete { .. }) {
             let owned_name = String::from(server_name);
             Self::drive_handshake_async(
@@ -276,11 +325,7 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
 
     /// サーバー側としてクライアントからの非同期 TLS ハンドシェイクを受け入れます。
     pub async fn accept_async(mut stream: S, config: &TlsServerConfig) -> IoResult<Self> {
-        let mut session = TlsSession::new_server(
-            &config.certificate.inner,
-            config.protocols.to_server_flags(),
-        )
-        .map_err(map_security_status)?;
+        let mut session = new_server_session(config)?;
         let mut recv_buf = Vec::new();
         Self::drive_handshake_async(&mut stream, &mut session, None, &mut recv_buf).await?;
 
@@ -303,18 +348,22 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
     ) -> IoResult<()> {
         loop {
             let mut out_token = Vec::new();
-            let step = if recv_buf.is_empty() {
-                HandshakeStep::NeedMoreData
+            let step_res = if recv_buf.is_empty() {
+                Ok(HandshakeStep::NeedMoreData)
             } else {
-                session
-                    .step_handshake(target_name, recv_buf, &mut out_token)
-                    .map_err(map_security_status)?
+                session.step_handshake(target_name, recv_buf, &mut out_token)
             };
 
             if !out_token.is_empty() {
-                stream.write_all_async(&out_token).await?;
-                stream.flush_async().await?;
+                if step_res.is_ok() {
+                    stream.write_all_async(&out_token).await?;
+                    stream.flush_async().await?;
+                } else {
+                    let _ = stream.write_all_async(&out_token).await;
+                    let _ = stream.flush_async().await;
+                }
             }
+            let step = step_res.map_err(map_security_status)?;
 
             match step {
                 HandshakeStep::NeedMoreData => {
