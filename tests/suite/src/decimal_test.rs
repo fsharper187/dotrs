@@ -409,4 +409,36 @@ pub fn run() {
         prelude_val == Decimal::ONE && err_reexport == DecimalParseError::InvalidFormat,
         "dotrs::System::Decimal / DecimalParseError / dotrs::prelude::Decimal 再公開",
     );
+
+    // 12. スケール付きゼロ (0.00) の trunc/floor/ceil/fract および加算スケール保持確認
+    let zero_scaled_ok = match (
+        Decimal::try_parse("0.00"),
+        Decimal::try_parse("1"),
+    ) {
+        (Some(z00), Some(one)) => {
+            let t = z00.trunc();
+            let f = z00.floor();
+            let c = z00.ceil();
+            let fr = z00.fract();
+            let sum = one.checked_add(z00);
+            t.scale() == 0
+                && t.to_string() == "0"
+                && t.to_bits() == [0, 0, 0, 0]
+                && f.scale() == 0
+                && f.to_string() == "0"
+                && f.to_bits() == [0, 0, 0, 0]
+                && c.scale() == 0
+                && c.to_string() == "0"
+                && c.to_bits() == [0, 0, 0, 0]
+                && fr.scale() == 2
+                && fr.to_string() == "0.00"
+                && fr.to_bits() == [0, 0, 0, 2 << 16]
+                && sum.is_some_and(|v| v.scale() == 2 && v.to_string() == "1.00")
+        }
+        _ => false,
+    };
+    check(
+        zero_scaled_ok,
+        "System::Decimal スケール付きゼロ (0.00) の trunc/floor/ceil/fract スケール整合",
+    );
 }

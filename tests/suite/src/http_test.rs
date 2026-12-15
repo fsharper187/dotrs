@@ -56,6 +56,12 @@ pub fn run() {
     let encoded_param = Uri::encode_component(raw_param);
     let decoded_param = Uri::decode_component(&encoded_param).expect("decode_component 失敗");
     let crlf_uri_rejected = Uri::parse("http://example.com/test\r\nEvil: 1").is_err();
+    let empty_port_slash = Uri::parse("http://example.com:/").expect("空ポート / 失敗");
+    let empty_port_no_slash = Uri::parse("http://example.com:").expect("空ポート失敗");
+    let empty_port_ipv6 = Uri::parse("http://[::1]:/").expect("空ポート IPv6 失敗");
+    let invalid_port_alpha = Uri::parse("http://example.com:abc/").err() == Some(UriError::InvalidPort);
+    let invalid_port_range = Uri::parse("http://example.com:65536/").err() == Some(UriError::InvalidPort);
+    let empty_host_colon = Uri::parse("http://:/").err() == Some(UriError::EmptyHost);
 
     check(
         uri.scheme() == "https"
@@ -76,8 +82,21 @@ pub fn run() {
             && resolved_query_url.as_str()
                 == "https://example.com:8443/login?redirect=https://other.example/home"
             && decoded_param == raw_param
-            && crlf_uri_rejected,
-        "System::Uri (正規化・IPv6・相対解決・パーセント変換・CRLF遮断)",
+            && crlf_uri_rejected
+            && empty_port_slash.as_str() == "http://example.com/"
+            && empty_port_slash.port().is_none()
+            && empty_port_slash.port_or_default() == Some(80)
+            && empty_port_no_slash.as_str() == "http://example.com/"
+            && empty_port_no_slash.port().is_none()
+            && empty_port_no_slash.port_or_default() == Some(80)
+            && empty_port_ipv6.as_str() == "http://[::1]/"
+            && empty_port_ipv6.host() == "::1"
+            && empty_port_ipv6.port().is_none()
+            && empty_port_ipv6.port_or_default() == Some(80)
+            && invalid_port_alpha
+            && invalid_port_range
+            && empty_host_colon,
+        "System::Uri (正規化・空ポートRFC3986・IPv6・相対解決・パーセント変換・CRLF遮断)",
     );
 
     // 1-2. UriBuilder / QueryParams / ws://・wss:// / file:// パス相互変換検証

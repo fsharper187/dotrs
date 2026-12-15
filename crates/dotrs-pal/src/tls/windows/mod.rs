@@ -50,7 +50,6 @@ pub(super) const ASC_FLAGS: u32 = ASC_REQ_SEQUENCE_DETECT
     | ASC_REQ_ALLOCATE_MEMORY
     | ASC_REQ_STREAM;
 
-pub(super) const SCHANNEL_CRED_VERSION: u32 = 4;
 pub(super) const SCH_CRED_NO_SERVERNAME_CHECK: u32 = 0x0000_0004;
 pub(super) const SCH_CRED_MANUAL_CRED_VALIDATION: u32 = 0x0000_0008;
 pub(super) const SCH_CRED_NO_DEFAULT_CREDS: u32 = 0x0000_0010;
@@ -202,25 +201,6 @@ pub(super) struct SecBufferDesc {
     pub(super) ulVersion: u32,
     pub(super) cBuffers: u32,
     pub(super) pBuffers: *mut SecBuffer,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-pub(super) struct SCHANNEL_CRED {
-    pub(super) dwVersion: u32,
-    pub(super) cCreds: u32,
-    pub(super) paCred: *const *const c_void,
-    pub(super) hRootStore: *mut c_void,
-    pub(super) cMappers: u32,
-    pub(super) aphMappers: *mut *mut c_void,
-    pub(super) cSupportedAlgs: u32,
-    pub(super) palgSupportedAlgs: *mut u32,
-    pub(super) grbitEnabledProtocols: u32,
-    pub(super) dwMinimumCipherStrength: u32,
-    pub(super) dwMaximumCipherStrength: u32,
-    pub(super) dwSessionLifespan: u32,
-    pub(super) dwFlags: u32,
-    pub(super) dwCredFormat: u32,
 }
 
 #[repr(C)]
@@ -748,6 +728,7 @@ pub(super) fn to_wide_null(s: &str) -> Result<Vec<u16>, u32> {
 }
 
 mod cert;
+mod cred;
 mod key;
 mod pem;
 mod session;

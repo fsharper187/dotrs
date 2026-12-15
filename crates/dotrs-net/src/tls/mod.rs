@@ -256,6 +256,30 @@ impl<S: Read + Write> TlsStream<S> {
         }
     }
 
+    fn drive_renegotiate_sync(
+        stream: &mut S,
+        session: &mut TlsSession,
+        recv_buf: &mut Vec<u8>,
+    ) -> IoResult<()> {
+        let mut out_token = Vec::new();
+        let step_res = session.begin_renegotiate(&mut out_token);
+        if !out_token.is_empty() {
+            if step_res.is_ok() {
+                stream.write_all(&out_token)?;
+                stream.flush()?;
+            } else {
+                let _ = stream.write_all(&out_token);
+                let _ = stream.flush();
+            }
+        }
+        match step_res.map_err(map_security_status)? {
+            HandshakeStep::Complete { .. } | HandshakeStep::NeedMoreData => Ok(()),
+            HandshakeStep::Continue { .. } => {
+                Self::drive_handshake_sync(stream, session, None, recv_buf)
+            }
+        }
+    }
+
     /// TLS `close_notify` アラートを送信して暗号化セッションを正常終了します。
     pub fn shutdown_tls(&mut self) -> IoResult<()> {
         if self.write_closed {
@@ -394,6 +418,30 @@ impl<S: AsyncRead + AsyncWrite> TlsStream<S> {
         }
     }
 
+    async fn drive_renegotiate_async(
+        stream: &mut S,
+        session: &mut TlsSession,
+        recv_buf: &mut Vec<u8>,
+    ) -> IoResult<()> {
+        let mut out_token = Vec::new();
+        let step_res = session.begin_renegotiate(&mut out_token);
+        if !out_token.is_empty() {
+            if step_res.is_ok() {
+                stream.write_all_async(&out_token).await?;
+                stream.flush_async().await?;
+            } else {
+                let _ = stream.write_all_async(&out_token).await;
+                let _ = stream.flush_async().await;
+            }
+        }
+        match step_res.map_err(map_security_status)? {
+            HandshakeStep::Complete { .. } | HandshakeStep::NeedMoreData => Ok(()),
+            HandshakeStep::Continue { .. } => {
+                Self::drive_handshake_async(stream, session, None, recv_buf).await
+            }
+        }
+    }
+
     /// 非同期で TLS `close_notify` アラートを送信してセッションを正常終了します。
     pub async fn shutdown_tls_async(&mut self) -> IoResult<()> {
         if self.write_closed {
@@ -450,10 +498,9 @@ impl<S: Read + Write> Read for TlsStream<S> {
                     }
                     DecryptStep::Renegotiate { consumed } => {
                         consume_prefix(&mut self.encrypted_buf, consumed);
-                        Self::drive_handshake_sync(
+                        Self::drive_renegotiate_sync(
                             &mut self.stream,
                             &mut self.session,
-                            None,
                             &mut self.encrypted_buf,
                         )?;
                         continue;
@@ -554,10 +601,9 @@ impl<S: AsyncRead + AsyncWrite> AsyncRead for TlsStream<S> {
                     }
                     DecryptStep::Renegotiate { consumed } => {
                         consume_prefix(&mut self.encrypted_buf, consumed);
-                        Self::drive_handshake_async(
+                        Self::drive_renegotiate_async(
                             &mut self.stream,
                             &mut self.session,
-                            None,
                             &mut self.encrypted_buf,
                         )
                         .await?;

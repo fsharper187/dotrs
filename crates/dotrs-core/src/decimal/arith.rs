@@ -402,23 +402,23 @@ impl Decimal {
 
     /// 厳密検査付きの加算を行います。オーバーフロー時は `None` を返します。
     pub fn checked_add(self, rhs: Self) -> Option<Self> {
-        if rhs.is_zero() {
-            return Some(if self.is_zero() { Self::ZERO } else { self });
+        let lhs_scale = self.scale();
+        let rhs_scale = rhs.scale();
+        let target_scale = lhs_scale.max(rhs_scale);
+        if self.is_zero() && rhs.is_zero() {
+            return Some(Self::from_raw(0, 0, 0, false, target_scale));
         }
-        if self.is_zero() {
+        if rhs.is_zero() && rhs_scale <= lhs_scale {
+            return Some(self);
+        }
+        if self.is_zero() && lhs_scale <= rhs_scale {
             return Some(rhs);
         }
 
-        let lhs_scale = self.scale();
-        let rhs_scale = rhs.scale();
-        let target_scale = if lhs_scale >= rhs_scale {
-            lhs_scale
-        } else {
-            rhs_scale
-        };
-
-        let lhs_u = U192::from_u128(self.mantissa_u128()).mul_pow10(target_scale - lhs_scale)?;
-        let rhs_u = U192::from_u128(rhs.mantissa_u128()).mul_pow10(target_scale - rhs_scale)?;
+        let lhs_u = U192::from_u128(self.mantissa_u128())
+            .mul_pow10(target_scale.saturating_sub(lhs_scale))?;
+        let rhs_u = U192::from_u128(rhs.mantissa_u128())
+            .mul_pow10(target_scale.saturating_sub(rhs_scale))?;
 
         let lhs_neg = self.is_negative();
         let rhs_neg = rhs.is_negative();

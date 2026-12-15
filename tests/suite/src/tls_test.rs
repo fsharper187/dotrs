@@ -213,8 +213,15 @@ pub fn run() {
     let write_ok = send_secure_message(&mut tls_client, "暗号化通信テスト_UTF8").is_ok();
 
     let mut reply = String::new();
-    let read_ok = tls_client.read_to_string(&mut reply).is_ok();
+    let read_res = tls_client.read_to_string(&mut reply);
+    let read_ok = read_res.is_ok();
     let joined = sync_srv.join();
+    if !(proto_ok && write_ok && read_ok && joined && reply == "SECURE_ACK:復号成功") {
+        Console::write_line(&format!(
+            "DIAG sync_tls: proto={:?}, write_ok={write_ok}, read_res={read_res:?}, joined={joined}, reply={reply:?}",
+            tls_client.negotiated_protocol()
+        ));
+    }
     check(
         proto_ok && write_ok && read_ok && joined && reply == "SECURE_ACK:復号成功",
         "System::Net::Security::TlsStream (同期 TLS 1.2/1.3 暗号化 Read / Write / Shutdown)",
@@ -688,5 +695,69 @@ fn run_step12_05_tests() {
     check(
         async_combined_ok,
         "System::Net::Security::TlsStream (非同期 mTLS + カスタムルートCA + ALPN 統合動作)",
+    );
+
+    // 11. SslProtocols::Tls13 明示指定における同期・非同期ループバック送受信
+    let tls13_srv_cfg = Arc::new(TlsServerConfig::clone(&srv_cfg_root).with_protocols(SslProtocols::Tls13));
+    let tls13_cli_cfg = cli_cfg_root.clone().with_protocols(SslProtocols::Tls13);
+    let (tls13_srv_sync, tls13_cli_sync) = verify_custom_sync(&tls13_srv_cfg, &tls13_cli_cfg, "localhost");
+    check(
+        tls13_srv_sync == Ok((None, false)) && tls13_cli_sync == Ok((None, true)),
+        "System::Net::Security::TlsStream (SslProtocols::Tls13 明示指定・同期ループバック)",
+    );
+
+    let async_tls13_ok = dotrs_async::block_on(async {
+        let Ok(listener) = TcpListener::bind_async("127.0.0.1:0").await else {
+            return false;
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return false;
+        };
+        let srv_cfg = Arc::clone(&tls13_srv_cfg);
+        let srv_task = dotrs_async::Task::run(move || -> bool {
+            dotrs_async::block_on(async move {
+                let Ok((tcp, _)) = listener.accept_async().await else {
+                    return false;
+                };
+                let Ok(mut tls_srv) = TlsStream::accept_async(tcp, &srv_cfg).await else {
+                    return false;
+                };
+                if tls_srv.negotiated_protocol() != Some(SslProtocols::Tls13) {
+                    return false;
+                }
+                let mut buf = [0u8; 12];
+                if tls_srv.read_exact_async(&mut buf).await.is_err() || &buf != b"TLS13_ASYNC!" {
+                    return false;
+                }
+                if tls_srv.write_all_async(b"TLS13_PONG!!").await.is_err()
+                    || tls_srv.flush_async().await.is_err()
+                {
+                    return false;
+                }
+                let _ = tls_srv.shutdown_tls_async().await;
+                let mut eof = [0u8; 4];
+                matches!(tls_srv.read_async(&mut eof).await, Ok(0))
+            })
+        });
+        let Ok(tcp) = TcpStream::connect_async(addr).await else {
+            return false;
+        };
+        let Ok(mut tls_cli) =
+            TlsStream::connect_with_config_async(tcp, "localhost", &tls13_cli_cfg).await
+        else {
+            return false;
+        };
+        let proto_ok = tls_cli.negotiated_protocol() == Some(SslProtocols::Tls13);
+        let io_ok = tls_cli.write_all_async(b"TLS13_ASYNC!").await.is_ok()
+            && tls_cli.flush_async().await.is_ok();
+        let mut ack = [0u8; 12];
+        let ack_ok = tls_cli.read_exact_async(&mut ack).await.is_ok() && &ack == b"TLS13_PONG!!";
+        let shut_ok = tls_cli.shutdown_tls_async().await.is_ok();
+        let srv_ok = srv_task.await;
+        proto_ok && io_ok && ack_ok && shut_ok && srv_ok
+    });
+    check(
+        async_tls13_ok,
+        "System::Net::Security::TlsStream (SslProtocols::Tls13 明示指定・非同期ループバック)",
     );
 }

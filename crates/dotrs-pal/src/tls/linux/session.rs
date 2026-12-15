@@ -644,7 +644,7 @@ impl TlsSession {
 
     /// 受信済み暗号化バッファから先頭の 1 TLS レコードを復号します。
     pub fn decrypt(
-        &self,
+        &mut self,
         in_data: &[u8],
         out_plaintext: &mut Vec<u8>,
     ) -> Result<DecryptStep, SecurityStatus> {
@@ -700,6 +700,14 @@ impl TlsSession {
             }
             return Err(map_openssl_error(state.ssl, self.verify_certs, ssl_err));
         }
+    }
+
+    /// ポストハンドシェイク（TLS 1.3 `NewSessionTicket` 等）または再ネゴシエーションを開始します。
+    pub fn begin_renegotiate(
+        &mut self,
+        _out_token: &mut Vec<u8>,
+    ) -> Result<HandshakeStep, SecurityStatus> {
+        Ok(HandshakeStep::Complete { consumed: 0 })
     }
 
     /// TLS `close_notify` アラートトークンを生成します。

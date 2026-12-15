@@ -2,128 +2,34 @@ use super::cert::{
     CertContextGuard, CertStoreGuard, SchannelBinding, verify_client_cert,
     verify_server_cert_with_roots,
 };
+use super::cred::{
+    acquire_schannel_credentials, build_alpn_sec_buffer, decrypt_single_record,
+    drain_out_sec_buffer, empty_sec_buffer, free_out_sec_buffer, run_renegotiate_loop,
+};
 use super::{
-    ASC_FLAGS, ASC_REQ_MUTUAL_AUTH, AcceptSecurityContext, AcquireCredentialsHandleW,
-    ApplyControlToken, CertificateContext, CompleteAuthToken, DecryptMessage,
-    DeleteSecurityContext, EncryptMessage, FreeContextBuffer, FreeCredentialsHandle, ISC_FLAGS,
+    ASC_FLAGS, ASC_REQ_MUTUAL_AUTH, AcceptSecurityContext, ApplyControlToken, CertificateContext,
+    CompleteAuthToken, DeleteSecurityContext, EncryptMessage, FreeCredentialsHandle, ISC_FLAGS,
     InitializeSecurityContextW, PROTO_NEGO_EXT_ALPN, PROTO_NEGO_STATUS_SUCCESS,
     QueryContextAttributesW, SCH_CRED_AUTO_CRED_VALIDATION, SCH_CRED_MANUAL_CRED_VALIDATION,
     SCH_CRED_NO_DEFAULT_CREDS, SCH_CRED_NO_SERVERNAME_CHECK, SCH_CRED_USE_SUPPLIED_CREDS,
-    SCH_USE_STRONG_CRYPTO, SCHANNEL_CRED, SCHANNEL_CRED_VERSION, SCHANNEL_SHUTDOWN,
-    SEC_I_INCOMPLETE_CREDENTIALS, SECBUFFER_APPLICATION_PROTOCOLS, SECBUFFER_DATA,
-    SECBUFFER_EMPTY, SECBUFFER_EXTRA,
-    SECBUFFER_STREAM_HEADER, SECBUFFER_STREAM_TRAILER, SECBUFFER_TOKEN, SECBUFFER_VERSION,
-    SECPKG_ATTR_APPLICATION_PROTOCOL, SECPKG_ATTR_CONNECTION_INFO, SECPKG_ATTR_REMOTE_CERT_CONTEXT,
-    SECPKG_ATTR_STREAM_SIZES, SECPKG_CRED_INBOUND, SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP,
-    SecBuffer, SecBufferDesc, SecHandle, SecPkgContext_ApplicationProtocol,
-    SecPkgContext_ConnectionInfo, SecPkgContext_StreamSizes, UNISP_NAME_W, to_wide_null,
+    SCH_USE_STRONG_CRYPTO, SCHANNEL_SHUTDOWN, SEC_I_INCOMPLETE_CREDENTIALS,
+    SECBUFFER_APPLICATION_PROTOCOLS, SECBUFFER_DATA, SECBUFFER_EXTRA, SECBUFFER_STREAM_HEADER,
+    SECBUFFER_STREAM_TRAILER, SECBUFFER_TOKEN, SECBUFFER_VERSION, SECPKG_ATTR_APPLICATION_PROTOCOL,
+    SECPKG_ATTR_CONNECTION_INFO, SECPKG_ATTR_REMOTE_CERT_CONTEXT, SECPKG_ATTR_STREAM_SIZES,
+    SECPKG_CRED_INBOUND, SECPKG_CRED_OUTBOUND, SECURITY_NATIVE_DREP, SecBuffer, SecBufferDesc,
+    SecHandle, SecPkgContext_ApplicationProtocol, SecPkgContext_ConnectionInfo,
+    SecPkgContext_StreamSizes, to_wide_null,
 };
 use crate::tls::{
     DecryptStep, HandshakeStep, PalClientAuth, SEC_E_INCOMPLETE_MESSAGE, SEC_E_INVALID_TOKEN,
     SEC_E_NO_CREDENTIALS, SEC_E_OK, SEC_E_UNTRUSTED_ROOT, SEC_E_WRONG_PRINCIPAL,
-    SEC_I_COMPLETE_AND_CONTINUE, SEC_I_COMPLETE_NEEDED, SEC_I_CONTEXT_EXPIRED,
-    SEC_I_CONTINUE_NEEDED, SEC_I_RENEGOTIATE, SecurityStatus, TlsClientSessionConfig, TlsRole,
-    TlsServerSessionConfig,
+    SEC_I_COMPLETE_AND_CONTINUE, SEC_I_COMPLETE_NEEDED, SEC_I_CONTINUE_NEEDED, SecurityStatus,
+    TlsClientSessionConfig, TlsRole, TlsServerSessionConfig,
 };
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
-
-const fn empty_sec_buffer() -> SecBuffer {
-    SecBuffer {
-        cbBuffer: 0,
-        BufferType: SECBUFFER_EMPTY,
-        pvBuffer: core::ptr::null_mut(),
-    }
-}
-
-fn acquire_schannel_credentials(
-    cred_use: u32,
-    cert_ptr: Option<*const c_void>,
-    enabled_protocols: u32,
-    flags: u32,
-) -> Result<SecHandle, SecurityStatus> {
-    let raw_cert = cert_ptr.unwrap_or(core::ptr::null());
-    let mut cred_data = SCHANNEL_CRED {
-        dwVersion: SCHANNEL_CRED_VERSION,
-        cCreds: u32::from(cert_ptr.is_some()),
-        paCred: if cert_ptr.is_some() {
-            &raw_cert as *const *const c_void
-        } else {
-            core::ptr::null()
-        },
-        hRootStore: core::ptr::null_mut(),
-        cMappers: 0,
-        aphMappers: core::ptr::null_mut(),
-        cSupportedAlgs: 0,
-        palgSupportedAlgs: core::ptr::null_mut(),
-        grbitEnabledProtocols: enabled_protocols,
-        dwMinimumCipherStrength: 0,
-        dwMaximumCipherStrength: 0,
-        dwSessionLifespan: 0,
-        dwFlags: flags,
-        dwCredFormat: 0,
-    };
-    let mut cred = SecHandle::invalid();
-    let mut expiry: i64 = 0;
-    let status = unsafe {
-        AcquireCredentialsHandleW(
-            core::ptr::null(),
-            UNISP_NAME_W.as_ptr(),
-            cred_use,
-            core::ptr::null_mut(),
-            &mut cred_data as *mut SCHANNEL_CRED as *mut c_void,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            &mut cred,
-            &mut expiry,
-        )
-    };
-    if status != SEC_E_OK {
-        return Err(status);
-    }
-    Ok(cred)
-}
-
-fn drain_out_sec_buffer(out_buffers: &[SecBuffer], out_token: &mut Vec<u8>) {
-    if let Some(out_buf) = out_buffers.first()
-        && !out_buf.pvBuffer.is_null()
-    {
-        if out_buf.cbBuffer > 0 {
-            let slice = unsafe {
-                core::slice::from_raw_parts(
-                    out_buf.pvBuffer as *const u8,
-                    out_buf.cbBuffer as usize,
-                )
-            };
-            out_token.extend_from_slice(slice);
-        }
-        unsafe { FreeContextBuffer(out_buf.pvBuffer) };
-    }
-}
-
-fn free_out_sec_buffer(out_buffers: &[SecBuffer]) {
-    if let Some(out_buf) = out_buffers.first()
-        && !out_buf.pvBuffer.is_null()
-    {
-        unsafe { FreeContextBuffer(out_buf.pvBuffer) };
-    }
-}
-
-fn build_alpn_sec_buffer(alpn_wire: &[u8]) -> Result<Vec<u8>, SecurityStatus> {
-    if alpn_wire.is_empty() {
-        return Ok(Vec::new());
-    }
-    let list_size = u16::try_from(alpn_wire.len()).map_err(|_| SEC_E_INVALID_TOKEN)?;
-    let ext_size = 4u32.saturating_add(2).saturating_add(u32::from(list_size));
-    let mut buf = Vec::with_capacity(10usize.saturating_add(alpn_wire.len()));
-    buf.extend_from_slice(&ext_size.to_le_bytes());
-    buf.extend_from_slice(&PROTO_NEGO_EXT_ALPN.to_le_bytes());
-    buf.extend_from_slice(&list_size.to_le_bytes());
-    buf.extend_from_slice(alpn_wire);
-    Ok(buf)
-}
 
 /// OS 標準 TLS（Windows SChannel）暗号化セッションのステートマシン（I/O 非依存）
 pub struct TlsSession {
@@ -137,6 +43,8 @@ pub struct TlsSession {
     alpn_sec_buf: Vec<u8>,
     negotiated_alpn: Option<Vec<u8>>,
     peer_cert_present: bool,
+    target_w: Option<Vec<u16>>,
+    renegotiate_token: Vec<u8>,
     _cert_binding: Option<Arc<SchannelBinding>>,
 }
 
@@ -203,6 +111,8 @@ impl TlsSession {
             alpn_sec_buf,
             negotiated_alpn: None,
             peer_cert_present: false,
+            target_w: None,
+            renegotiate_token: Vec::new(),
             _cert_binding: binding,
         })
     }
@@ -261,6 +171,8 @@ impl TlsSession {
             alpn_sec_buf,
             negotiated_alpn: None,
             peer_cert_present: false,
+            target_w: None,
+            renegotiate_token: Vec::new(),
             _cert_binding: Some(binding),
         })
     }
@@ -280,24 +192,24 @@ impl TlsSession {
             return Ok(HandshakeStep::NeedMoreData);
         }
 
-        let target_w = match target_name {
-            Some(name) => {
-                let trimmed = name
-                    .strip_prefix('[')
-                    .and_then(|s| s.strip_suffix(']'))
-                    .unwrap_or(name);
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(to_wide_null(trimmed).map_err(|_| SEC_E_INVALID_TOKEN)?)
-                }
-            }
-            None => None,
-        };
-        if self.role == TlsRole::Client && self.verify_certs && target_w.is_none() {
+        if let Some(name) = target_name {
+            let trimmed = name
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(name);
+            self.target_w = if trimmed.is_empty() {
+                None
+            } else {
+                Some(to_wide_null(trimmed).map_err(|_| SEC_E_INVALID_TOKEN)?)
+            };
+        }
+        if self.role == TlsRole::Client && self.verify_certs && self.target_w.is_none() {
             return Err(SEC_E_WRONG_PRINCIPAL);
         }
-        let target_ptr = target_w.as_ref().map_or(core::ptr::null(), |w| w.as_ptr());
+        let target_ptr = self
+            .target_w
+            .as_ref()
+            .map_or(core::ptr::null(), |w| w.as_ptr());
 
         let mut alpn_buf = if is_initial && !self.alpn_sec_buf.is_empty() {
             self.alpn_sec_buf.clone()
@@ -450,14 +362,41 @@ impl TlsSession {
                 Ok(HandshakeStep::Continue { consumed })
             }
             SEC_E_OK | SEC_I_COMPLETE_NEEDED => {
-                self.finalize_handshake(target_w.as_deref())?;
+                self.finalize_handshake()?;
                 Ok(HandshakeStep::Complete { consumed })
             }
             err => Err(err),
         }
     }
 
-    fn finalize_handshake(&mut self, target_w: Option<&[u16]>) -> Result<(), SecurityStatus> {
+    /// ポストハンドシェイク（TLS 1.3 `NewSessionTicket` 等）または再ネゴシエーションを開始します。
+    pub fn begin_renegotiate(
+        &mut self,
+        out_token: &mut Vec<u8>,
+    ) -> Result<HandshakeStep, SecurityStatus> {
+        if self.role == TlsRole::Client && self.verify_certs && self.target_w.is_none() {
+            return Err(SEC_E_WRONG_PRINCIPAL);
+        }
+        let target_ptr = self
+            .target_w
+            .as_ref()
+            .map_or(core::ptr::null(), |w| w.as_ptr());
+        let step = run_renegotiate_loop(
+            &self.cred,
+            &mut self.context,
+            self.role,
+            target_ptr,
+            self.client_auth,
+            &mut self.renegotiate_token,
+            out_token,
+        )?;
+        if matches!(step, HandshakeStep::Complete { .. }) {
+            self.finalize_handshake()?;
+        }
+        Ok(step)
+    }
+
+    fn finalize_handshake(&mut self) -> Result<(), SecurityStatus> {
         let mut sizes = SecPkgContext_StreamSizes::default();
         let q_status = unsafe {
             QueryContextAttributesW(
@@ -508,7 +447,7 @@ impl TlsSession {
                             return Err(SEC_E_UNTRUSTED_ROOT);
                         }
                         if let Some(store) = self.trust_store.as_ref() {
-                            let host_w = target_w.ok_or(SEC_E_WRONG_PRINCIPAL)?;
+                            let host_w = self.target_w.as_deref().ok_or(SEC_E_WRONG_PRINCIPAL)?;
                             verify_server_cert_with_roots(remote_guard.0, store.0, host_w)?;
                         }
                         self.peer_cert_present = true;
@@ -612,67 +551,16 @@ impl TlsSession {
 
     /// 受信済み暗号化バッファから先頭の 1 TLS レコードを復号します。
     pub fn decrypt(
-        &self,
+        &mut self,
         in_data: &[u8],
         out_plaintext: &mut Vec<u8>,
     ) -> Result<DecryptStep, SecurityStatus> {
-        if in_data.is_empty() {
-            return Ok(DecryptStep::NeedMoreData);
-        }
-
-        // DecryptMessage はインプレースで復号するため作業用コピーへ展開する
-        let mut work = in_data.to_vec();
-        let mut buffers = [
-            SecBuffer {
-                cbBuffer: work.len().min(u32::MAX as usize) as u32,
-                BufferType: SECBUFFER_DATA,
-                pvBuffer: work.as_mut_ptr() as *mut c_void,
-            },
-            empty_sec_buffer(),
-            empty_sec_buffer(),
-            empty_sec_buffer(),
-        ];
-        let mut desc = SecBufferDesc {
-            ulVersion: SECBUFFER_VERSION,
-            cBuffers: 4,
-            pBuffers: buffers.as_mut_ptr(),
-        };
-
-        let status = unsafe { DecryptMessage(&self.context, &mut desc, 0, core::ptr::null_mut()) };
-        if status == SEC_E_INCOMPLETE_MESSAGE {
-            return Ok(DecryptStep::NeedMoreData);
-        }
-
-        let mut extra_len = 0usize;
-        for buf in &buffers {
-            if buf.BufferType == SECBUFFER_EXTRA {
-                extra_len = buf.cbBuffer as usize;
-            }
-        }
-        let consumed = in_data.len().saturating_sub(extra_len);
-
-        match status {
-            SEC_E_OK => {
-                for buf in &buffers {
-                    if buf.BufferType == SECBUFFER_DATA
-                        && buf.cbBuffer > 0
-                        && !buf.pvBuffer.is_null()
-                    {
-                        let slice = unsafe {
-                            core::slice::from_raw_parts(
-                                buf.pvBuffer as *const u8,
-                                buf.cbBuffer as usize,
-                            )
-                        };
-                        out_plaintext.extend_from_slice(slice);
-                    }
-                }
-                Ok(DecryptStep::Data { consumed })
-            }
-            SEC_I_RENEGOTIATE => Ok(DecryptStep::Renegotiate { consumed }),
-            SEC_I_CONTEXT_EXPIRED => Ok(DecryptStep::Closed),
-            err => Err(err),
-        }
+        decrypt_single_record(
+            &self.context,
+            in_data,
+            out_plaintext,
+            &mut self.renegotiate_token,
+        )
     }
 
     /// TLS `close_notify` アラートトークンを生成します。

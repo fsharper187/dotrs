@@ -125,9 +125,10 @@ impl Uri {
                         None
                     } else if let Some(port_str) = after_bracket.strip_prefix(':') {
                         if port_str.is_empty() {
-                            return Err(UriError::InvalidPort);
+                            None
+                        } else {
+                            Some(port_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?)
                         }
-                        Some(port_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?)
                     } else {
                         return Err(UriError::InvalidHost);
                     };
@@ -139,11 +140,12 @@ impl Uri {
                             if p_str.contains(':') {
                                 return Err(UriError::InvalidHost);
                             }
-                            if p_str.is_empty() {
-                                return Err(UriError::InvalidPort);
-                            }
-                            let p = p_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?;
-                            (h, Some(p))
+                            let p = if p_str.is_empty() {
+                                None
+                            } else {
+                                Some(p_str.parse::<u16>().map_err(|_| UriError::InvalidPort)?)
+                            };
+                            (h, p)
                         }
                         None => (host_port_part, None),
                     };
