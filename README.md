@@ -1,8 +1,8 @@
 # dotrs
 
-`dotrs` は、C# / .NET の開発体験を好む開発者が、**自分自身の開発用途のためにゼロから設計・構築している Rust 独自標準ライブラリ**（`#![no_std]` + `alloc` / 外部クレート依存ゼロ）です。
+`dotrs` は、C# / .NET の開発体験を好む開発者が、**自分自身の開発用途のためにゼロから設計・構築した Rust 独自標準ライブラリ**（`#![no_std]` + `alloc` / 外部クレート依存ゼロ）です。
 
-Windows（Win32 API 直結・追加ランタイム不要）および Linux（Debian `glibc` / Alpine `musl`）のクロスプラットフォーム環境に対応し、軽量な非同期ランタイム（`async` / `await`）までを単一の基盤として内蔵しています。
+Windows（Win32 API 直結・追加ランタイム不要）および Linux（Debian `glibc` / Alpine `musl`）のクロスプラットフォーム環境に対応し、軽量な非同期ランタイム（`async` / `await`）から暗号基盤・ネットワーク通信までを単一の基盤として内蔵しています。
 
 ## 目的と設計原則
 
@@ -11,17 +11,16 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 * **外部クレート依存ゼロ（サプライチェーン攻撃対策）：** 外部クレートを一切使用せず、Rust 標準の `core` / `alloc` と OS ネイティブ API のみで完結させています。
 * **高速ビルドとバイナリ小型化：** ライブラリ本体のフルビルド 5.0 秒以内を厳格な品質ゲートとして維持し、Cargo `features` によって不要な OS リンクや機能モジュールを完全に切り離せる構造としています。
 * **安全性と Panic-Free 設計：** OS 抽象化層（`dotrs-pal`）以外の全クレートで `#![forbid(unsafe_code)]` を強制し、`panic = "abort"` 環境下でライブラリ内部のパニック要因（`unwrap` や境界未検査の添字アクセス等）を排除しています。
-* **3 環境一括のネイティブ実機検証：** Windows（Win32 API）、WSL Debian（glibc）、WSL Alpine（musl）の 3 環境すべてにおいて、ビルド時間計測と #![no_std] 実機統合テストを通過させています。
+* **3 環境一括のネイティブ実機検証と `.NET 11` 適合検証：** Windows（Win32 API）、WSL Debian（`glibc`）、WSL Alpine（`musl`）の 3 環境すべてにおいて、ビルド時間計測・`#![no_std]` 実機統合テスト、および `.NET 11` 標準ライブラリとの入出力同一性検証を通過させています。
 
-## ワークスペース構成
+## ワークスペース構成（全 6 クレート）
 
-* `crates/dotrs-pal`：OS 固有 API（Win32 API / Linux システムコール・`libc`・OS ネイティブ TLS）を隔離する唯一の `unsafe` 許可層
-* `crates/dotrs-async`：`#![forbid(unsafe_code)]` で実装された軽量 `async` / `await` 実行基盤・タスク・タイマー・キャンセル制御
-* `crates/dotrs-core`：`System` 基本型（`Decimal`、UTC/JST 日時、`Guid`、コレクション）、入出力、プロセス制御、データ形式（JSON / CSV / INI）、日本語・ホスト系対応 `Encoding`、線形時間 `Regex` 等
-* `crates/dotrs-net`：DNS、TCP、OS ネイティブ TLS、HTTP/1.1 クライアント等のネットワーク基盤
-* `crates/dotrs`：`dotrs::System::*` 統合名前空間、`prelude`、`entry!` マクロを提供するファサードクレート
-
-（※現在 v1.0 完成に向けて、高度 I/O・非同期チャネル・暗号基盤クレート・WebSocket 等の拡充を段階的に進めています。）
+* `crates/dotrs-pal`：OS 固有 API（Win32 API / Linux システムコール・`libc`・ファイル監視・シグナル・ソケット・OS ネイティブ TLS）を隔離する唯一の `unsafe` 許可層
+* `crates/dotrs-async`：`#![forbid(unsafe_code)]` で実装された軽量 `async` / `await` 実行基盤・ワーカースレッドプール・タスク合成・タイマー・同期制御（`AsyncSemaphore` / `Channels`）・キャンセル制御
+* `crates/dotrs-core`：`System` 基本型（`Decimal`、UTC/JST 日時、`Guid` v4/v7、`Convert`、コレクション）、高度入出力（`BufReader` / `BufWriter`、再帰走査、アトミック保存、ファイルロック、ファイルシステム監視）、コンソール・プロセス・シグナル制御、ロギング、データ形式（JSON / JSON Lines / CSV / INI）、日本語・ホスト系（EBCDIC）対応 `Encoding`、線形時間 `Regex` 等
+* `crates/dotrs-crypto`：`#![forbid(unsafe_code)]`・定数時間実装による暗号基盤（SHA-2 / SHA-1 / RIPEMD-160、HMAC / HKDF / PBKDF2、ChaCha20-Poly1305、ビットスライス AES-128/256-GCM、Secp256k1 / P-256 / Ed25519 / X25519、PEM / DER 鍵入出力、メモリゼロ化）
+* `crates/dotrs-net`：URI / CIDR、DNS、TCP / UDP、OS ネイティブ TLS（サーバー TLS・相互 TLS・カスタム CA・ALPN 対応）、HTTP/1.1 クライアント（ストリーミング・プロキシ・マルチパート対応）、Server-Sent Events（SSE）、WebSocket（RFC 6455）等のネットワーク基盤
+* `crates/dotrs`：`dotrs::System::*` 統合名前空間（全 21 名前空間）、`prelude`、`entry!` マクロおよび機能別 Cargo `features` を提供するファサードクレート
 
 ## 開発体制（AI 駆動開発について）
 
@@ -40,26 +39,14 @@ cargo test-all
 * `cargo setup-wsl`：WSL 上の Linux 検証環境（Debian `glibc` / Alpine `musl`）を診断・自動構築します（初回のみ）。
 * `cargo test-all`：Windows / Debian / Alpine の全 3 環境でライブラリビルド時間の計測と実機テストスイートを一括実行します。
 
-## ドキュメント
+## ドキュメント・適合検証
 
-詳細なアーキテクチャ解説・API リファレンス・開発ツールの取扱説明書は以下のリポジトリで公開しています。
+全 21 名前空間の `.NET 11` 対応 API リファレンス・設計相違点・コード例、および `.NET 11` との入出力適合テストスイートは以下のリポジトリで公開しています。
 
-* 日本語ドキュメント・API リファレンス：[dotrs-doc](https://github.com/fsharper187/dotrs-doc)
-
-（※`.NET 11` 標準ライブラリとの網羅的な機能対応表は `dotrs` v1.0 完成後に掲載予定です。）
+* 日本語ドキュメント・API リファレンス・コード例辞典：[dotrs-doc](https://github.com/fsharper187/dotrs-doc)
+* `.NET 11` 入出力同一性検証スイート（Windows / `glibc` / `musl` 全 2,744 件適合検証済み）：[dotrs-conformance](https://github.com/fsharper187/dotrs-conformance)
 
 ## ライセンスと派生プロジェクトの方針
 
 * **`dotrs` 本体：** 本リポジトリのソースコードは [MIT License](./LICENSE) の下で公開しています。公開標準仕様や MIT 互換 OSS の設計・マッピングデータを参照した箇所の帰属表示については [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) を参照してください。
-* **派生プロジェクト群：** `dotrs` を基盤として別リポジトリで開発・展開する拡張ライブラリ、上位フレームワーク、アプリケーション群（圧縮・アーカイブ、サーバー・バッチ基盤、データベース接続、GUI・音声基盤、高速テキストエディタ等）については、独自ライセンスまたは商用デュアルライセンス（有償ライセンス契約を含む）で提供する場合があります。
-
-## コントリビューション・権利帰属に関する方針
-
-本プロジェクトは開発者自身の用途のために構築しているライブラリであり、サプライチェーン安全性の維持および著作権の単一性（オーナー単独での完全な権利保持、ならびに将来の商用ライセンス提供・リポジトリ権限を含む権利譲渡等の契約柔軟性）を確保するため、**外部からの Pull Request（コード提供）は受け付けておりません**。
-
-包括的な商用契約や権利譲渡等に関する個別のご相談がある場合は、GitHub アカウント経由でご連絡ください。
-
-## 免責事項・商標について
-
-* 本プロジェクトは個人の独立した研究開発プロジェクトであり、Microsoft Corporation とは一切関係ありません（提携、承認、後援、支援等を受けたものではありません）。記載されている `.NET`、`C#`、`Windows` 等の名称は、米国 Microsoft Corporation の米国およびその他の国における登録商標または商標です。
-* 本プロジェクトは Google LLC とも提携・承認等の関係にはありません。記載されている `Gemini` および関連ツール名称は Google LLC の商標です。
+* **派生プロジェクト群：** `dotrs` を基盤として別リポジトリで開発・展開する拡張ライブラリ、上位フレームワーク、アプリケーション群（圧縮・アーカイブ、サーバー・バッチ基盤、データベース接続、GUI・音声基盤、高速テキストエディタ等
