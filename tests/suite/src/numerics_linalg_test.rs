@@ -155,12 +155,15 @@ fn test_matrix3x2() {
         approx(n_trans.x, 0.0, 1e-5) && approx(n_trans.y, 1.0, 1e-5),
         "Matrix3x2 法線ベクトル変換",
     );
+    let lerp_a = Matrix3x2::new(2.0, 0.5, -0.25, 1.5, 10.0, -4.0);
+    let lerp_b = Matrix3x2::new(0.75, -1.0, 0.5, 2.0, -3.0, 7.0);
     check(
         Matrix3x2::IDENTITY
             .lerp(Matrix3x2::create_scale_uniform(3.0), 0.5)
             .m11
-            == 2.0,
-        "Matrix3x2 lerp 補間",
+            == 2.0
+            && lerp_a.lerp(lerp_b, 0.4).m32.to_bits() == 0x3ECC_CCC8,
+        "Matrix3x2 lerp 補間・演算順(.NET 11 互換)",
     );
 }
 
@@ -185,6 +188,46 @@ fn test_matrix4x4_core() {
         vec3_approx(ds, scale, 1e-4) && quat_same_rot(dr, rot, 1e-4) && vec3_approx(dt, trans, 1e-4)
     });
     check(decomp_ok, "Matrix4x4 decompose (S,R,T) 往復");
+    let zero_row = Matrix4x4::new(
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 1.0,
+    );
+    let all_zero_scale = Matrix4x4::new(
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 1.0,
+    );
+    let non_finite_mat = Matrix4x4::new(
+        f32::NAN,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    );
+    let shear_mat = Matrix4x4::new(
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    );
+    check(
+        zero_row.decompose().is_some_and(|(s, r, t)| {
+            s == Vector3::new(0.0, 1.0, 1.0)
+                && quat_same_rot(r, Quaternion::IDENTITY, 1e-5)
+                && t == Vector3::new(1.0, 2.0, 3.0)
+        }) && all_zero_scale.decompose().is_some_and(|(s, r, t)| {
+            s == Vector3::ZERO
+                && r == Quaternion::new(1.0, 0.0, 0.0, 0.0)
+                && t == Vector3::new(1.0, 2.0, 3.0)
+        }) && non_finite_mat.decompose().is_none()
+            && shear_mat.decompose().is_none(),
+        "Matrix4x4 decompose ゼロスケール補完・異常行列 None",
+    );
     let singular = Matrix4x4::new(
         1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     );

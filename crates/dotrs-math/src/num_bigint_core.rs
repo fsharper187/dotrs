@@ -526,24 +526,27 @@ impl BigInteger {
         bytes
     }
 
-    /// `.NET 11` `BigInteger.GetByteCount(isUnsigned)` 互換のバイト長を返します。
-    pub fn get_byte_count(&self, is_unsigned: bool) -> usize {
+    /// `.NET 11` `BigInteger.GetByteCount(isUnsigned)` 互換のバイト長を返します（負数かつ `is_unsigned == true` 時は `Err`）。
+    pub fn get_byte_count(&self, is_unsigned: bool) -> Result<usize, MathError> {
         if self.is_zero() {
-            return 1;
+            return Ok(1);
         }
         if !self.negative {
             let bl = self.mag_bit_length();
-            return if is_unsigned {
+            return Ok(if is_unsigned {
                 bl.div_ceil(8)
             } else {
                 (bl + 1).div_ceil(8)
-            };
+            });
         }
         if is_unsigned {
-            return self.mag_bit_length().div_ceil(8);
+            return Err(MathError::new(
+                MathErrorKind::Overflow,
+                "負の BigInteger の符号なしバイト数は取得できません",
+            ));
         }
         let m1_bits = bit_len_of_limbs(self.abs_minus_one_limbs().as_slice());
-        (m1_bits + 1).div_ceil(8)
+        Ok((m1_bits + 1).div_ceil(8))
     }
 
     fn mag_to_bytes_le(&self) -> Vec<u8> {

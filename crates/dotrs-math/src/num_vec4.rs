@@ -188,11 +188,12 @@ impl Vector4 {
     }
 
     pub const fn lerp(self, other: Self, amount: f32) -> Self {
+        let inv = 1.0 - amount;
         Self {
-            x: self.x + (other.x - self.x) * amount,
-            y: self.y + (other.y - self.y) * amount,
-            z: self.z + (other.z - self.z) * amount,
-            w: self.w + (other.w - self.w) * amount,
+            x: self.x * inv + other.x * amount,
+            y: self.y * inv + other.y * amount,
+            z: self.z * inv + other.z * amount,
+            w: self.w * inv + other.w * amount,
         }
     }
 

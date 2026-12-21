@@ -312,38 +312,76 @@ impl Matrix4x4 {
 
     /// アフィン行列を `(scale, rotation, translation)` へ分解します（`.NET` `Decompose` 準拠）。
     pub fn decompose(&self) -> Option<(Vector3, Quaternion, Vector3)> {
-        let translation = self.translation();
-        let mut r0 = Vector3::new(self.m11, self.m12, self.m13);
-        let mut r1 = Vector3::new(self.m21, self.m22, self.m23);
-        let mut r2 = Vector3::new(self.m31, self.m32, self.m33);
+        const DECOMPOSE_EPSILON: f32 = 0.0001;
 
-        let mut sx = r0.length();
+        let translation = self.translation();
+        let r0 = Vector3::new(self.m11, self.m12, self.m13);
+        let r1 = Vector3::new(self.m21, self.m22, self.m23);
+        let r2 = Vector3::new(self.m31, self.m32, self.m33);
+
+        let sx = r0.length();
         let sy = r1.length();
         let sz = r2.length();
-        if sx < 1e-6
-            || sy < 1e-6
-            || sz < 1e-6
-            || !sx.is_finite()
+        if !sx.is_finite()
             || !sy.is_finite()
             || !sz.is_finite()
+            || !translation.x.is_finite()
+            || !translation.y.is_finite()
+            || !translation.z.is_finite()
         {
             return None;
         }
 
-        let det3 = r0.dot(r1.cross(r2));
-        if det3 < 0.0 {
-            sx = -sx;
+        let mut scales = (sx, sy, sz);
+        let mut axes = (r0, r1, r2);
+        let (a, b, c) = decompose_rank3(sx, sy, sz);
+
+        if get_f3(&scales, a) < DECOMPOSE_EPSILON {
+            set_v3(&mut axes, a, canonical_basis(a));
+        }
+        let na = get_v3(&axes, a).try_normalize()?;
+        set_v3(&mut axes, a, na);
+
+        if get_f3(&scales, b) < DECOMPOSE_EPSILON {
+            let va = get_v3(&axes, a);
+            let (_, _, cc) = decompose_rank3(MathF::abs(va.x), MathF::abs(va.y), MathF::abs(va.z));
+            set_v3(&mut axes, b, va.cross(canonical_basis(cc)));
+        }
+        let nb = get_v3(&axes, b).try_normalize()?;
+        set_v3(&mut axes, b, nb);
+
+        if get_f3(&scales, c) < DECOMPOSE_EPSILON {
+            let va = get_v3(&axes, a);
+            let vb = get_v3(&axes, b);
+            set_v3(&mut axes, c, va.cross(vb));
+        }
+        let nc = get_v3(&axes, c).try_normalize()?;
+        set_v3(&mut axes, c, nc);
+
+        let mut det = axes.0.dot(axes.1.cross(axes.2));
+        if det < 0.0 {
+            let neg_sa = -get_f3(&scales, a);
+            let neg_va = -get_v3(&axes, a);
+            set_f3(&mut scales, a, neg_sa);
+            set_v3(&mut axes, a, neg_va);
+            det = -det;
+        }
+        det -= 1.0;
+        det *= det;
+        if DECOMPOSE_EPSILON < det || !det.is_finite() {
+            return None;
         }
 
-        r0 /= sx;
-        r1 /= sy;
-        r2 /= sz;
-
         let rot_mat = Self::new(
-            r0.x, r0.y, r0.z, 0.0, r1.x, r1.y, r1.z, 0.0, r2.x, r2.y, r2.z, 0.0, 0.0, 0.0, 0.0, 1.0,
+            axes.0.x, axes.0.y, axes.0.z, 0.0, axes.1.x, axes.1.y, axes.1.z, 0.0, axes.2.x,
+            axes.2.y, axes.2.z, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         let rotation = Quaternion::create_from_rotation_matrix(rot_mat);
-        Some((Vector3::new(sx, sy, sz), rotation, translation))
+        Some((
+            Vector3::new(scales.0, scales.1, scales.2),
+            rotation,
+            translation,
+        ))
     }
 
     /// 行列に四元数回転を適用して返します（`.NET` `Matrix4x4.Transform(Matrix4x4, Quaternion)` 相当）。
@@ -390,24 +428,83 @@ impl Matrix4x4 {
     }
 
     pub const fn lerp(self, other: Self, amount: f32) -> Self {
+        let inv = 1.0 - amount;
         Self::new(
-            self.m11 + (other.m11 - self.m11) * amount,
-            self.m12 + (other.m12 - self.m12) * amount,
-            self.m13 + (other.m13 - self.m13) * amount,
-            self.m14 + (other.m14 - self.m14) * amount,
-            self.m21 + (other.m21 - self.m21) * amount,
-            self.m22 + (other.m22 - self.m22) * amount,
-            self.m23 + (other.m23 - self.m23) * amount,
-            self.m24 + (other.m24 - self.m24) * amount,
-            self.m31 + (other.m31 - self.m31) * amount,
-            self.m32 + (other.m32 - self.m32) * amount,
-            self.m33 + (other.m33 - self.m33) * amount,
-            self.m34 + (other.m34 - self.m34) * amount,
-            self.m41 + (other.m41 - self.m41) * amount,
-            self.m42 + (other.m42 - self.m42) * amount,
-            self.m43 + (other.m43 - self.m43) * amount,
-            self.m44 + (other.m44 - self.m44) * amount,
+            self.m11 * inv + other.m11 * amount,
+            self.m12 * inv + other.m12 * amount,
+            self.m13 * inv + other.m13 * amount,
+            self.m14 * inv + other.m14 * amount,
+            self.m21 * inv + other.m21 * amount,
+            self.m22 * inv + other.m22 * amount,
+            self.m23 * inv + other.m23 * amount,
+            self.m24 * inv + other.m24 * amount,
+            self.m31 * inv + other.m31 * amount,
+            self.m32 * inv + other.m32 * amount,
+            self.m33 * inv + other.m33 * amount,
+            self.m34 * inv + other.m34 * amount,
+            self.m41 * inv + other.m41 * amount,
+            self.m42 * inv + other.m42 * amount,
+            self.m43 * inv + other.m43 * amount,
+            self.m44 * inv + other.m44 * amount,
         )
+    }
+}
+
+const fn decompose_rank3(x: f32, y: f32, z: f32) -> (u8, u8, u8) {
+    if x < y {
+        if y < z {
+            (2, 1, 0)
+        } else if x < z {
+            (1, 2, 0)
+        } else {
+            (1, 0, 2)
+        }
+    } else if x < z {
+        (2, 0, 1)
+    } else if y < z {
+        (0, 2, 1)
+    } else {
+        (0, 1, 2)
+    }
+}
+
+const fn canonical_basis(idx: u8) -> Vector3 {
+    match idx {
+        0 => Vector3::UNIT_X,
+        1 => Vector3::UNIT_Y,
+        _ => Vector3::UNIT_Z,
+    }
+}
+
+const fn get_f3(t: &(f32, f32, f32), idx: u8) -> f32 {
+    match idx {
+        0 => t.0,
+        1 => t.1,
+        _ => t.2,
+    }
+}
+
+fn set_f3(t: &mut (f32, f32, f32), idx: u8, val: f32) {
+    match idx {
+        0 => t.0 = val,
+        1 => t.1 = val,
+        _ => t.2 = val,
+    }
+}
+
+const fn get_v3(t: &(Vector3, Vector3, Vector3), idx: u8) -> Vector3 {
+    match idx {
+        0 => t.0,
+        1 => t.1,
+        _ => t.2,
+    }
+}
+
+fn set_v3(t: &mut (Vector3, Vector3, Vector3), idx: u8, val: Vector3) {
+    match idx {
+        0 => t.0 = val,
+        1 => t.1 = val,
+        _ => t.2 = val,
     }
 }
 

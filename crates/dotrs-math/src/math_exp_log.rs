@@ -140,6 +140,24 @@ pub(crate) fn ln_hilo(x: f64) -> HiLo {
     LN2_HILO.mul_f64(k as f64).add(l_m)
 }
 
+/// `[1, 2]` 区間の正規化 `HiLo` 仮数 `m` と 2 進指数 `k` から `ln(m * 2^k)` を `HiLo` で計算する。
+#[cfg(feature = "numerics")]
+pub(crate) fn ln_mantissa_exp_hilo(mut m: HiLo, mut k: i32) -> HiLo {
+    if m.hi > core::f64::consts::SQRT_2 {
+        m = HiLo {
+            hi: m.hi * 0.5,
+            lo: m.lo * 0.5,
+        };
+        k = k.saturating_add(1);
+    }
+    let t = m.add_f64(-1.0);
+    let l_m = kernel_ln1p_hilo(t);
+    if k == 0 {
+        return l_m;
+    }
+    LN2_HILO.mul_f64(k as f64).add(l_m)
+}
+
 impl Math {
     /// 指数関数 `e^x` を返します。
     pub fn exp(x: f64) -> f64 {
@@ -259,8 +277,8 @@ impl Math {
         if new_base == 1.0 || x < 0.0 || new_base < 0.0 {
             return f64::NAN;
         }
-        if x == 1.0 && (new_base == 0.0 || new_base.is_infinite()) {
-            return f64::NAN;
+        if x == 1.0 {
+            return if new_base < 1.0 { -0.0 } else { 0.0 };
         }
         if x == 0.0 {
             return if new_base == 0.0 {
@@ -281,9 +299,6 @@ impl Math {
             } else {
                 f64::NEG_INFINITY
             };
-        }
-        if x == 1.0 {
-            return 0.0;
         }
         if new_base == 0.0 || new_base.is_infinite() {
             return f64::NAN;

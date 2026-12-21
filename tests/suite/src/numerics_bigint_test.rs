@@ -86,7 +86,7 @@ fn test_twos_comp_bytes_and_bit_length() {
         check(
             got_le == expected_le
                 && got_be == expected_be
-                && val.get_byte_count(false) == expected_le.len()
+                && val.get_byte_count(false) == Ok(expected_le.len())
                 && val.get_bit_length() == expected_bits
                 && BigInteger::from_bytes_le(&got_le, false) == val
                 && BigInteger::from_bytes_be(&got_be, false) == val,
@@ -96,7 +96,15 @@ fn test_twos_comp_bytes_and_bit_length() {
     let unsigned_128 = BigInteger::from(128);
     check(
         unsigned_128.to_bytes_le(true) == vec![0x80u8]
-            && unsigned_128.get_byte_count(true) == 1
+            && unsigned_128.get_byte_count(true) == Ok(1)
+            && BigInteger::MINUS_ONE
+                .get_byte_count(true)
+                .err()
+                .is_some_and(|e| e.kind() == MathErrorKind::Overflow)
+            && BigInteger::from(-129)
+                .get_byte_count(true)
+                .err()
+                .is_some_and(|e| e.kind() == MathErrorKind::Overflow)
             && BigInteger::MINUS_ONE.try_to_bytes_le(true).is_err(),
         "BigInteger 符号なしバイト列と負数拒否",
     );
@@ -192,14 +200,41 @@ fn test_mod_pow_rsa_and_gcd_log() {
                 == BigInteger::from(7),
         "BigInteger greatest_common_divisor 非負保証",
     );
+    let ulp_f64 = |a: f64, b: f64| -> u128 {
+        let ord = |bits: u64| -> i128 {
+            if (bits & (1u64 << 63)) == 0 {
+                bits as i128
+            } else {
+                -((bits & 0x7FFF_FFFF_FFFF_FFFF) as i128)
+            }
+        };
+        (ord(a.to_bits()) - ord(b.to_bits())).unsigned_abs()
+    };
+    let mut huge_str = alloc::string::String::with_capacity(800);
+    for _ in 0..80 {
+        huge_str.push_str("9876543210");
+    }
+    let huge_log_ok = BigInteger::parse(&huge_str).is_ok_and(|v| {
+        ulp_f64(v.ln(), f64::from_bits(0x409C_C838_FCCE_225D)) <= 1
+            && ulp_f64(v.log(3.0), f64::from_bits(0x409A_32D8_622A_0770)) <= 1
+            && ulp_f64(v.log(10.0), f64::from_bits(0x4088_FFF4_F373_1590)) <= 1
+            && ulp_f64(v.log10(), f64::from_bits(0x4088_FFF4_F373_1590)) <= 1
+            && ulp_f64(v.log2(), f64::from_bits(0x40A4_C30C_9257_97A0)) <= 1
+    });
+    let one_log_ok = BigInteger::ONE.log(0.0).to_bits() == (-0.0_f64).to_bits()
+        && BigInteger::ONE.log(f64::INFINITY).to_bits() == 0.0_f64.to_bits();
     let log_ok = BigInteger::from(10).pow(100).is_ok_and(|v| {
         Math::abs(v.log10() - 100.0) < 1e-12
             && Math::abs(v.log2() - 100.0 * Math::ln(10.0) / Math::LN_2) < 1e-11
             && Math::abs(v.log(10.0) - 100.0) < 1e-11
             && BigInteger::MINUS_ONE.ln().is_nan()
             && BigInteger::ZERO.log10() == f64::NEG_INFINITY
-    });
-    check(log_ok, "BigInteger 大桁 ln / log / log2 / log10");
+    }) && huge_log_ok
+        && one_log_ok;
+    check(
+        log_ok,
+        "BigInteger 大桁(2600-bit級) ln / log / log2 / log10",
+    );
 }
 
 fn test_twos_comp_bitwise_and_format() {
@@ -240,8 +275,14 @@ fn test_twos_comp_bitwise_and_format() {
             && hex_neg.to_hex_string(false) == "F"
             && BigInteger::parse_hex("FF", false) == Ok(hex_neg)
             && hex_neg129.to_hex_string(false) == "F7F"
-            && BigInteger::parse_hex("F7F", false) == Ok(hex_neg129),
-        "BigInteger 16進 2の補数ニブル規約往復",
+            && BigInteger::parse_hex("F7F", false) == Ok(hex_neg129)
+            && BigInteger::parse_hex("0x12", false)
+                .err()
+                .is_some_and(|e| e.kind() == MathErrorKind::FormatError)
+            && BigInteger::parse_hex("0XFF", true)
+                .err()
+                .is_some_and(|e| e.kind() == MathErrorKind::FormatError),
+        "BigInteger 16進 2の補数ニブル規約往復・0x接頭辞拒否",
     );
 }
 

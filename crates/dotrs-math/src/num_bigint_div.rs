@@ -3,9 +3,8 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::error::{MathError, MathErrorKind};
-use crate::ieee_bits::scale_b_f64;
-use crate::math_basic::Math;
-use crate::math_exp_log::{LN2_HILO, LN10_HILO};
+use crate::ieee_bits::{HiLo, scale_b_f64};
+use crate::math_exp_log::{LN10_HILO, LOG2_E_HILO, ln_hilo, ln_mantissa_exp_hilo};
 use crate::num_bigint_core::BigInteger;
 
 const BASE: u64 = 1u64 << 32;
@@ -277,17 +276,20 @@ impl BigInteger {
         if self.is_zero() {
             return f64::NEG_INFINITY;
         }
-        let bit_len = self.mag_bit_length();
-        // 上位 64 ビットを [1, 2) へスケーリングして ln(m) + (bit_len - 1) * ln(2)
-        let scaled_m = self.top_mantissa_in_1_2(bit_len);
-        let k = (bit_len - 1) as f64;
-        LN2_HILO.mul_f64(k).add_f64(Math::ln(scaled_m)).to_f64()
+        if self.is_one() {
+            return 0.0;
+        }
+        let (m, exp2) = self.top_mantissa_and_exp();
+        ln_mantissa_exp_hilo(m, exp2).to_f64()
     }
 
     /// 任意の底 `base_value` に対する対数 `log(self, base_value)`。
     pub fn log(&self, base_value: f64) -> f64 {
         if base_value.is_nan() || base_value == 1.0 || base_value < 0.0 || self.negative {
             return f64::NAN;
+        }
+        if self.is_one() {
+            return if base_value < 1.0 { -0.0 } else { 0.0 };
         }
         if self.is_zero() {
             return if base_value == 0.0 || base_value.is_infinite() {
@@ -298,17 +300,19 @@ impl BigInteger {
                 f64::INFINITY
             };
         }
-        if self.is_one() {
-            return if base_value == 0.0 || base_value.is_infinite() {
-                f64::NAN
-            } else {
-                0.0
-            };
-        }
         if base_value == 0.0 || base_value.is_infinite() {
-            return 0.0;
+            return f64::NAN;
         }
-        self.ln() / Math::ln(base_value)
+        if base_value == 2.0 {
+            return self.log2();
+        }
+        if base_value == 10.0 {
+            return self.log10();
+        }
+        let (m, exp2) = self.top_mantissa_and_exp();
+        ln_mantissa_exp_hilo(m, exp2)
+            .div(ln_hilo(base_value))
+            .to_f64()
     }
 
     /// 2 を底とする対数 `log2(self)`。
@@ -319,9 +323,17 @@ impl BigInteger {
         if self.is_zero() {
             return f64::NEG_INFINITY;
         }
-        let bit_len = self.mag_bit_length();
-        let scaled_m = self.top_mantissa_in_1_2(bit_len);
-        ((bit_len - 1) as f64) + Math::log2(scaled_m)
+        if self.is_one() {
+            return 0.0;
+        }
+        if self.is_power_of_two() {
+            return (self.mag_bit_length() - 1) as f64;
+        }
+        let (m, exp2) = self.top_mantissa_and_exp();
+        ln_mantissa_exp_hilo(m, 0)
+            .mul(LOG2_E_HILO)
+            .add_f64(exp2 as f64)
+            .to_f64()
     }
 
     /// 10 を底とする対数 `log10(self)`。
@@ -332,29 +344,60 @@ impl BigInteger {
         if self.is_zero() {
             return f64::NEG_INFINITY;
         }
-        let bit_len = self.mag_bit_length();
-        let scaled_m = self.top_mantissa_in_1_2(bit_len);
-        let k = (bit_len - 1) as f64;
-        LN2_HILO
-            .mul_f64(k)
-            .add_f64(Math::ln(scaled_m))
-            .div(LN10_HILO)
-            .to_f64()
+        if self.is_one() {
+            return 0.0;
+        }
+        let (m, exp2) = self.top_mantissa_and_exp();
+        ln_mantissa_exp_hilo(m, exp2).div(LN10_HILO).to_f64()
     }
 
-    fn top_mantissa_in_1_2(&self, bit_len: usize) -> f64 {
+    /// 上位 3 リムから先頭 64 有効ビットを抽出・偶数丸めし、`[1, 2]` の `HiLo` 仮数と 2 進指数を返す。
+    fn top_mantissa_and_exp(&self) -> (HiLo, i32) {
+        let bit_len = self.mag_bit_length();
         self.with_limbs(|limbs| {
             let n = limbs.len();
-            let top = limbs.get(n - 1).copied().unwrap_or(0) as u64;
-            let next = if n >= 2 {
-                limbs.get(n - 2).copied().unwrap_or(0) as u64
+            let w0 = limbs.get(n.saturating_sub(1)).copied().unwrap_or(0);
+            let w1 = if n >= 2 {
+                limbs.get(n - 2).copied().unwrap_or(0)
             } else {
                 0
             };
-            let top_bits = (bit_len - (n - 1) * 32) as i32;
-            let combined = (top << 32) | next;
-            let msb_exp = top_bits + 31;
-            scale_b_f64(combined as f64, -msb_exp)
+            let w2 = if n >= 3 {
+                limbs.get(n - 3).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let top_bits = 32 - w0.leading_zeros();
+            let top96: u128 = ((w0 as u128) << 64) | ((w1 as u128) << 32) | (w2 as u128);
+            let head64 = (top96 >> top_bits) as u64;
+            let round_shift = top_bits - 1;
+            let round_bit = ((top96 >> round_shift) & 1) as u64;
+            let low_mask = (1u128 << round_shift) - 1;
+            let mut sticky = (top96 & low_mask) != 0;
+            if !sticky && n >= 4 {
+                for &lw in limbs.get(..n - 3).unwrap_or(&[]) {
+                    if lw != 0 {
+                        sticky = true;
+                        break;
+                    }
+                }
+            }
+            let mut mant64 = head64;
+            let mut exp2 = (bit_len.saturating_sub(1)) as i32;
+            if round_bit != 0 && (sticky || (mant64 & 1) != 0) {
+                let (inc, overflow) = mant64.overflowing_add(1);
+                if overflow {
+                    mant64 = 1u64 << 63;
+                    exp2 = exp2.saturating_add(1);
+                } else {
+                    mant64 = inc;
+                }
+            }
+            let hi_u = mant64 >> 11;
+            let lo_u = mant64 & 0x7FF;
+            let hi = scale_b_f64(hi_u as f64, -52);
+            let lo = scale_b_f64(lo_u as f64, -63);
+            (HiLo::quick_two_sum(hi, lo), exp2)
         })
     }
 }

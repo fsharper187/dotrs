@@ -281,13 +281,9 @@ impl BigInteger {
         Ok(Self::from_limbs(negative, limbs))
     }
 
-    /// `.NET 11` 互換の 16 進文字列パース（`is_unsigned == false` 時は先頭ニブル `>= 8` を負数として扱う）。
+    /// `.NET 11` 互換の 16 進文字列パース（`NumberStyles.HexNumber` 準拠で `"0x"`/`"0X"` 接頭辞は拒否、`is_unsigned == false` 時は先頭ニブル `>= 8` を負数として扱う）。
     pub fn parse_hex(text: &str, is_unsigned: bool) -> Result<Self, MathError> {
-        let trimmed = text.trim();
-        let hex = trimmed
-            .strip_prefix("0x")
-            .or_else(|| trimmed.strip_prefix("0X"))
-            .unwrap_or(trimmed);
+        let hex = text.trim();
         if hex.is_empty() {
             return Err(MathError::new(
                 MathErrorKind::FormatError,

@@ -21,6 +21,17 @@ fn approx_f64(a: f64, b: f64, tol: f64) -> bool {
     Math::abs(a - b) <= tol * Math::max(1.0, Math::max(Math::abs(a), Math::abs(b)))
 }
 
+fn ulp_f64(a: f64, b: f64) -> u128 {
+    let ord = |bits: u64| -> i128 {
+        if (bits & (1u64 << 63)) == 0 {
+            bits as i128
+        } else {
+            -((bits & 0x7FFF_FFFF_FFFF_FFFF) as i128)
+        }
+    };
+    (ord(a.to_bits()) - ord(b.to_bits())).unsigned_abs()
+}
+
 pub fn run() {
     test_constants_and_v1_compat();
     test_fma_exact();
@@ -327,10 +338,12 @@ fn test_exp_log_specials() {
     );
     check(
         same_f64(Math::exp_m1(nz), nz)
-            && approx_f64(Math::exp_m1(1e-12), 1e-12, 1e-11)
+            && ulp_f64(Math::exp_m1(1e-12), f64::from_bits(0x3D71_9799_812D_F3BD)) <= 1
+            && ulp_f64(Math::exp_m1(-1e-12), f64::from_bits(0xBD71_9799_812D_E065)) <= 1
             && same_f64(Math::ln_1p(nz), nz)
-            && approx_f64(Math::ln_1p(1e-12), 1e-12, 1e-11),
-        "Math::exp_m1 / ln_1p 微小引数・負ゼロ符号",
+            && ulp_f64(Math::ln_1p(1e-12), f64::from_bits(0x3D71_9799_812D_E065)) <= 1
+            && ulp_f64(Math::ln_1p(-1e-12), f64::from_bits(0xBD71_9799_812D_F3BD)) <= 1,
+        "Math::exp_m1 / ln_1p 微小引数(<=1ULP)・負ゼロ符号",
     );
     check(
         approx_f64(Math::log(Math::E), 1.0, 1e-15)
@@ -347,14 +360,16 @@ fn test_exp_log_specials() {
         Math::log_with_base(10.0, 1.0).is_nan()
             && Math::log_with_base(-1.0, 2.0).is_nan()
             && Math::log_with_base(2.0, -2.0).is_nan()
-            && Math::log_with_base(1.0, 0.0).is_nan()
-            && Math::log_with_base(1.0, f64::INFINITY).is_nan()
+            && same_f64(Math::log_with_base(1.0, 0.0), -0.0)
+            && same_f64(Math::log_with_base(1.0, 0.5), -0.0)
+            && same_f64(Math::log_with_base(1.0, f64::INFINITY), 0.0)
+            && same_f64(Math::log_with_base(1.0, 2.0), 0.0)
             && Math::log_with_base(2.0, 0.0).is_nan()
             && Math::log_with_base(2.0, f64::INFINITY).is_nan()
             && Math::log_with_base(0.0, 0.0).is_nan()
             && same_f64(Math::log_with_base(0.0, 2.0), f64::NEG_INFINITY)
             && same_f64(Math::log_with_base(0.0, 0.5), f64::INFINITY),
-        "Math::log_with_base (.NET 11 全特殊値・0/∞底 NaN)",
+        "Math::log_with_base (.NET 11 全特殊値・x=1境界符号)",
     );
 }
 

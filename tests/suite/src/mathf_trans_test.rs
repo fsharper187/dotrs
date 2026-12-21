@@ -20,6 +20,17 @@ fn approx_f32(a: f32, b: f32, tol: f32) -> bool {
         && MathF::abs(a - b) <= tol * MathF::max(1.0, MathF::max(MathF::abs(a), MathF::abs(b)))
 }
 
+fn ulp_f32(a: f32, b: f32) -> u64 {
+    let ord = |bits: u32| -> i64 {
+        if (bits & (1u32 << 31)) == 0 {
+            bits as i64
+        } else {
+            -((bits & 0x7FFF_FFFF) as i64)
+        }
+    };
+    (ord(a.to_bits()) - ord(b.to_bits())).unsigned_abs()
+}
+
 pub fn run() {
     test_mathf_basic_and_fma();
     test_mathf_trig_and_inv();
@@ -139,8 +150,10 @@ fn test_mathf_exp_log_pow() {
         "MathF::exp / exp2 / exp10 精度",
     );
     check(
-        approx_f32(MathF::exp_m1(1e-5), 1e-5, 1e-4) && approx_f32(MathF::ln_1p(1e-5), 1e-5, 1e-4),
-        "MathF::exp_m1 / ln_1p 微小引数",
+        ulp_f32(MathF::exp_m1(1e-5), f32::from_bits(0x3727_C5E3)) <= 1
+            && ulp_f32(MathF::exp_m1(-1e-5), f32::from_bits(0xB727_C575)) <= 1
+            && ulp_f32(MathF::ln_1p(1e-5), f32::from_bits(0x3727_C575)) <= 1,
+        "MathF::exp_m1 / ln_1p 微小引数(<=1ULP)",
     );
     check(
         approx_f32(MathF::ln(MathF::E), 1.0, 1e-6)
@@ -151,10 +164,12 @@ fn test_mathf_exp_log_pow() {
     );
     check(
         approx_f32(MathF::log_with_base(27.0, 3.0), 3.0, 1e-6)
+            && same_f32(MathF::log_with_base(1.0, 0.0), -0.0)
+            && same_f32(MathF::log_with_base(1.0, f32::INFINITY), 0.0)
             && MathF::log_with_base(2.0, 0.0).is_nan()
             && MathF::log_with_base(2.0, f32::INFINITY).is_nan()
             && MathF::log_with_base(2.0, 1.0).is_nan(),
-        "MathF::log_with_base (.NET 11 特殊値)",
+        "MathF::log_with_base (.NET 11 特殊値・x=1境界符号)",
     );
     check(
         same_f32(MathF::pow(1.0, f32::NAN), 1.0)

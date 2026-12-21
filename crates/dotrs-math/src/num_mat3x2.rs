@@ -103,13 +103,14 @@ impl Matrix3x2 {
     }
 
     pub const fn lerp(self, other: Self, amount: f32) -> Self {
+        let inv = 1.0 - amount;
         Self {
-            m11: self.m11 + (other.m11 - self.m11) * amount,
-            m12: self.m12 + (other.m12 - self.m12) * amount,
-            m21: self.m21 + (other.m21 - self.m21) * amount,
-            m22: self.m22 + (other.m22 - self.m22) * amount,
-            m31: self.m31 + (other.m31 - self.m31) * amount,
-            m32: self.m32 + (other.m32 - self.m32) * amount,
+            m11: self.m11 * inv + other.m11 * amount,
+            m12: self.m12 * inv + other.m12 * amount,
+            m21: self.m21 * inv + other.m21 * amount,
+            m22: self.m22 * inv + other.m22 * amount,
+            m31: self.m31 * inv + other.m31 * amount,
+            m32: self.m32 * inv + other.m32 * amount,
         }
     }
 
