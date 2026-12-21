@@ -273,7 +273,7 @@ met:
 
 ## 6. Networking, TLS, HTTP & WebSocket Reference Specifications (dotrs-net)
 
-`crates/dotrs-net` を含む `dotrs` 全 6 クレート（`dotrs-pal`, `dotrs-async`, `dotrs-core`, `dotrs-crypto`, `dotrs-net`, `dotrs`）は、すべて外部クレート依存ゼロ・Pure Safe Rust（`dotrs-pal` 除く）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。`dotrs-net` が準拠した公開標準仕様は以下のとおりです。
+`crates/dotrs-net` を含む `dotrs` 全 7 クレート（`dotrs-math`, `dotrs-pal`, `dotrs-async`, `dotrs-core`, `dotrs-crypto`, `dotrs-net`, `dotrs`）は、すべて外部クレート依存ゼロ・Pure Safe Rust（`dotrs-pal` 除く）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。`dotrs-net` が準拠した公開標準仕様は以下のとおりです。
 
 - **IETF RFC 3986 / RFC 8089:** Uniform Resource Identifier (URI): Generic Syntax & The `"file"` URI Scheme（`Uri`, `UriBuilder`, `QueryParams`, `file://` パス相互変換）
 - **IETF RFC 4632 / RFC 4291:** Classless Inter-domain Routing (CIDR) & IP Version 6 Addressing Architecture（`IPNetwork`）
@@ -283,3 +283,20 @@ met:
 - **IETF RFC 6455:** The WebSocket Protocol（`WebSocketCodec`, `ClientWebSocket`, `ws://` / `wss://` Upgrade, フレームマスキング・断片化・Close/Ping/Pong）
 - **WHATWG HTML Living Standard (Server-Sent Events):** `text/event-stream` ストリーミング解析（`SseEvent`, `SseOptions`, `SseParser`, `SseReader`）
   - **帰属表示・ライセンス:** `Copyright © WHATWG (Apple, Google, Mozilla, Microsoft)`。仕様文書は [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)、仕様内のアルゴリズムは [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) として提供されています。
+
+---
+
+## 7. Numerical & Mathematical Algorithms (dotrs-math)
+
+`crates/dotrs-math` は外部クレート依存ゼロ・`libm` 非リンク・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様および学術アルゴリズムは以下のとおりです。
+
+- **IEEE 754-2019 (ISO/IEC 60559):** 2 進浮動小数点演算標準（単一丸め積和演算 `fma`、平方根、`ILogB`、`ScaleB`、`IEEERemainder`、`BitIncrement`/`BitDecrement`、`sinPi`/`cosPi`/`tanPi`、特殊値・負ゼロ符号規則）
+- **公開学術アルゴリズム:**
+  - **W. J. Cody, W. Waite (1980):** 多語分割定数による三角関数・指数関数の中小引数区間縮小
+  - **M. H. Payne, R. N. Hanek (1983):** 多倍長 `2/π` ビットテーブルによる大引数（最大 `f64::MAX`）三角関数区間縮小（`2/π` テーブルは Machin の公式より独自算出）
+  - **T. J. Dekker (1971) / D. E. Knuth (1969):** 誤差なし変換（`FastTwoSum` / `TwoSum`）および倍精度拡張演算（`HiLo`）
+  - **A. Karatsuba, Y. Ofman (1962):** 分割統治による高速多倍長乗算（`BigInteger`）
+  - **D. E. Knuth (1969, TAOCP Vol. 2):** Algorithm D 多倍長除算（`BigInteger::div_rem`）
+  - **R. L. Smith (1962):** 耐オーバーフロー複素除算（`Complex`）
+  - **T. E. Hull, T. F. Fairgrieve, P. T. P. Tang (1997):** 耐オーバーフロー・高精度複素逆三角関数（`Complex::asin` / `acos`）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Math`, `System.MathF`, `System.Numerics.*` 公開仕様（実装は独自スクラッチ実装）。

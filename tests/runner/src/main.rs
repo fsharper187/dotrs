@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 const MAX_LIB_BUILD_DURATION: Duration = Duration::from_secs(5);
 const SUITE_WARN_DURATION: Duration = Duration::from_secs(10);
 const LIB_PACKAGES: &[&str] = &[
+    "dotrs-math",
     "dotrs-pal",
     "dotrs-async",
     "dotrs-core",

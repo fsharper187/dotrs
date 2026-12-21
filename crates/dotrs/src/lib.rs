@@ -11,12 +11,15 @@ pub mod System {
     pub use dotrs_core::System::{
         Buffers, Collections, Console, ConsoleColor, Convert, ConvertError, DateOnly, DayOfWeek,
         Decimal, DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, KeyCode,
-        KeyEvent, KeyModifiers, Logging, Math, MathF, MidpointRounding, OffsetDateTime, Random,
-        RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading, TimeOnly, TimeSpan,
-        UtcDateTime, Version, VersionParseError, local_utc_offset, local_utc_offset_minutes,
+        KeyEvent, KeyModifiers, Logging, Math, MathError, MathErrorKind, MathF, MidpointRounding,
+        OffsetDateTime, Random, RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading,
+        TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
+        local_utc_offset_minutes,
     };
     #[cfg(feature = "crypto")]
     pub use dotrs_crypto::System::Security;
+    #[cfg(feature = "numerics")]
+    pub use dotrs_math::System::Numerics;
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Net, QueryParams, Uri, UriBuilder, UriError};
 }

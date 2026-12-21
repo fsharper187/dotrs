@@ -9,6 +9,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+dotrs-math = { path = "../../crates/dotrs-math" }
 dotrs-pal = { path = "../../crates/dotrs-pal" }
 dotrs-async = { path = "../../crates/dotrs-async" }
 dotrs-core = { path = "../../crates/dotrs-core" }

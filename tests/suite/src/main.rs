@@ -25,7 +25,12 @@ mod http_test;
 mod io_ext_test;
 mod io_test;
 mod json_test;
+mod math_trans_test;
+mod mathf_trans_test;
 mod net_test;
+mod numerics_bigint_test;
+mod numerics_bit_complex_test;
+mod numerics_linalg_test;
 mod process_test;
 mod regex_test;
 mod sse_test;
@@ -468,6 +473,11 @@ fn suite_main() -> u32 {
     crypto_ecc_test::run();
     crypto_curve25519_test::run();
     crypto_pem_test::run();
+    math_trans_test::run();
+    mathf_trans_test::run();
+    numerics_linalg_test::run();
+    numerics_bit_complex_test::run();
+    numerics_bigint_test::run();
     0
 }
 

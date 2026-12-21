@@ -31,13 +31,13 @@ pub mod System {
     pub use crate::decimal::{Decimal, DecimalParseError};
     pub use crate::env::{Environment, Stderr, Stdin, Stdout};
     pub use crate::guid::Guid;
-    pub use crate::math::{Math, MathF, MidpointRounding};
     pub use crate::random::Random;
     pub use crate::time::{
         DateOnly, DayOfWeek, JstDateTime, OffsetDateTime, TimeOnly, TimeSpan, UtcDateTime,
         local_utc_offset, local_utc_offset_minutes,
     };
     pub use crate::version::{SemVer, Version, VersionParseError};
+    pub use dotrs_math::System::{Math, MathError, MathErrorKind, MathF, MidpointRounding};
 
     pub mod Buffers {
         pub use crate::buffers::ByteSet;

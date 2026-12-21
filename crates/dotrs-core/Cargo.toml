@@ -13,5 +13,6 @@ encoding = []
 regex = []
 
 [dependencies]
+dotrs-math = { path = "../dotrs-math", default-features = false }
 dotrs-pal = { path = "../dotrs-pal", default-features = false }
 dotrs-async = { path = "../dotrs-async", default-features = false }
