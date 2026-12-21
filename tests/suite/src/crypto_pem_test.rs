@@ -4,8 +4,7 @@ use dotrs_core::System::{Console, Convert};
 use dotrs_crypto::System::Security::Cryptography::{
     CryptoErrorKind, Ed25519SigningKey, Ed25519VerifyingKey, KeyAlgorithm, P256SigningKey,
     P256VerifyingKey, PrivateKey, PublicKey, Secp256k1SigningKey, Secp256k1VerifyingKey,
-    X25519PublicKey, X25519SecretKey, decode_pem, decode_pem_secret, encode_pem,
-    encode_pem_secret,
+    X25519PublicKey, X25519SecretKey, decode_pem, decode_pem_secret, encode_pem, encode_pem_secret,
 };
 
 fn check(condition: bool, name: &str) {
@@ -39,7 +38,9 @@ fn hex32(hex: &str) -> [u8; 32] {
     }
 }
 
-fn err_kind<T>(res: Result<T, dotrs_crypto::System::Security::Cryptography::CryptoError>) -> Option<CryptoErrorKind> {
+fn err_kind<T>(
+    res: Result<T, dotrs_crypto::System::Security::Cryptography::CryptoError>,
+) -> Option<CryptoErrorKind> {
     res.err().map(|e| e.kind())
 }
 
@@ -126,8 +127,7 @@ fn test_rfc8410_x25519_vectors() {
     let bob_sk = X25519SecretKey::from_bytes(hex32(
         "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
     ));
-    let expected_shared =
-        hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+    let expected_shared = hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
 
     let Ok(priv_u) = PrivateKey::from_pkcs8_pem(x_pkcs8_pem) else {
         check(false, "RFC 8410 X25519 PKCS#8 PEM インポート");
@@ -197,7 +197,9 @@ fn test_ec_roundtrips_p256_and_secp256k1() {
     let p_vk_from_u = PublicKey::from_spki_der(&p256_spki_der).unwrap();
 
     // 圧縮 33B SPKI DER を構築して受理・非圧縮 65B エクスポートを確認
-    let mut comp_spki = Vec::from(hex_vec("3039301306072a8648ce3d020106082a8648ce3d030107032200"));
+    let mut comp_spki = Vec::from(hex_vec(
+        "3039301306072a8648ce3d020106082a8648ce3d030107032200",
+    ));
     comp_spki.extend_from_slice(&p256_vk.to_compressed_bytes());
     let p_vk_comp = P256VerifyingKey::from_spki_der(&comp_spki).unwrap();
 
@@ -209,7 +211,9 @@ fn test_ec_roundtrips_p256_and_secp256k1() {
 
     let msg = b"P-256 PEM/DER sign verify and ECDH";
     let p_sig = p_from_sec1.sign(msg);
-    let p_ecdh_a = p_from_pkcs8.diffie_hellman(&p256_peer.verifying_key()).unwrap();
+    let p_ecdh_a = p_from_pkcs8
+        .diffie_hellman(&p256_peer.verifying_key())
+        .unwrap();
     let p_ecdh_b = p256_peer.diffie_hellman(&p_vk_comp).unwrap();
 
     let p256_ok = p256_pkcs8_der.len() >= 128
@@ -219,7 +223,10 @@ fn test_ec_roundtrips_p256_and_secp256k1() {
         && p_sec1_omitted_generic == Some(CryptoErrorKind::InvalidAsn1Der)
         && p_from_crlf.algorithm() == KeyAlgorithm::P256
         && p_from_sec1_u.algorithm() == KeyAlgorithm::P256
-        && *PrivateKey::from_sec1_der(&p256_sec1_der).unwrap().to_pkcs8_der() == *p256_pkcs8_der
+        && *PrivateKey::from_sec1_der(&p256_sec1_der)
+            .unwrap()
+            .to_pkcs8_der()
+            == *p256_pkcs8_der
         && p_vk_from_spki == p256_vk
         && p_vk_from_u == PublicKey::P256(p256_vk)
         && p_vk_comp == p256_vk
@@ -256,7 +263,9 @@ fn test_ec_roundtrips_p256_and_secp256k1() {
     let k1_vk_comp = Secp256k1VerifyingKey::from_spki_der(&k1_comp_spki).unwrap();
 
     let k1_sig = k1_from_sec1.sign(msg);
-    let k1_ecdh_a = k1_from_pkcs8.diffie_hellman(&k1_peer.verifying_key()).unwrap();
+    let k1_ecdh_a = k1_from_pkcs8
+        .diffie_hellman(&k1_peer.verifying_key())
+        .unwrap();
     let k1_ecdh_b = k1_peer.diffie_hellman(&k1_vk_comp).unwrap();
 
     let k1_dbg = format!("{:?}", PrivateKey::Secp256k1(k1_sk.clone()));
@@ -302,10 +311,15 @@ fn test_pem_and_der_rejection_cases() {
     let pem_err_ok = pem_bad_cases
         .iter()
         .all(|case| err_kind(decode_pem(case)) == Some(CryptoErrorKind::InvalidPem));
-    check(pem_err_ok, "PEM 境界異常系（空・ラベル不一致・不正Base64・余剰データ）拒否");
+    check(
+        pem_err_ok,
+        "PEM 境界異常系（空・ラベル不一致・不正Base64・余剰データ）拒否",
+    );
 
     // 2. DER 不正エンコーディング (InvalidAsn1Der)
-    let ed_spki_der = hex_vec("302a300506032b657003210019bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1");
+    let ed_spki_der = hex_vec(
+        "302a300506032b657003210019bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
+    );
     let mut ed_spki_trailing = ed_spki_der.clone();
     ed_spki_trailing.push(0x00);
 
@@ -323,30 +337,30 @@ fn test_pem_and_der_rejection_cases() {
     );
 
     let der_spki_bad = [
-        hex_vec("30800201000000"),                         // 不定長 0x80
-        hex_vec("30ff020100"),                             // 予約長 0xFF
-        hex_vec("3084ffffffff020100"),                     // オーバーフロー長
-        hex_vec("308901000000000000000000"),               // usize 幅超過長
-        hex_vec("3081050500"),                             // 非最短長 (0x81 0x05)
-        hex_vec("3082002a300506032b6570032100"),           // 長形式先頭冗長ゼロ
-        hex_vec("3005300306012a"),                         // 切り詰め入力
-        ed_spki_trailing,                                  // 末尾 1B ゴミ
-        ed_spki_null_param,                                // Ed25519 NULL パラメータ
-        ed_spki_unused1,                                   // unused_bits = 1
+        hex_vec("30800201000000"),               // 不定長 0x80
+        hex_vec("30ff020100"),                   // 予約長 0xFF
+        hex_vec("3084ffffffff020100"),           // オーバーフロー長
+        hex_vec("308901000000000000000000"),     // usize 幅超過長
+        hex_vec("3081050500"),                   // 非最短長 (0x81 0x05)
+        hex_vec("3082002a300506032b6570032100"), // 長形式先頭冗長ゼロ
+        hex_vec("3005300306012a"),               // 切り詰め入力
+        ed_spki_trailing,                        // 末尾 1B ゴミ
+        ed_spki_null_param,                      // Ed25519 NULL パラメータ
+        ed_spki_unused1,                         // unused_bits = 1
     ];
-    let der_spki_err_ok = der_spki_bad
-        .iter()
-        .all(|der| err_kind(PublicKey::from_spki_der(der)) == Some(CryptoErrorKind::InvalidAsn1Der));
+    let der_spki_err_ok = der_spki_bad.iter().all(|der| {
+        err_kind(PublicKey::from_spki_der(der)) == Some(CryptoErrorKind::InvalidAsn1Der)
+    });
 
     let pkcs8_bad_cases = [
-        hex_vec("300a0200300306012a0400"),                 // 空 INTEGER
-        hex_vec("300b0201ff300306012a0400"),               // 負 INTEGER
-        hex_vec("300c02020000300306012a0400"),             // 冗長先頭ゼロ INTEGER
-        ed_pkcs8_no_inner_oct,                             // Curve25519 内側 OCTET STRING 欠落
+        hex_vec("300a0200300306012a0400"),     // 空 INTEGER
+        hex_vec("300b0201ff300306012a0400"),   // 負 INTEGER
+        hex_vec("300c02020000300306012a0400"), // 冗長先頭ゼロ INTEGER
+        ed_pkcs8_no_inner_oct,                 // Curve25519 内側 OCTET STRING 欠落
     ];
-    let pkcs8_err_ok = pkcs8_bad_cases
-        .iter()
-        .all(|der| err_kind(PrivateKey::from_pkcs8_der(der)) == Some(CryptoErrorKind::InvalidAsn1Der));
+    let pkcs8_err_ok = pkcs8_bad_cases.iter().all(|der| {
+        err_kind(PrivateKey::from_pkcs8_der(der)) == Some(CryptoErrorKind::InvalidAsn1Der)
+    });
 
     check(
         der_spki_err_ok && pkcs8_err_ok,
@@ -376,18 +390,21 @@ fn test_pem_and_der_rejection_cases() {
     let mismatch_err = err_kind(PrivateKey::from_pkcs8_der(&ec_mismatch_pkcs8));
     let type_mismatch_ok = err_kind(P256SigningKey::from_pkcs8_pem(&k1_sk.to_pkcs8_pem()))
         == Some(CryptoErrorKind::InvalidPrivateKey)
-        && err_kind(P256VerifyingKey::from_spki_pem(&k1_sk.verifying_key().to_spki_pem()))
-            == Some(CryptoErrorKind::InvalidPublicKey)
+        && err_kind(P256VerifyingKey::from_spki_pem(
+            &k1_sk.verifying_key().to_spki_pem(),
+        )) == Some(CryptoErrorKind::InvalidPublicKey)
         && err_kind(Ed25519SigningKey::from_pkcs8_pem(&p256_sk.to_pkcs8_pem()))
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && err_kind(X25519PublicKey::from_spki_pem(&p256_sk.verifying_key().to_spki_pem()))
-            == Some(CryptoErrorKind::InvalidPublicKey);
+        && err_kind(X25519PublicKey::from_spki_pem(
+            &p256_sk.verifying_key().to_spki_pem(),
+        )) == Some(CryptoErrorKind::InvalidPublicKey);
 
     // RSA OID (1.2.840.113549.1.1.1) SPKI / PKCS#8 & P-384 OID (1.3.132.0.34) & ENCRYPTED PRIVATE KEY
     let rsa_spki_der = hex_vec("3017300d06092a864886f70d01010105000306003003020100");
     let rsa_pkcs8_der = hex_vec("3017020100300d06092a864886f70d01010105000403010203");
     let p384_spki_der = hex_vec("3018301006072a8648ce3d020106052b81040022030400040102");
-    let encrypted_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n";
+    let encrypted_pem =
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n";
 
     let unsupported_ok = err_kind(PublicKey::from_spki_der(&rsa_spki_der))
         == Some(CryptoErrorKind::UnsupportedAlgorithm)

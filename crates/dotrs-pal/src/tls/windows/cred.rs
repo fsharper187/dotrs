@@ -360,15 +360,9 @@ pub(super) fn decrypt_single_record(
 
     if status == SEC_E_OK {
         for buf in &buffers {
-            if buf.BufferType == SECBUFFER_DATA
-                && buf.cbBuffer > 0
-                && !buf.pvBuffer.is_null()
-            {
+            if buf.BufferType == SECBUFFER_DATA && buf.cbBuffer > 0 && !buf.pvBuffer.is_null() {
                 let slice = unsafe {
-                    core::slice::from_raw_parts(
-                        buf.pvBuffer as *const u8,
-                        buf.cbBuffer as usize,
-                    )
+                    core::slice::from_raw_parts(buf.pvBuffer as *const u8, buf.cbBuffer as usize)
                 };
                 out_plaintext.extend_from_slice(slice);
             }
@@ -395,10 +389,7 @@ pub(super) fn decrypt_single_record(
                 let extra_bytes_len = extra.cbBuffer as usize;
                 if !extra.pvBuffer.is_null() {
                     let slice = unsafe {
-                        core::slice::from_raw_parts(
-                            extra.pvBuffer as *const u8,
-                            extra_bytes_len,
-                        )
+                        core::slice::from_raw_parts(extra.pvBuffer as *const u8, extra_bytes_len)
                     };
                     renegotiate_token.extend_from_slice(slice);
                 } else if let Some(tail) = work

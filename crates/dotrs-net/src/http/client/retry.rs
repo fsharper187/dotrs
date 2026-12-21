@@ -122,7 +122,9 @@ impl HttpRetryPolicy {
         } else {
             None
         }
-        .unwrap_or_else(|| compute_exponential_backoff(self.initial_backoff, attempt, self.max_backoff));
+        .unwrap_or_else(|| {
+            compute_exponential_backoff(self.initial_backoff, attempt, self.max_backoff)
+        });
 
         let clamped = raw.min(self.max_backoff);
         if let Some(dl) = deadline_micros {
@@ -205,9 +207,7 @@ impl HttpClient {
                     Err(err)
                         if !err.is_timeout()
                             && !err.is_canceled()
-                            && request
-                                .stream_content()
-                                .is_none_or(StreamContent::can_open) => {}
+                            && request.stream_content().is_none_or(StreamContent::can_open) => {}
                     Err(err) => return Err(err),
                 }
             }
@@ -315,9 +315,7 @@ impl HttpClient {
                     Err(err)
                         if !err.is_timeout()
                             && !err.is_canceled()
-                            && request
-                                .stream_content()
-                                .is_none_or(StreamContent::can_open) => {}
+                            && request.stream_content().is_none_or(StreamContent::can_open) => {}
                     Err(err) => return Err(err),
                 }
             }
@@ -700,7 +698,9 @@ fn is_retryable_error(
     deadline_micros: Option<u64>,
     token: &CancellationToken,
 ) -> bool {
-    if err.is_canceled() || token.is_cancellation_requested() || is_deadline_exceeded(deadline_micros)
+    if err.is_canceled()
+        || token.is_cancellation_requested()
+        || is_deadline_exceeded(deadline_micros)
     {
         return false;
     }
@@ -732,7 +732,9 @@ fn parse_retry_after(headers: &HttpHeaders) -> Option<Duration> {
         });
     }
     let target = UtcDateTime::parse_http_date(raw)?;
-    let diff_nanos = target.unix_nanos().saturating_sub(UtcDateTime::now().unix_nanos());
+    let diff_nanos = target
+        .unix_nanos()
+        .saturating_sub(UtcDateTime::now().unix_nanos());
     if diff_nanos <= 0 {
         return Some(Duration::ZERO);
     }
@@ -743,7 +745,11 @@ fn parse_retry_after(headers: &HttpHeaders) -> Option<Duration> {
     )
 }
 
-fn compute_exponential_backoff(initial: Duration, attempt: usize, max_backoff: Duration) -> Duration {
+fn compute_exponential_backoff(
+    initial: Duration,
+    attempt: usize,
+    max_backoff: Duration,
+) -> Duration {
     if initial.is_zero() || max_backoff.is_zero() {
         return Duration::ZERO;
     }

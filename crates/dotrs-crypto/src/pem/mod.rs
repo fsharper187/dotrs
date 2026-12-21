@@ -6,8 +6,8 @@ use core::fmt;
 
 use crate::ct::{Zeroizing, fixed_time_eq, zeroize_bytes};
 use crate::ecc::{
-    Ed25519SigningKey, Ed25519VerifyingKey, P256SigningKey, P256VerifyingKey,
-    Secp256k1SigningKey, Secp256k1VerifyingKey, X25519PublicKey, X25519SecretKey,
+    Ed25519SigningKey, Ed25519VerifyingKey, P256SigningKey, P256VerifyingKey, Secp256k1SigningKey,
+    Secp256k1VerifyingKey, X25519PublicKey, X25519SecretKey,
 };
 use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
 use crate::pem::der::{
@@ -110,7 +110,9 @@ fn validate_pem_label(label: &str) -> CryptoResult<()> {
         return Err(pem_err("PEM ラベルが空です"));
     };
     if first == b' ' || first == b'-' || last == b' ' || last == b'-' {
-        return Err(pem_err("PEM ラベルの先頭または末尾に空白・ハイフンは使用できません"));
+        return Err(pem_err(
+            "PEM ラベルの先頭または末尾に空白・ハイフンは使用できません",
+        ));
     }
 
     let mut prev_space = false;
@@ -139,8 +141,10 @@ fn decode_b64_quantum(q: &[u8; 4], out: &mut Vec<u8>) -> CryptoResult<bool> {
         return Err(pem_err("PEM Base64 のパディング '=' の位置が不正です"));
     }
 
-    let v0 = decode_b64_val(b0).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
-    let v1 = decode_b64_val(b1).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
+    let v0 =
+        decode_b64_val(b0).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
+    let v1 =
+        decode_b64_val(b1).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
 
     if b2 == b'=' {
         if b3 != b'=' {
@@ -153,7 +157,8 @@ fn decode_b64_quantum(q: &[u8; 4], out: &mut Vec<u8>) -> CryptoResult<bool> {
         return Ok(true);
     }
 
-    let v2 = decode_b64_val(b2).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
+    let v2 =
+        decode_b64_val(b2).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
     if b3 == b'=' {
         if (v2 & 0x03) != 0 {
             return Err(pem_err("PEM Base64 の余りビットがゼロではありません"));
@@ -163,7 +168,8 @@ fn decode_b64_quantum(q: &[u8; 4], out: &mut Vec<u8>) -> CryptoResult<bool> {
         return Ok(true);
     }
 
-    let v3 = decode_b64_val(b3).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
+    let v3 =
+        decode_b64_val(b3).ok_or_else(|| pem_err("PEM Base64 に不正な文字が含まれています"))?;
     out.push((v0 << 2) | (v1 >> 4));
     out.push((v1 << 4) | (v2 >> 2));
     out.push((v2 << 6) | v3);
@@ -274,7 +280,11 @@ pub fn decode_pem(pem: &str) -> CryptoResult<(String, Vec<u8>)> {
 /// 秘密鍵向けのラベルと DER バイト列を 64 文字折り返し PEM（`Zeroizing<String>`）へエンコードします。
 pub fn encode_pem_secret(label: &str, der: &[u8]) -> Zeroizing<String> {
     let b64_len = der.len().div_ceil(3).saturating_mul(4);
-    let lines = if b64_len == 0 { 0 } else { b64_len.div_ceil(64) };
+    let lines = if b64_len == 0 {
+        0
+    } else {
+        b64_len.div_ceil(64)
+    };
     let cap = 32usize
         .saturating_add(label.len().saturating_mul(2))
         .saturating_add(b64_len)
@@ -384,7 +394,9 @@ pub(crate) fn decode_sec1_pem_label(pem: &str) -> CryptoResult<Zeroizing<Vec<u8>
 pub(crate) fn decode_spki_pem_label(pem: &str) -> CryptoResult<Vec<u8>> {
     let (label, der) = decode_pem(pem)?;
     if label != LABEL_PUBLIC_KEY {
-        return Err(pem_err("SPKI PEM のラベルは PUBLIC KEY である必要があります"));
+        return Err(pem_err(
+            "SPKI PEM のラベルは PUBLIC KEY である必要があります",
+        ));
     }
     Ok(der)
 }
@@ -427,7 +439,9 @@ fn parse_sec1_der_inner(
     let (priv_octets, opt_curve_oid, opt_pub) = top.read_sequence(|seq| {
         let version = seq.read_small_u8_version()?;
         if version != 1 {
-            return Err(der_err("SEC1 ECPrivateKey の version は 1 である必要があります"));
+            return Err(der_err(
+                "SEC1 ECPrivateKey の version は 1 である必要があります",
+            ));
         }
         let priv_octets = seq.read_octet_string()?;
         let opt_curve_oid = if seq.peek_tag() == Some(TAG_CTX_CONSTRUCTED_0) {
@@ -435,11 +449,14 @@ fn parse_sec1_der_inner(
         } else {
             None
         };
-        let opt_pub = if seq.peek_tag() == Some(TAG_CTX_CONSTRUCTED_1) {
-            Some(seq.read_context_explicit(TAG_CTX_CONSTRUCTED_1, |ctx| ctx.read_bit_string_bytes())?)
-        } else {
-            None
-        };
+        let opt_pub =
+            if seq.peek_tag() == Some(TAG_CTX_CONSTRUCTED_1) {
+                Some(seq.read_context_explicit(TAG_CTX_CONSTRUCTED_1, |ctx| {
+                    ctx.read_bit_string_bytes()
+                })?)
+            } else {
+                None
+            };
         Ok((priv_octets, opt_curve_oid, opt_pub))
     })?;
     top.expect_end()?;
@@ -471,7 +488,9 @@ fn parse_sec1_der_inner(
         },
         None => {
             if require_params {
-                return Err(der_err("汎用 SEC1 秘密鍵には曲線 OID パラメータ [0] が必須です"));
+                return Err(der_err(
+                    "汎用 SEC1 秘密鍵には曲線 OID パラメータ [0] が必須です",
+                ));
             }
             expected_curve.ok_or_else(|| der_err("SEC1 秘密鍵の曲線 OID が特定できません"))?
         }
@@ -651,7 +670,9 @@ impl PrivateKey {
         } else if label == LABEL_ENCRYPTED_PRIVATE_KEY {
             Err(unsupported_err())
         } else {
-            Err(pem_err("秘密鍵 PEM のラベルが PRIVATE KEY または EC PRIVATE KEY ではありません"))
+            Err(pem_err(
+                "秘密鍵 PEM のラベルが PRIVATE KEY または EC PRIVATE KEY ではありません",
+            ))
         }
     }
 
@@ -700,9 +721,9 @@ impl PublicKey {
 
         match alg {
             KeyAlgorithm::P256 => Ok(Self::P256(P256VerifyingKey::from_sec1_bytes(key_bytes)?)),
-            KeyAlgorithm::Secp256k1 => Ok(Self::Secp256k1(
-                Secp256k1VerifyingKey::from_sec1_bytes(key_bytes)?,
-            )),
+            KeyAlgorithm::Secp256k1 => Ok(Self::Secp256k1(Secp256k1VerifyingKey::from_sec1_bytes(
+                key_bytes,
+            )?)),
             KeyAlgorithm::Ed25519 => Ok(Self::Ed25519(Ed25519VerifyingKey::from_slice(key_bytes)?)),
             KeyAlgorithm::X25519 => Ok(Self::X25519(X25519PublicKey::from_slice(key_bytes)?)),
         }

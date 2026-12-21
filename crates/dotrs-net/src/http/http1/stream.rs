@@ -125,7 +125,10 @@ fn read_head_block_sync(
             if read_buf.is_empty() {
                 return Err(HttpError::ConnectionClosed);
             }
-            return Err(HttpError::Io(IoError::new(IoErrorKind::UnexpectedEof, eof_msg)));
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::UnexpectedEof,
+                eof_msg,
+            )));
         }
         let Some(received) = chunk.get(..n) else {
             return Err(HttpError::Io(IoError::new(
@@ -159,7 +162,10 @@ async fn read_head_block_async<R: AsyncRead>(
             if read_buf.is_empty() {
                 return Err(HttpError::ConnectionClosed);
             }
-            return Err(HttpError::Io(IoError::new(IoErrorKind::UnexpectedEof, eof_msg)));
+            return Err(HttpError::Io(IoError::new(
+                IoErrorKind::UnexpectedEof,
+                eof_msg,
+            )));
         }
         let Some(received) = chunk.get(..n) else {
             return Err(HttpError::Io(IoError::new(
@@ -504,12 +510,15 @@ fn parse_request_head_bytes(head_bytes: &[u8]) -> HttpResult<HttpRequestHead> {
     let req_line = core::str::from_utf8(req_line_bytes)
         .map_err(|_| HttpError::InvalidProtocol("HTTP リクエスト行が UTF-8 ではありません"))?;
 
-    let (method_str, after_method) = req_line
-        .split_once(' ')
-        .ok_or(HttpError::InvalidProtocol("HTTP リクエスト行の形式が不正です"))?;
-    let (target_str, version_str) = after_method
-        .split_once(' ')
-        .ok_or(HttpError::InvalidProtocol("HTTP リクエスト行の形式が不正です"))?;
+    let (method_str, after_method) = req_line.split_once(' ').ok_or(HttpError::InvalidProtocol(
+        "HTTP リクエスト行の形式が不正です",
+    ))?;
+    let (target_str, version_str) =
+        after_method
+            .split_once(' ')
+            .ok_or(HttpError::InvalidProtocol(
+                "HTTP リクエスト行の形式が不正です",
+            ))?;
     if target_str.is_empty() || target_str.contains(' ') {
         return Err(HttpError::InvalidProtocol(
             "HTTP リクエストターゲットが不正です",
@@ -671,12 +680,12 @@ pub(super) async fn write_stream_request_with_token_async<W: AsyncWrite>(
                     }
                     break;
                 }
-                let next_sent = sent
-                    .checked_add(chunk.len() as u64)
-                    .ok_or(HttpError::Io(IoError::new(
-                        IoErrorKind::InvalidData,
-                        "StreamContent の読取サイズが上限を超過しました",
-                    )))?;
+                let next_sent =
+                    sent.checked_add(chunk.len() as u64)
+                        .ok_or(HttpError::Io(IoError::new(
+                            IoErrorKind::InvalidData,
+                            "StreamContent の読取サイズが上限を超過しました",
+                        )))?;
                 if next_sent > expected_len {
                     return Err(HttpError::Io(IoError::new(
                         IoErrorKind::InvalidData,

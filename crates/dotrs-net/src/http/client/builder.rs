@@ -215,11 +215,7 @@ impl HttpClientBuilder {
     }
 
     /// 指定した `Content-Encoding` 名（例: `"gzip"`, `"zstd"`）用の展開デコーダファクトリを登録します。
-    pub fn register_content_decoder<F>(
-        mut self,
-        encoding: &str,
-        factory: F,
-    ) -> HttpResult<Self>
+    pub fn register_content_decoder<F>(mut self, encoding: &str, factory: F) -> HttpResult<Self>
     where
         F: Fn() -> IoResult<Box<dyn ContentDecoder>> + Send + Sync + 'static,
     {

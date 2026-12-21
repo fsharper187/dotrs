@@ -299,7 +299,14 @@ fn test_fips197_aes_block_vectors() {
     );
 }
 
-fn verify_gcm128_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, ct_hex: &str, tag_hex: &str) -> bool {
+fn verify_gcm128_case(
+    key_hex: &str,
+    iv_hex: &str,
+    pt_hex: &str,
+    aad_hex: &str,
+    ct_hex: &str,
+    tag_hex: &str,
+) -> bool {
     let key: [u8; 16] = hex_bytes(key_hex).try_into().unwrap();
     let iv: [u8; 12] = hex_bytes(iv_hex).try_into().unwrap();
     let pt = hex_bytes(pt_hex);
@@ -307,7 +314,9 @@ fn verify_gcm128_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, 
 
     let cipher = Aes128Gcm::new(&key);
     let mut buf = pt.clone();
-    let tag = cipher.encrypt_in_place_detached(&iv, &aad, &mut buf).unwrap();
+    let tag = cipher
+        .encrypt_in_place_detached(&iv, &aad, &mut buf)
+        .unwrap();
     let sealed = cipher.encrypt(&iv, &aad, &pt).unwrap();
 
     let mut dec_buf = buf.clone();
@@ -327,7 +336,14 @@ fn verify_gcm128_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, 
         && dec_alloc_ok
 }
 
-fn verify_gcm256_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, ct_hex: &str, tag_hex: &str) -> bool {
+fn verify_gcm256_case(
+    key_hex: &str,
+    iv_hex: &str,
+    pt_hex: &str,
+    aad_hex: &str,
+    ct_hex: &str,
+    tag_hex: &str,
+) -> bool {
     let key: [u8; 32] = hex_bytes(key_hex).try_into().unwrap();
     let iv: [u8; 12] = hex_bytes(iv_hex).try_into().unwrap();
     let pt = hex_bytes(pt_hex);
@@ -335,7 +351,9 @@ fn verify_gcm256_case(key_hex: &str, iv_hex: &str, pt_hex: &str, aad_hex: &str, 
 
     let cipher = Aes256Gcm::new(&key);
     let mut buf = pt.clone();
-    let tag = cipher.encrypt_in_place_detached(&iv, &aad, &mut buf).unwrap();
+    let tag = cipher
+        .encrypt_in_place_detached(&iv, &aad, &mut buf)
+        .unwrap();
     let sealed = cipher.encrypt(&iv, &aad, &pt).unwrap();
 
     let mut dec_buf = buf.clone();
@@ -588,30 +606,48 @@ fn test_aes_gcm_tamper_zeroize_and_errors() {
 
     let key_err_ok = Aes128Gcm::from_key_slice(&[]).err().map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes128Gcm::from_key_slice(&[0u8; 15]).err().map(|e| e.kind())
+        && Aes128Gcm::from_key_slice(&[0u8; 15])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes128Gcm::from_key_slice(&[0u8; 17]).err().map(|e| e.kind())
+        && Aes128Gcm::from_key_slice(&[0u8; 17])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes128Gcm::from_key_slice(&[0u8; 32]).err().map(|e| e.kind())
+        && Aes128Gcm::from_key_slice(&[0u8; 32])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
         && Aes256Gcm::from_key_slice(&[]).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes256Gcm::from_key_slice(&[0u8; 16]).err().map(|e| e.kind())
+        && Aes256Gcm::from_key_slice(&[0u8; 16])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes256Gcm::from_key_slice(&[0u8; 31]).err().map(|e| e.kind())
+        && Aes256Gcm::from_key_slice(&[0u8; 31])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength)
-        && Aes256Gcm::from_key_slice(&[0u8; 33]).err().map(|e| e.kind())
+        && Aes256Gcm::from_key_slice(&[0u8; 33])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidKeyLength);
 
     let tag_err_ok = c128.decrypt(&nonce, aad, &[]).err().map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidTagLength)
         && c128.decrypt(&nonce, aad, &[0u8; 1]).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidTagLength)
-        && c128.decrypt(&nonce, aad, &[0u8; 15]).err().map(|e| e.kind())
+        && c128
+            .decrypt(&nonce, aad, &[0u8; 15])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidTagLength)
         && c256.decrypt(&nonce, aad, &[]).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidTagLength)
-        && c256.decrypt(&nonce, aad, &[0u8; 15]).err().map(|e| e.kind())
+        && c256
+            .decrypt(&nonce, aad, &[0u8; 15])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidTagLength);
 
     let r128 = Aes128Gcm::create_random().unwrap().clone();

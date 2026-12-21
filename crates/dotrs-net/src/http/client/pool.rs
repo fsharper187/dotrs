@@ -345,7 +345,10 @@ impl ClientInner {
 }
 
 fn canceled_io_error() -> IoError {
-    IoError::new(IoErrorKind::OperationCanceled, "HTTP 操作はキャンセルされました")
+    IoError::new(
+        IoErrorKind::OperationCanceled,
+        "HTTP 操作はキャンセルされました",
+    )
 }
 
 #[cfg(feature = "tls")]

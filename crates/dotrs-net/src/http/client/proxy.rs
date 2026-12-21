@@ -16,20 +16,20 @@ use dotrs_core::System::IO::{AsyncWrite, Write};
 use super::builder::ClientInner;
 #[cfg(feature = "tls")]
 use super::pool::CancellableHttpStream;
+#[cfg(feature = "tls")]
+use super::pool::run_tls_cancellable;
 use super::pool::{
     ActiveConnection, HttpStream, PoolKey, connect_tcp_sync, connect_tcp_with_token_async,
     lookup_host_with_token_async, remaining_timeout,
 };
-#[cfg(feature = "tls")]
-use super::pool::run_tls_cancellable;
 use crate::dns::Dns;
 #[cfg(feature = "tls")]
 use crate::http::headers::validate_header_value;
 #[cfg(feature = "tls")]
 use crate::http::http1::{read_response_head, read_response_head_async};
+use crate::http::{HttpError, HttpHeaders, HttpResult};
 #[cfg(feature = "tls")]
 use crate::http::{HttpMethod, HttpResponseHead};
-use crate::http::{HttpError, HttpHeaders, HttpResult};
 use crate::ip_network::IPNetwork;
 #[cfg(feature = "tls")]
 use crate::tls::TlsStream;
@@ -116,7 +116,12 @@ impl NoProxyRule {
         })
     }
 
-    fn matches(&self, target_host: &str, target_ip: Option<IpAddr>, target_port: Option<u16>) -> bool {
+    fn matches(
+        &self,
+        target_host: &str,
+        target_ip: Option<IpAddr>,
+        target_port: Option<u16>,
+    ) -> bool {
         match self {
             Self::Wildcard => true,
             Self::Cidr(net) => target_ip.is_some_and(|ip| net.contains(ip)),
@@ -170,7 +175,10 @@ impl fmt::Debug for HttpProxy {
         };
         f.debug_struct("HttpProxy")
             .field("uri", &masked_uri)
-            .field("basic_auth", &self.basic_auth.as_ref().map(|_| "<REDACTED>"))
+            .field(
+                "basic_auth",
+                &self.basic_auth.as_ref().map(|_| "<REDACTED>"),
+            )
             .field("no_proxy_rules_count", &self.no_proxy_rules.len())
             .finish()
     }
@@ -252,8 +260,8 @@ impl HttpProxy {
         }
 
         let mut no_proxy_rules = Vec::new();
-        if let Some(no_proxy_val) =
-            get_non_empty_var(&get_var, "NO_PROXY").or_else(|| get_non_empty_var(&get_var, "no_proxy"))
+        if let Some(no_proxy_val) = get_non_empty_var(&get_var, "NO_PROXY")
+            .or_else(|| get_non_empty_var(&get_var, "no_proxy"))
         {
             append_no_proxy_rules(&mut no_proxy_rules, &no_proxy_val);
         }

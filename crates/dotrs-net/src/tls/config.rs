@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 use core::fmt;
 use dotrs_core::System::IO::{IoError, IoErrorKind, IoResult};
 use dotrs_pal::tls::{
-    CertificateContext, PalClientAuth, RootCertStore, SP_PROT_TLS1_2_CLIENT,
-    SP_PROT_TLS1_2_SERVER, SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER,
+    CertificateContext, PalClientAuth, RootCertStore, SP_PROT_TLS1_2_CLIENT, SP_PROT_TLS1_2_SERVER,
+    SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER,
 };
 
 /// ネゴシエート対象または確立済みの TLS プロトコルバージョン（.NET の `SslProtocols` に相当）

@@ -434,10 +434,7 @@ impl TlsSession {
                         }
                         self.peer_cert_present = false;
                     } else {
-                        verify_client_cert(
-                            remote_guard.0,
-                            self.trust_store.as_ref().map(|s| s.0),
-                        )?;
+                        verify_client_cert(remote_guard.0, self.trust_store.as_ref().map(|s| s.0))?;
                         self.peer_cert_present = true;
                     }
                 }

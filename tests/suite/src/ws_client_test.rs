@@ -89,7 +89,10 @@ fn handle_echo_ws_session<S: Read + Write>(stream: &mut S, expected_target: &str
     };
     let req_ok = head.method == HttpMethod::Get
         && head.raw_target == expected_target
-        && head.headers.get("Upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+        && head
+            .headers
+            .get("Upgrade")
+            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
         && head.headers.get("Sec-WebSocket-Version") == Some("13")
         && head.headers.get("Sec-WebSocket-Protocol") == Some("chat.v1, chat.v2")
         && head.headers.get("X-Client") == Some("dotrs");
@@ -109,7 +112,9 @@ fn handle_echo_ws_session<S: Read + Write>(stream: &mut S, expected_target: &str
         &compute_websocket_accept(key),
         "Sec-WebSocket-Protocol: chat.v1\r\nX-Server: dotrs-ws\r\n",
     );
-    if srv_codec.encode_text("初期プッシュメッセージ", &mut combined).is_err()
+    if srv_codec
+        .encode_text("初期プッシュメッセージ", &mut combined)
+        .is_err()
         || srv_send_wire(stream, &combined).is_err()
     {
         return false;
@@ -120,7 +125,9 @@ fn handle_echo_ws_session<S: Read + Write>(stream: &mut S, expected_target: &str
         return false;
     };
     let mut out = Vec::new();
-    if srv_codec.encode_text(&format!("echo:{txt}"), &mut out).is_err()
+    if srv_codec
+        .encode_text(&format!("echo:{txt}"), &mut out)
+        .is_err()
         || srv_send_wire(stream, &out).is_err()
     {
         return false;
@@ -171,7 +178,11 @@ fn verify_roundtrip_client(ws: &mut ClientWebSocket, is_async: bool) -> bool {
     } else {
         ws.receive()
     };
-    if push_msg.ok() != Some(WebSocketMessage::Text(String::from("初期プッシュメッセージ"))) {
+    if push_msg.ok()
+        != Some(WebSocketMessage::Text(String::from(
+            "初期プッシュメッセージ",
+        )))
+    {
         return false;
     }
 
@@ -194,7 +205,9 @@ fn verify_roundtrip_client(ws: &mut ClientWebSocket, is_async: bool) -> bool {
         return false;
     }
 
-    let payload_32k: Vec<u8> = (0..32_768usize).map(|i| ((i * 5 + 3) & 0xFF) as u8).collect();
+    let payload_32k: Vec<u8> = (0..32_768usize)
+        .map(|i| ((i * 5 + 3) & 0xFF) as u8)
+        .collect();
     let send_bin_ok = if is_async {
         dotrs_async::block_on(ws.send_binary_async(&payload_32k)).is_ok()
     } else {
@@ -283,7 +296,11 @@ fn test_ws_manual_pong_half_close_and_proxy() {
         let mut buf1 = Vec::new();
         let head1 = read_request_head(&mut tcp1, &mut buf1, &Http1Options::new()).unwrap();
         let key1 = head1.headers.get("Sec-WebSocket-Key").unwrap();
-        srv_send_wire(&mut tcp1, &build_101_wire(&compute_websocket_accept(key1), "")).unwrap();
+        srv_send_wire(
+            &mut tcp1,
+            &build_101_wire(&compute_websocket_accept(key1), ""),
+        )
+        .unwrap();
 
         let srv_codec = WebSocketCodec::new(WebSocketRole::Server);
         let mut dec1 =
@@ -295,9 +312,14 @@ fn test_ws_manual_pong_half_close_and_proxy() {
         let half_close = srv_read_msg(&mut tcp1, &mut dec1).unwrap();
 
         out.clear();
-        srv_codec.encode_text("tail-after-close-output", &mut out).unwrap();
         srv_codec
-            .encode_close(Some((WebSocketCloseStatus::NormalClosure, "half-done")), &mut out)
+            .encode_text("tail-after-close-output", &mut out)
+            .unwrap();
+        srv_codec
+            .encode_close(
+                Some((WebSocketCloseStatus::NormalClosure, "half-done")),
+                &mut out,
+            )
             .unwrap();
         srv_send_wire(&mut tcp1, &out).unwrap();
 
@@ -306,7 +328,11 @@ fn test_ws_manual_pong_half_close_and_proxy() {
         let mut buf2 = Vec::new();
         let head2 = read_request_head(&mut tcp2, &mut buf2, &Http1Options::new()).unwrap();
         let key2 = head2.headers.get("Sec-WebSocket-Key").unwrap();
-        srv_send_wire(&mut tcp2, &build_101_wire(&compute_websocket_accept(key2), "")).unwrap();
+        srv_send_wire(
+            &mut tcp2,
+            &build_101_wire(&compute_websocket_accept(key2), ""),
+        )
+        .unwrap();
         let mut dec2 =
             WebSocketCodec::with_initial_buffer(WebSocketRole::Server, Default::default(), buf2);
         out.clear();
@@ -336,7 +362,8 @@ fn test_ws_manual_pong_half_close_and_proxy() {
     let mut ws1 = ClientWebSocket::connect_with_options(&url, &no_auto_opts).unwrap();
     let got_ping = ws1.receive().unwrap() == WebSocketMessage::Ping(b"manual-hb".to_vec());
     ws1.send_pong(b"manual-hb").unwrap();
-    ws1.close_output(WebSocketCloseStatus::NormalClosure, "half").unwrap();
+    ws1.close_output(WebSocketCloseStatus::NormalClosure, "half")
+        .unwrap();
     let state_after_half = ws1.state() == WebSocketState::CloseSent;
     let send_blocked_half = ws1
         .send_text("nope")
@@ -349,7 +376,8 @@ fn test_ws_manual_pong_half_close_and_proxy() {
     let mut ws2 = ClientWebSocket::connect(&url).unwrap();
     let srv_close = ws2.receive().unwrap();
     let state_close_recv = ws2.state() == WebSocketState::CloseReceived;
-    ws2.close(WebSocketCloseStatus::NormalClosure, "ack").unwrap();
+    ws2.close(WebSocketCloseStatus::NormalClosure, "ack")
+        .unwrap();
     let state_closed_2 = ws2.state() == WebSocketState::Closed;
     let half_joined = srv.join();
 
@@ -364,7 +392,11 @@ fn test_ws_manual_pong_half_close_and_proxy() {
         let head = read_request_head(&mut tcp, &mut buf, &Http1Options::new()).unwrap();
         let no_auth_leak = !head.headers.contains("Proxy-Authorization");
         let key = head.headers.get("Sec-WebSocket-Key").unwrap();
-        srv_send_wire(&mut tcp, &build_101_wire(&compute_websocket_accept(key), "")).unwrap();
+        srv_send_wire(
+            &mut tcp,
+            &build_101_wire(&compute_websocket_accept(key), ""),
+        )
+        .unwrap();
         let srv_codec = WebSocketCodec::new(WebSocketRole::Server);
         let mut dec =
             WebSocketCodec::with_initial_buffer(WebSocketRole::Server, Default::default(), buf);
@@ -414,14 +446,19 @@ fn test_ws_manual_pong_half_close_and_proxy() {
     })
     .unwrap();
 
-    let proxy = HttpProxy::parse(&format!("http://user:p%40ss@127.0.0.1:{}", proxy_addr.port()))
-        .unwrap();
+    let proxy = HttpProxy::parse(&format!(
+        "http://user:p%40ss@127.0.0.1:{}",
+        proxy_addr.port()
+    ))
+    .unwrap();
     let proxy_opts = ClientWebSocketOptions::new().with_proxy(proxy);
     let proxied_url = format!("ws://target.ws.local:{}/tunnel", target_addr.port());
     let mut ws_proxied = ClientWebSocket::connect_with_options(&proxied_url, &proxy_opts).unwrap();
     ws_proxied.send_text("hello-proxy").unwrap();
     let proxied_reply = ws_proxied.receive().unwrap();
-    ws_proxied.close(WebSocketCloseStatus::NormalClosure, "ok").unwrap();
+    ws_proxied
+        .close(WebSocketCloseStatus::NormalClosure, "ok")
+        .unwrap();
     drop(ws_proxied);
     let evil_proxy_err = ClientWebSocket::connect_with_options(&proxied_url, &proxy_opts);
     let proxy_joined = proxy_srv.join();
@@ -432,9 +469,15 @@ fn test_ws_manual_pong_half_close_and_proxy() {
             && state_after_half
             && send_blocked_half
             && tail_msg == WebSocketMessage::Text(String::from("tail-after-close-output"))
-            && matches!(close_msg, WebSocketMessage::Close(Some((WebSocketCloseStatus::NormalClosure, _))))
+            && matches!(
+                close_msg,
+                WebSocketMessage::Close(Some((WebSocketCloseStatus::NormalClosure, _)))
+            )
             && state_after_peer_close
-            && matches!(srv_close, WebSocketMessage::Close(Some((WebSocketCloseStatus::GoingAway, _))))
+            && matches!(
+                srv_close,
+                WebSocketMessage::Close(Some((WebSocketCloseStatus::GoingAway, _)))
+            )
             && state_close_recv
             && state_closed_2
             && half_joined
@@ -513,19 +556,29 @@ fn test_wss_async_roundtrip() {
 
 fn test_ws_errors_and_cancellation() {
     // 1) 予約ヘッダ・サブプロトコルトークン・非 WS スキーム拒否
-    let reserved_err = ["Host", "upgrade", "CONNECTION", "Sec-WebSocket-Key", "sec-websocket-version", "Sec-WebSocket-Protocol"]
-        .iter()
-        .all(|h| {
-            let mut o = ClientWebSocketOptions::new();
-            matches!(o.set_header(h, "x"), Err(HttpError::InvalidHeader(_)))
-                && matches!(
-                    ClientWebSocketOptions::new().with_header(h, "x"),
-                    Err(HttpError::InvalidHeader(_))
-                )
-        });
-    let bad_proto_err = ["", "a,b", "a b", "a\r\nb"]
-        .iter()
-        .all(|p| matches!(ClientWebSocketOptions::new().with_subprotocol(p), Err(HttpError::InvalidHeader(_))));
+    let reserved_err = [
+        "Host",
+        "upgrade",
+        "CONNECTION",
+        "Sec-WebSocket-Key",
+        "sec-websocket-version",
+        "Sec-WebSocket-Protocol",
+    ]
+    .iter()
+    .all(|h| {
+        let mut o = ClientWebSocketOptions::new();
+        matches!(o.set_header(h, "x"), Err(HttpError::InvalidHeader(_)))
+            && matches!(
+                ClientWebSocketOptions::new().with_header(h, "x"),
+                Err(HttpError::InvalidHeader(_))
+            )
+    });
+    let bad_proto_err = ["", "a,b", "a b", "a\r\nb"].iter().all(|p| {
+        matches!(
+            ClientWebSocketOptions::new().with_subprotocol(p),
+            Err(HttpError::InvalidHeader(_))
+        )
+    });
     let bad_scheme = matches!(
         ClientWebSocket::connect("http://127.0.0.1:80/ws"),
         Err(HttpError::UnsupportedScheme)
@@ -553,22 +606,34 @@ fn test_ws_errors_and_cancellation() {
                     let _ = tcp.flush();
                 }
                 1 => {
-                    let _ = srv_send_wire(&mut tcp, &build_101_wire("AAAAAAAAAAAAAAAAAAAAAAAAAAA=", ""));
+                    let _ = srv_send_wire(
+                        &mut tcp,
+                        &build_101_wire("AAAAAAAAAAAAAAAAAAAAAAAAAAA=", ""),
+                    );
                 }
                 2 => {
                     let _ = srv_send_wire(
                         &mut tcp,
-                        &build_101_wire(&compute_websocket_accept(key), "Sec-WebSocket-Protocol: chat.v1\r\n"),
+                        &build_101_wire(
+                            &compute_websocket_accept(key),
+                            "Sec-WebSocket-Protocol: chat.v1\r\n",
+                        ),
                     );
                 }
                 3 => {
                     let _ = srv_send_wire(
                         &mut tcp,
-                        &build_101_wire(&compute_websocket_accept(key), "Sec-WebSocket-Protocol: evil.v9\r\n"),
+                        &build_101_wire(
+                            &compute_websocket_accept(key),
+                            "Sec-WebSocket-Protocol: evil.v9\r\n",
+                        ),
                     );
                 }
                 _ => {
-                    let _ = srv_send_wire(&mut tcp, &build_101_wire(&compute_websocket_accept(key), ""));
+                    let _ = srv_send_wire(
+                        &mut tcp,
+                        &build_101_wire(&compute_websocket_accept(key), ""),
+                    );
                     let mut tmp = [0u8; 64];
                     let _ = tcp.read(&mut tmp);
                 }
@@ -581,10 +646,17 @@ fn test_ws_errors_and_cancellation() {
     let err_403 = ClientWebSocket::connect(&url)
         .err()
         .is_some_and(|e| e.status_code() == Some(HttpStatusCode::FORBIDDEN));
-    let err_accept = matches!(ClientWebSocket::connect(&url), Err(HttpError::InvalidProtocol(_)));
-    let err_unsolicited_proto =
-        matches!(ClientWebSocket::connect(&url), Err(HttpError::InvalidProtocol(_)));
-    let proto_opts = ClientWebSocketOptions::new().with_subprotocol("chat.v1").unwrap();
+    let err_accept = matches!(
+        ClientWebSocket::connect(&url),
+        Err(HttpError::InvalidProtocol(_))
+    );
+    let err_unsolicited_proto = matches!(
+        ClientWebSocket::connect(&url),
+        Err(HttpError::InvalidProtocol(_))
+    );
+    let proto_opts = ClientWebSocketOptions::new()
+        .with_subprotocol("chat.v1")
+        .unwrap();
     let err_mismatch_proto = matches!(
         ClientWebSocket::connect_with_options(&url, &proto_opts),
         Err(HttpError::InvalidProtocol(_))
@@ -623,7 +695,8 @@ fn test_ws_errors_and_cancellation() {
                 if let Ok(head) = read_request_head(&mut tls, &mut buf, &Http1Options::new())
                     && let Some(k) = head.headers.get("Sec-WebSocket-Key")
                 {
-                    let _ = srv_send_wire(&mut tls, &build_101_wire(&compute_websocket_accept(k), ""));
+                    let _ =
+                        srv_send_wire(&mut tls, &build_101_wire(&compute_websocket_accept(k), ""));
                     let mut tmp = [0u8; 64];
                     let _ = tls.read(&mut tmp);
                 }
@@ -642,7 +715,8 @@ fn test_ws_errors_and_cancellation() {
             let t0 = dotrs_pal::now_micros();
             let res = ws.receive_with_token_async(&tok).await;
             let elapsed = (dotrs_pal::now_micros() - t0) / 1_000;
-            res.err().is_some_and(|e| e.kind() == IoErrorKind::OperationCanceled)
+            res.err()
+                .is_some_and(|e| e.kind() == IoErrorKind::OperationCanceled)
                 && elapsed < 1_000
                 && ws.state() == WebSocketState::Aborted
         });

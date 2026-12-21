@@ -276,7 +276,11 @@ impl P256VerifyingKey {
     }
 
     /// 事前計算済み 32 バイトダイジェストに対し、FIPS 186-5 準拠で ECDSA 署名を検証します。
-    pub fn verify_prehashed(&self, digest: &[u8; 32], signature: &P256Signature) -> CryptoResult<()> {
+    pub fn verify_prehashed(
+        &self,
+        digest: &[u8; 32],
+        signature: &P256Signature,
+    ) -> CryptoResult<()> {
         let r = Scalar::from_be_bytes_nonzero(&signature.r).ok_or_else(|| {
             CryptoError::new(
                 CryptoErrorKind::SignatureVerificationFailed,

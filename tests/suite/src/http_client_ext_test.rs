@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use dotrs_core::System::Console;
 use dotrs_core::System::IO::{AsyncRead, Cursor, IoError, IoErrorKind, IoResult, Read, Write};
 use dotrs_net::System::Net::Http::{
-    BodyFraming, ContentDecoder, Http1Options, HttpClient, HttpError, HttpMethod,
-    HttpResponseHead, HttpStatusCode, MultipartFormDataContent, StreamContent, read_request_head,
+    BodyFraming, ContentDecoder, Http1Options, HttpClient, HttpError, HttpMethod, HttpResponseHead,
+    HttpStatusCode, MultipartFormDataContent, StreamContent, read_request_head,
     write_response_head,
 };
 use dotrs_net::System::Net::Sockets::TcpListener;
@@ -71,8 +71,7 @@ fn rle_encode(src: &[u8]) -> Vec<u8> {
     while i < src.len() {
         let byte = src[i];
         let mut count = 1u8;
-        while i + (count as usize) < src.len() && src[i + (count as usize)] == byte && count < 255
-        {
+        while i + (count as usize) < src.len() && src[i + (count as usize)] == byte && count < 255 {
             count += 1;
         }
         out.push(count);
@@ -160,13 +159,18 @@ fn build_large_text() -> String {
 
 pub fn run() {
     // 1. デコーダ登録バリデーション（トークン文字・identity 拒否）
-    let bad_empty = HttpClient::builder().register_content_decoder("", || Ok(Box::new(RleDecoder::new())));
-    let bad_space = HttpClient::builder().register_content_decoder("x rle", || Ok(Box::new(RleDecoder::new())));
-    let bad_comma = HttpClient::builder().register_content_decoder("gzip,br", || Ok(Box::new(RleDecoder::new())));
-    let bad_crlf = HttpClient::builder().register_content_decoder("gzip\r\n", || Ok(Box::new(RleDecoder::new())));
-    let bad_identity = HttpClient::builder().register_content_decoder("identity", || Ok(Box::new(RleDecoder::new())));
-    let bad_identity_upper =
-        HttpClient::builder().register_content_decoder("IDENTITY", || Ok(Box::new(RleDecoder::new())));
+    let bad_empty =
+        HttpClient::builder().register_content_decoder("", || Ok(Box::new(RleDecoder::new())));
+    let bad_space =
+        HttpClient::builder().register_content_decoder("x rle", || Ok(Box::new(RleDecoder::new())));
+    let bad_comma = HttpClient::builder()
+        .register_content_decoder("gzip,br", || Ok(Box::new(RleDecoder::new())));
+    let bad_crlf = HttpClient::builder()
+        .register_content_decoder("gzip\r\n", || Ok(Box::new(RleDecoder::new())));
+    let bad_identity = HttpClient::builder()
+        .register_content_decoder("identity", || Ok(Box::new(RleDecoder::new())));
+    let bad_identity_upper = HttpClient::builder()
+        .register_content_decoder("IDENTITY", || Ok(Box::new(RleDecoder::new())));
 
     check(
         matches!(bad_empty, Err(HttpError::InvalidHeader(_)))
@@ -237,7 +241,9 @@ pub fn run() {
                         }
                         let mut resp = HttpResponseHead::new(HttpStatusCode::OK);
                         resp.framing = BodyFraming::ContentLength(rle_payload_bg.len() as u64);
-                        let _ = resp.headers.set("Content-Type", "text/plain; charset=utf-8");
+                        let _ = resp
+                            .headers
+                            .set("Content-Type", "text/plain; charset=utf-8");
                         let _ = resp.headers.set("Content-Encoding", "x-rle");
                         if write_response_head(&mut tcp, &resp).is_err()
                             || tcp.write_all(&rle_payload_bg).is_err()
@@ -257,8 +263,8 @@ pub fn run() {
                         let mut pos = 0usize;
                         let mut step = 0usize;
                         while pos < rle_payload_bg.len() {
-                            let sz = odd_sizes[step % odd_sizes.len()]
-                                .min(rle_payload_bg.len() - pos);
+                            let sz =
+                                odd_sizes[step % odd_sizes.len()].min(rle_payload_bg.len() - pos);
                             let chunk_hdr = format!("{:X}\r\n", sz);
                             let part = &rle_payload_bg[pos..pos + sz];
                             if tcp.write_all(chunk_hdr.as_bytes()).is_err()
@@ -276,7 +282,9 @@ pub fn run() {
                     "/rle/multi" => {
                         let mut resp = HttpResponseHead::new(HttpStatusCode::OK);
                         resp.framing = BodyFraming::ContentLength(multi_payload_bg.len() as u64);
-                        let _ = resp.headers.set("Content-Encoding", "identity, x-rle, x-xor");
+                        let _ = resp
+                            .headers
+                            .set("Content-Encoding", "identity, x-rle, x-xor");
                         let _ = write_response_head(&mut tcp, &resp);
                         let _ = tcp.write_all(&multi_payload_bg);
                     }
@@ -341,7 +349,10 @@ pub fn run() {
 
     let (stream_bytes, stream_ce_removed, stream_cl_removed, idle_after_stream) =
         dotrs_async::block_on(async {
-            let mut stream = rle_client.get_stream_async("/rle/chunked-odd").await.unwrap();
+            let mut stream = rle_client
+                .get_stream_async("/rle/chunked-odd")
+                .await
+                .unwrap();
             let ce_removed = !stream.headers().contains("Content-Encoding");
             let cl_removed = !stream.headers().contains("Content-Length");
             let mut out = Vec::new();
@@ -573,7 +584,11 @@ pub fn run() {
                     } else {
                         false
                     };
-                    let msg = if ok { b"sized-ok".as_slice() } else { b"sized-bad".as_slice() };
+                    let msg = if ok {
+                        b"sized-ok".as_slice()
+                    } else {
+                        b"sized-bad".as_slice()
+                    };
                     let mut resp = HttpResponseHead::new(HttpStatusCode::OK);
                     resp.framing = BodyFraming::ContentLength(msg.len() as u64);
                     let _ = write_response_head(&mut tcp, &resp);
@@ -587,7 +602,11 @@ pub fn run() {
                     } else {
                         false
                     };
-                    let msg = if ok { b"chunked-ok".as_slice() } else { b"chunked-bad".as_slice() };
+                    let msg = if ok {
+                        b"chunked-ok".as_slice()
+                    } else {
+                        b"chunked-bad".as_slice()
+                    };
                     let mut resp = HttpResponseHead::new(HttpStatusCode::OK);
                     resp.framing = BodyFraming::ContentLength(msg.len() as u64);
                     let _ = write_response_head(&mut tcp, &resp);

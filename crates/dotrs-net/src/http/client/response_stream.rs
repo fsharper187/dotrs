@@ -308,15 +308,20 @@ impl HttpResponseStream {
                     } else if has_decompressor {
                         return Ok(PreReadAction::NeedBufferedRead(max_take.min(4096)));
                     } else {
-                        return Ok(PreReadAction::NeedContentLengthRead(buf.len().min(max_take)));
+                        return Ok(PreReadAction::NeedContentLengthRead(
+                            buf.len().min(max_take),
+                        ));
                     }
                 }
                 StreamBodyState::Chunked { decoder } => {
                     let Some(conn) = self.conn.as_mut() else {
                         return Err(self.lost_connection_err());
                     };
-                    match decoder.feed(&mut conn.read_buf, &mut self.decoded_buf, &self.http1_options)
-                    {
+                    match decoder.feed(
+                        &mut conn.read_buf,
+                        &mut self.decoded_buf,
+                        &self.http1_options,
+                    ) {
                         Ok(ChunkStep::Finished) => {
                             self.flush_decoded_to_decompressor();
                             self.finish_raw_framing();
@@ -563,7 +568,10 @@ impl HttpClient {
     }
 
     /// リクエストを同期送信し、レスポンスヘッダ受信直後の `HttpResponseStream` を返します。
-    pub fn send_streaming(&self, mut request: HttpRequestMessage) -> HttpResult<HttpResponseStream> {
+    pub fn send_streaming(
+        &self,
+        mut request: HttpRequestMessage,
+    ) -> HttpResult<HttpResponseStream> {
         self.apply_default_headers(&mut request);
         let deadline = self.compute_deadline();
         let mut redirects = 0usize;

@@ -75,10 +75,9 @@ impl ChunkedDecoder {
                     if chunk_size == 0 {
                         self.phase = DecoderPhase::ReadTrailers;
                     } else {
-                        let next_total = self
-                            .total_decoded_bytes
-                            .checked_add(chunk_size)
-                            .ok_or(HttpError::InvalidProtocol("チャンク合計サイズが桁あふれしています"))?;
+                        let next_total = self.total_decoded_bytes.checked_add(chunk_size).ok_or(
+                            HttpError::InvalidProtocol("チャンク合計サイズが桁あふれしています"),
+                        )?;
                         if self.enforce_body_limit
                             && next_total > options.max_response_body_bytes as u64
                         {

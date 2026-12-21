@@ -205,10 +205,7 @@ impl ClientWebSocket {
     }
 
     /// オプション指定付きで `ws://` または `wss://` へ同期接続します。
-    pub fn connect_with_options(
-        uri: &str,
-        options: &ClientWebSocketOptions,
-    ) -> HttpResult<Self> {
+    pub fn connect_with_options(uri: &str, options: &ClientWebSocketOptions) -> HttpResult<Self> {
         let established = establish_sync(uri, options)?;
         Ok(Self::from_established(established, options))
     }
@@ -380,7 +377,9 @@ impl ClientWebSocket {
             }
             WebSocketState::CloseSent => {}
             WebSocketState::Connecting | WebSocketState::Aborted => {
-                return Err(not_connected_error("閉じられたまたは未接続の WebSocket はクローズできません"));
+                return Err(not_connected_error(
+                    "閉じられたまたは未接続の WebSocket はクローズできません",
+                ));
             }
         }
         if self.state == WebSocketState::Closed {
@@ -424,14 +423,20 @@ impl ClientWebSocket {
             }
             WebSocketState::CloseSent => {}
             WebSocketState::Connecting | WebSocketState::Aborted => {
-                return Err(not_connected_error("閉じられたまたは未接続の WebSocket はクローズできません"));
+                return Err(not_connected_error(
+                    "閉じられたまたは未接続の WebSocket はクローズできません",
+                ));
             }
         }
         self.drain_until_closed_with_token_async(token).await
     }
 
     /// 送信側の Close フレームのみを同期送出し、残余メッセージの受信を継続可能にします。
-    pub fn close_output(&mut self, status: WebSocketCloseStatus, description: &str) -> IoResult<()> {
+    pub fn close_output(
+        &mut self,
+        status: WebSocketCloseStatus,
+        description: &str,
+    ) -> IoResult<()> {
         self.ensure_can_send()?;
         let wire = self.encode_close_wire(status, description)?;
         self.write_wire_sync(&wire)?;
@@ -464,10 +469,15 @@ impl ClientWebSocket {
     }
 
     fn ensure_can_send(&self) -> IoResult<()> {
-        if matches!(self.state, WebSocketState::Open | WebSocketState::CloseReceived) {
+        if matches!(
+            self.state,
+            WebSocketState::Open | WebSocketState::CloseReceived
+        ) {
             Ok(())
         } else {
-            Err(not_connected_error("現在の WebSocket 状態ではフレームを送信できません"))
+            Err(not_connected_error(
+                "現在の WebSocket 状態ではフレームを送信できません",
+            ))
         }
     }
 
@@ -475,7 +485,9 @@ impl ClientWebSocket {
         if matches!(self.state, WebSocketState::Open | WebSocketState::CloseSent) {
             Ok(())
         } else {
-            Err(not_connected_error("現在の WebSocket 状態ではメッセージを受信できません"))
+            Err(not_connected_error(
+                "現在の WebSocket 状態ではメッセージを受信できません",
+            ))
         }
     }
 
@@ -641,7 +653,10 @@ impl ClientWebSocket {
         };
         match decoded {
             WebSocketMessage::Ping(payload) if self.auto_pong => {
-                if matches!(self.state, WebSocketState::Open | WebSocketState::CloseReceived) {
+                if matches!(
+                    self.state,
+                    WebSocketState::Open | WebSocketState::CloseReceived
+                ) {
                     let mut pong = Vec::new();
                     self.codec.encode_pong(&payload, &mut pong)?;
                     self.write_wire_sync(&pong)?;
@@ -673,7 +688,10 @@ impl ClientWebSocket {
         };
         match decoded {
             WebSocketMessage::Ping(payload) if self.auto_pong => {
-                if matches!(self.state, WebSocketState::Open | WebSocketState::CloseReceived) {
+                if matches!(
+                    self.state,
+                    WebSocketState::Open | WebSocketState::CloseReceived
+                ) {
                     let mut pong = Vec::new();
                     self.codec.encode_pong(&payload, &mut pong)?;
                     self.write_wire_with_token_async(&pong, token).await?;

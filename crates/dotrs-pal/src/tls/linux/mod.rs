@@ -299,11 +299,7 @@ pub(super) mod ffi {
         pub fn SSL_version(ssl: *const Ssl) -> c_int;
         pub fn SSL_get_verify_result(ssl: *const Ssl) -> c_long;
         pub fn SSL_get1_peer_certificate(ssl: *const Ssl) -> *mut X509;
-        pub fn SSL_get0_alpn_selected(
-            ssl: *const Ssl,
-            data: *mut *const c_uchar,
-            len: *mut c_uint,
-        );
+        pub fn SSL_get0_alpn_selected(ssl: *const Ssl, data: *mut *const c_uchar, len: *mut c_uint);
         pub fn SSL_get0_param(ssl: *mut Ssl) -> *mut X509VerifyParam;
         pub fn SSL_set1_host(s: *mut Ssl, hostname: *const c_char) -> c_int;
         pub fn X509_VERIFY_PARAM_set1_ip_asc(

@@ -1,6 +1,4 @@
-use super::{
-    BCRYPT_ECDSA_PRIVATE_P256_MAGIC, BCRYPT_ECDSA_PRIVATE_P384_MAGIC, CRYPT_E_BAD_ENCODE,
-};
+use super::{BCRYPT_ECDSA_PRIVATE_P256_MAGIC, BCRYPT_ECDSA_PRIVATE_P384_MAGIC, CRYPT_E_BAD_ENCODE};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -126,10 +124,7 @@ pub(super) fn decode_pem_blocks(
             let Some(label) = rest.strip_suffix("-----") else {
                 return Err(CRYPT_E_BAD_ENCODE);
             };
-            if label.is_empty()
-                || label.starts_with([' ', '-'])
-                || label.ends_with([' ', '-'])
-            {
+            if label.is_empty() || label.starts_with([' ', '-']) || label.ends_with([' ', '-']) {
                 return Err(CRYPT_E_BAD_ENCODE);
             }
             if let Some(req) = required_label
@@ -173,8 +168,8 @@ pub(super) fn decode_pem_blocks(
             }
             q_len = q_len.saturating_add(1);
             if q_len == 4 {
-                let q_arr = <[u8; 4]>::try_from(quantum.0.as_slice())
-                    .map_err(|_| CRYPT_E_BAD_ENCODE)?;
+                let q_arr =
+                    <[u8; 4]>::try_from(quantum.0.as_slice()).map_err(|_| CRYPT_E_BAD_ENCODE)?;
                 seen_padding = decode_b64_quantum(&q_arr, &mut current_der.0)?;
                 q_len = 0;
             }
@@ -189,7 +184,11 @@ pub(super) fn decode_pem_blocks(
 /// DER バイト列を指定ラベルの 64 文字折り返し PEM 文字列へエンコードします。
 pub(super) fn encode_pem_block(label: &str, der: &[u8]) -> String {
     let b64_len = der.len().div_ceil(3).saturating_mul(4);
-    let lines = if b64_len == 0 { 0 } else { b64_len.div_ceil(64) };
+    let lines = if b64_len == 0 {
+        0
+    } else {
+        b64_len.div_ceil(64)
+    };
     let cap = 32usize
         .saturating_add(label.len().saturating_mul(2))
         .saturating_add(b64_len)
@@ -270,7 +269,11 @@ impl<'a> DerSlice<'a> {
         self.rest.first().copied()
     }
     pub(super) const fn expect_end(&self) -> Result<(), u32> {
-        if self.rest.is_empty() { Ok(()) } else { Err(CRYPT_E_BAD_ENCODE) }
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(CRYPT_E_BAD_ENCODE)
+        }
     }
     pub(super) fn read_tlv(&mut self) -> Result<(u8, &'a [u8]), u32> {
         let (&tag, after_tag) = self.rest.split_first().ok_or(CRYPT_E_BAD_ENCODE)?;

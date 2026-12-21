@@ -73,7 +73,9 @@ impl<'a> DerReader<'a> {
         if self.rest.is_empty() {
             Ok(())
         } else {
-            Err(der_err("ASN.1 DER コンテナ末尾に予期しない余剰バイトが存在します"))
+            Err(der_err(
+                "ASN.1 DER コンテナ末尾に予期しない余剰バイトが存在します",
+            ))
         }
     }
 
@@ -94,7 +96,9 @@ impl<'a> DerReader<'a> {
             (usize::from(len_head), after_len_head)
         } else {
             if len_head == 0x80 {
-                return Err(der_err("ASN.1 DER で不定長エンコーディング (0x80) は禁止されています"));
+                return Err(der_err(
+                    "ASN.1 DER で不定長エンコーディング (0x80) は禁止されています",
+                ));
             }
             if len_head == 0xFF {
                 return Err(der_err("ASN.1 DER の予約済み長さタグ (0xFF) は不正です"));
@@ -102,7 +106,9 @@ impl<'a> DerReader<'a> {
 
             let num_octets = usize::from(len_head & 0x7F);
             if num_octets > core::mem::size_of::<usize>() {
-                return Err(der_err("ASN.1 DER の長形式バイト数が usize 幅を超過しています"));
+                return Err(der_err(
+                    "ASN.1 DER の長形式バイト数が usize 幅を超過しています",
+                ));
             }
 
             let len_bytes = after_len_head
@@ -123,7 +129,9 @@ impl<'a> DerReader<'a> {
                 acc = acc
                     .checked_mul(256)
                     .and_then(|v| v.checked_add(usize::from(b)))
-                    .ok_or_else(|| der_err("ASN.1 DER 要素長が usize 上限をオーバーフローしました"))?;
+                    .ok_or_else(|| {
+                        der_err("ASN.1 DER 要素長が usize 上限をオーバーフローしました")
+                    })?;
             }
 
             if acc < 128 {
@@ -165,11 +173,7 @@ impl<'a> DerReader<'a> {
         Ok(result)
     }
 
-    pub(crate) fn read_context_explicit<T, F>(
-        &mut self,
-        expected_tag: u8,
-        f: F,
-    ) -> CryptoResult<T>
+    pub(crate) fn read_context_explicit<T, F>(&mut self, expected_tag: u8, f: F) -> CryptoResult<T>
     where
         F: FnOnce(&mut DerReader<'a>) -> CryptoResult<T>,
     {
@@ -207,7 +211,9 @@ impl<'a> DerReader<'a> {
     pub(crate) fn read_small_u8_version(&mut self) -> CryptoResult<u8> {
         let bytes = self.read_uint_bytes()?;
         if bytes.len() != 1 {
-            return Err(der_err("ASN.1 DER バージョン番号が 1 バイト範囲を超えています"));
+            return Err(der_err(
+                "ASN.1 DER バージョン番号が 1 バイト範囲を超えています",
+            ));
         }
         let Some(&v) = bytes.first() else {
             return Err(der_err("ASN.1 DER バージョン番号が空です"));
@@ -224,7 +230,9 @@ impl<'a> DerReader<'a> {
             .split_first()
             .ok_or_else(|| der_err("ASN.1 DER BIT STRING の内容が空です"))?;
         if unused_bits != 0 {
-            return Err(der_err("ASN.1 DER BIT STRING の unused_bits は 0 である必要があります"));
+            return Err(der_err(
+                "ASN.1 DER BIT STRING の unused_bits は 0 である必要があります",
+            ));
         }
         Ok(payload)
     }
@@ -332,11 +340,11 @@ pub(crate) fn parse_curve_oid(curve_oid: &[u8]) -> CryptoResult<ParsedAlg> {
         Ok(ParsedAlg::Supported(KeyAlgorithm::P256))
     } else if curve_oid == OID_SECP256K1 {
         Ok(ParsedAlg::Supported(KeyAlgorithm::Secp256k1))
-    } else if curve_oid == OID_EC_PUBLIC_KEY
-        || curve_oid == OID_ED25519
-        || curve_oid == OID_X25519
+    } else if curve_oid == OID_EC_PUBLIC_KEY || curve_oid == OID_ED25519 || curve_oid == OID_X25519
     {
-        Err(der_err("楕円曲線 OID の位置に不正なアルゴリズム OID が指定されています"))
+        Err(der_err(
+            "楕円曲線 OID の位置に不正なアルゴリズム OID が指定されています",
+        ))
     } else {
         Ok(ParsedAlg::Unsupported)
     }

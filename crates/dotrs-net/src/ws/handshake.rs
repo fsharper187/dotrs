@@ -15,13 +15,13 @@ use crate::http::{
 use crate::uri::Uri;
 
 use super::client::ClientWebSocketOptions;
-#[cfg(feature = "tls")]
-use super::transport::{upgrade_to_tls_async, upgrade_to_tls_sync};
 use super::transport::{
     CancellableWsTransport, WsTransport, compute_deadline_micros, connect_tcp_sync,
     connect_tcp_with_token_async, lookup_host_with_token_async, map_connect_io_err,
     remaining_timeout,
 };
+#[cfg(feature = "tls")]
+use super::transport::{upgrade_to_tls_async, upgrade_to_tls_sync};
 use super::{generate_websocket_key, verify_websocket_accept};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,10 @@ impl ParsedWsTarget {
     fn build_connect_wire(&self, headers: &HttpHeaders, proxy: &HttpProxy) -> HttpResult<Vec<u8>> {
         let authority = format_host_port(self.uri.host(), self.port);
         let mut wire = String::with_capacity(128);
-        let _ = write!(wire, "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+        let _ = write!(
+            wire,
+            "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
+        );
         if let Some(explicit_auth) = headers.get("Proxy-Authorization") {
             let _ = write!(wire, "Proxy-Authorization: {explicit_auth}\r\n");
         } else if let Some(auth) = proxy_basic_auth_from_uri(proxy.uri())? {
@@ -176,9 +179,8 @@ pub(super) async fn establish_with_token_async(
     let deadline_micros = compute_deadline_micros(options.connect_timeout)?;
     let (connect_host, connect_port) = target.connect_endpoint();
     let addrs = lookup_host_with_token_async(connect_host, connect_port, token).await?;
-    let tcp =
-        connect_tcp_with_token_async(&addrs, options.connect_timeout, deadline_micros, token)
-            .await?;
+    let tcp = connect_tcp_with_token_async(&addrs, options.connect_timeout, deadline_micros, token)
+        .await?;
     let _ = tcp.set_nodelay(true);
     let rw_timeout = remaining_timeout(deadline_micros)?;
     tcp.set_read_timeout(rw_timeout)?;

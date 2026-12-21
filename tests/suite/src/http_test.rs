@@ -59,8 +59,10 @@ pub fn run() {
     let empty_port_slash = Uri::parse("http://example.com:/").expect("空ポート / 失敗");
     let empty_port_no_slash = Uri::parse("http://example.com:").expect("空ポート失敗");
     let empty_port_ipv6 = Uri::parse("http://[::1]:/").expect("空ポート IPv6 失敗");
-    let invalid_port_alpha = Uri::parse("http://example.com:abc/").err() == Some(UriError::InvalidPort);
-    let invalid_port_range = Uri::parse("http://example.com:65536/").err() == Some(UriError::InvalidPort);
+    let invalid_port_alpha =
+        Uri::parse("http://example.com:abc/").err() == Some(UriError::InvalidPort);
+    let invalid_port_range =
+        Uri::parse("http://example.com:65536/").err() == Some(UriError::InvalidPort);
     let empty_host_colon = Uri::parse("http://:/").err() == Some(UriError::EmptyHost);
 
     check(

@@ -243,7 +243,8 @@ fn validate_boundary(boundary: &str) -> HttpResult<()> {
         b.is_ascii_alphanumeric()
             || matches!(
                 b,
-                b'\'' | b'('
+                b'\''
+                    | b'('
                     | b')'
                     | b'+'
                     | b'_'
@@ -492,14 +493,12 @@ impl Read for MultipartStreamReader {
                         };
                         continue;
                     }
-                    let next_total = read_so_far
-                        .checked_add(n as u64)
-                        .ok_or_else(|| {
-                            IoError::new(
-                                IoErrorKind::InvalidData,
-                                "multipart ストリームパートの読取サイズが上限を超過しました",
-                            )
-                        })?;
+                    let next_total = read_so_far.checked_add(n as u64).ok_or_else(|| {
+                        IoError::new(
+                            IoErrorKind::InvalidData,
+                            "multipart ストリームパートの読取サイズが上限を超過しました",
+                        )
+                    })?;
                     if let Some(exp) = *expected
                         && next_total > exp
                     {

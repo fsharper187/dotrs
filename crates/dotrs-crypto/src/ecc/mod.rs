@@ -558,10 +558,7 @@ fn parse_der_integer_256(input: &[u8]) -> CryptoResult<([u8; 32], &[u8])> {
 /// BIP-66 / ITU-T X.690 厳格規則に従って ASN.1 DER 署名を `(r, s)` へデコードします。
 pub(crate) fn decode_ecdsa_der(der: &[u8]) -> CryptoResult<([u8; 32], [u8; 32])> {
     let (&seq_tag, rest) = der.split_first().ok_or_else(|| {
-        CryptoError::new(
-            CryptoErrorKind::InvalidSignature,
-            "DER 署名データが空です",
-        )
+        CryptoError::new(CryptoErrorKind::InvalidSignature, "DER 署名データが空です")
     })?;
     if seq_tag != 0x30 {
         return Err(CryptoError::new(

@@ -21,8 +21,8 @@ pub mod System {
             pub use crate::ecc::{
                 Ed25519Signature, Ed25519SigningKey, Ed25519VerifyingKey, P256Signature,
                 P256SigningKey, P256VerifyingKey, Secp256k1Signature, Secp256k1SigningKey,
-                Secp256k1VerifyingKey, X25519PublicKey, X25519SecretKey, p256_ecdh,
-                secp256k1_ecdh, x25519_diffie_hellman,
+                Secp256k1VerifyingKey, X25519PublicKey, X25519SecretKey, p256_ecdh, secp256k1_ecdh,
+                x25519_diffie_hellman,
             };
             pub use crate::error::{CryptoError, CryptoErrorKind, CryptoResult};
             pub use crate::hash::{Ripemd160, Sha1, Sha256, Sha384, Sha512};

@@ -144,7 +144,9 @@ fn build_sec1_pem_without_public_key(pkcs8_pem: &str) -> String {
     let mut der = Vec::with_capacity(51);
     der.extend_from_slice(&[0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20]);
     der.extend_from_slice(&*scalar);
-    der.extend_from_slice(&[0xA0, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07]);
+    der.extend_from_slice(&[
+        0xA0, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07,
+    ]);
     encode_pem("EC PRIVATE KEY", &der)
 }
 
@@ -310,8 +312,7 @@ pub fn run() {
     let cert_a = TlsCertificate::create_self_signed("CN=localhost")
         .expect("TlsCertificate::create_self_signed 失敗");
     let debug_str = format!("{cert_a:?}");
-    let debug_redacted =
-        debug_str.contains("REDACTED") && !debug_str.contains("BEGIN PRIVATE KEY");
+    let debug_redacted = debug_str.contains("REDACTED") && !debug_str.contains("BEGIN PRIVATE KEY");
     let (cert_pem_a, key_pem_a) = cert_a.export_pem().expect("export_pem 失敗");
     let cert_only_pem = cert_a.to_cert_pem().expect("to_cert_pem 失敗");
     let pem_srv_cfg = Arc::new(
@@ -325,25 +326,22 @@ pub fn run() {
     let sec1_full_pem = P256SigningKey::from_pkcs8_pem(&key_pem_a)
         .expect("PKCS#8 -> P256SigningKey 失敗")
         .to_sec1_pem();
-    let sec1_full_cfg = Arc::new(
-        TlsServerConfig::from_pem(&cert_pem_a, &sec1_full_pem).expect("SEC1 読込失敗"),
-    );
+    let sec1_full_cfg =
+        Arc::new(TlsServerConfig::from_pem(&cert_pem_a, &sec1_full_pem).expect("SEC1 読込失敗"));
     let sec1_full_ok = verify_sync_loopback(&sec1_full_cfg, "SEC1_FULL_OK");
 
     let sec1_nopub_pem = build_sec1_pem_without_public_key(&key_pem_a);
     let sec1_nopub_cfg = Arc::new(
-        TlsServerConfig::from_pem(&cert_pem_a, &sec1_nopub_pem)
-            .expect("公開点省略 SEC1 読込失敗"),
+        TlsServerConfig::from_pem(&cert_pem_a, &sec1_nopub_pem).expect("公開点省略 SEC1 読込失敗"),
     );
     let sec1_nopub_ok = verify_sync_loopback(&sec1_nopub_cfg, "SEC1_NOPUB_OK");
 
-    let cert_ca = TlsCertificate::create_self_signed("CN=dotrs-dummy-ca")
-        .expect("ダミー CA 証明書生成失敗");
+    let cert_ca =
+        TlsCertificate::create_self_signed("CN=dotrs-dummy-ca").expect("ダミー CA 証明書生成失敗");
     let ca_pem = cert_ca.to_cert_pem().expect("CA to_cert_pem 失敗");
     let chain_pem = format!("{cert_pem_a}{ca_pem}");
-    let chain_cfg = Arc::new(
-        TlsServerConfig::from_pem(&chain_pem, &key_pem_a).expect("チェーン PEM 読込失敗"),
-    );
+    let chain_cfg =
+        Arc::new(TlsServerConfig::from_pem(&chain_pem, &key_pem_a).expect("チェーン PEM 読込失敗"));
     let chain_ok = verify_sync_loopback(&chain_cfg, "CHAIN_PEM_OK");
 
     check(
@@ -361,8 +359,8 @@ pub fn run() {
     let pfx_bytes = cert_a
         .export_pfx("dotrs-secret-123")
         .expect("export_pfx 失敗");
-    let reloaded_pfx_cert = TlsCertificate::from_pfx(&pfx_bytes, "dotrs-secret-123")
-        .expect("from_pfx 失敗");
+    let reloaded_pfx_cert =
+        TlsCertificate::from_pfx(&pfx_bytes, "dotrs-secret-123").expect("from_pfx 失敗");
     let reloaded_cert_pem = reloaded_pfx_cert
         .to_cert_pem()
         .expect("PFX 由来 to_cert_pem 失敗");
@@ -403,12 +401,10 @@ pub fn run() {
         &key_pem_a,
     )
     .is_err();
-    let encrypted_key_pem =
-        "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0BBQ0wMzAbBgkqhkiG9w0BBQwwDgQITest\n-----END ENCRYPTED PRIVATE KEY-----\n";
+    let encrypted_key_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0BBQ0wMzAbBgkqhkiG9w0BBQwwDgQITest\n-----END ENCRYPTED PRIVATE KEY-----\n";
     let encrypted_pem_err = TlsCertificate::from_pem(&cert_pem_a, encrypted_key_pem).is_err();
     let mismatch_pkcs8_err = TlsCertificate::from_pem(&cert_pem_a, &key_pem_b).is_err();
-    let mismatch_sec1_nopub_err =
-        TlsCertificate::from_pem(&cert_pem_a, &key_b_sec1_nopub).is_err();
+    let mismatch_sec1_nopub_err = TlsCertificate::from_pem(&cert_pem_a, &key_b_sec1_nopub).is_err();
 
     check(
         wrong_pw_err
@@ -430,7 +426,10 @@ fn verify_custom_sync(
     server_cfg: &Arc<TlsServerConfig>,
     client_cfg: &TlsClientConfig,
     server_name: &str,
-) -> (IoResult<(Option<String>, bool)>, IoResult<(Option<String>, bool)>) {
+) -> (
+    IoResult<(Option<String>, bool)>,
+    IoResult<(Option<String>, bool)>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener bind 失敗");
     let addr = listener.local_addr().expect("local_addr 取得失敗");
     let srv_cfg = Arc::clone(server_cfg);
@@ -443,19 +442,17 @@ fn verify_custom_sync(
                 let alpn = tls_srv.negotiated_alpn_str().map(String::from);
                 let peer_ok = tls_srv.peer_certificate_present();
                 let mut req = [0u8; 4];
-                let io_res = tls_srv
-                    .read_exact(&mut req)
-                    .and_then(|()| {
-                        if &req != b"PING" {
-                            return Err(dotrs_core::System::IO::IoError::new(
-                                IoErrorKind::InvalidData,
-                                "PING 不一致",
-                            ));
-                        }
-                        tls_srv.write_all(b"PONG")?;
-                        tls_srv.flush()?;
-                        tls_srv.shutdown_tls()
-                    });
+                let io_res = tls_srv.read_exact(&mut req).and_then(|()| {
+                    if &req != b"PING" {
+                        return Err(dotrs_core::System::IO::IoError::new(
+                            IoErrorKind::InvalidData,
+                            "PING 不一致",
+                        ));
+                    }
+                    tls_srv.write_all(b"PONG")?;
+                    tls_srv.flush()?;
+                    tls_srv.shutdown_tls()
+                });
                 io_res.map(|()| (alpn, peer_ok))
             }
             Err(e) => Err(e),
@@ -493,8 +490,8 @@ fn verify_custom_sync(
 
 fn run_step12_05_tests() {
     // 7. カスタム信頼ルート CA ＋ ホスト名検証 (danger_accept_invalid_certs 不使用)
-    let srv_cert = TlsCertificate::create_self_signed("CN=localhost")
-        .expect("サーバー証明書生成失敗");
+    let srv_cert =
+        TlsCertificate::create_self_signed("CN=localhost").expect("サーバー証明書生成失敗");
     let srv_pem = srv_cert.to_cert_pem().expect("to_cert_pem 失敗");
     let srv_cfg_root = Arc::new(TlsServerConfig::from_certificate(srv_cert));
     let cli_cfg_root = TlsClientConfig::new()
@@ -515,8 +512,8 @@ fn run_step12_05_tests() {
     );
 
     // 8. mTLS (相互 TLS: Required 成功 / 未提示拒否 / 別証明書拒否 / Optional 未提示許可)
-    let cli_cert = TlsCertificate::create_self_signed("CN=dotrs-client")
-        .expect("クライアント証明書生成失敗");
+    let cli_cert =
+        TlsCertificate::create_self_signed("CN=dotrs-client").expect("クライアント証明書生成失敗");
     let cli_pem = cli_cert.to_cert_pem().expect("クライアント PEM 取得失敗");
     let bogus_cli_cert = TlsCertificate::create_self_signed("CN=bogus-client")
         .expect("無関係クライアント証明書生成失敗");
@@ -528,13 +525,12 @@ fn run_step12_05_tests() {
             .expect("add_client_ca_pem 失敗"),
     );
     let mtls_valid_cli = cli_cfg_root.clone().with_client_certificate(cli_cert);
-    let (mtls_srv_ok, mtls_cli_ok) = verify_custom_sync(&mtls_req_srv, &mtls_valid_cli, "localhost");
+    let (mtls_srv_ok, mtls_cli_ok) =
+        verify_custom_sync(&mtls_req_srv, &mtls_valid_cli, "localhost");
 
     let (nocert_srv_res, nocert_cli_res) =
         verify_custom_sync(&mtls_req_srv, &cli_cfg_root, "localhost");
-    let mtls_bogus_cli = cli_cfg_root
-        .clone()
-        .with_client_certificate(bogus_cli_cert);
+    let mtls_bogus_cli = cli_cfg_root.clone().with_client_certificate(bogus_cli_cert);
     let (bogus_srv_res, bogus_cli_res) =
         verify_custom_sync(&mtls_req_srv, &mtls_bogus_cli, "localhost");
 
@@ -591,7 +587,9 @@ fn run_step12_05_tests() {
             .err()
             .map(|e| e.kind())
             == Some(IoErrorKind::InvalidInput)
-        && TlsClientConfig::new().with_alpn_protocols(&[&long_255]).is_ok();
+        && TlsClientConfig::new()
+            .with_alpn_protocols(&[&long_255])
+            .is_ok();
 
     let srv_alpn_h2 = Arc::new(
         TlsServerConfig::clone(&srv_cfg_root)
@@ -698,9 +696,11 @@ fn run_step12_05_tests() {
     );
 
     // 11. SslProtocols::Tls13 明示指定における同期・非同期ループバック送受信
-    let tls13_srv_cfg = Arc::new(TlsServerConfig::clone(&srv_cfg_root).with_protocols(SslProtocols::Tls13));
+    let tls13_srv_cfg =
+        Arc::new(TlsServerConfig::clone(&srv_cfg_root).with_protocols(SslProtocols::Tls13));
     let tls13_cli_cfg = cli_cfg_root.clone().with_protocols(SslProtocols::Tls13);
-    let (tls13_srv_sync, tls13_cli_sync) = verify_custom_sync(&tls13_srv_cfg, &tls13_cli_cfg, "localhost");
+    let (tls13_srv_sync, tls13_cli_sync) =
+        verify_custom_sync(&tls13_srv_cfg, &tls13_cli_cfg, "localhost");
     check(
         tls13_srv_sync == Ok((None, false)) && tls13_cli_sync == Ok((None, true)),
         "System::Net::Security::TlsStream (SslProtocols::Tls13 明示指定・同期ループバック)",

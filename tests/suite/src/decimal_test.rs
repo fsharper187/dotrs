@@ -411,10 +411,7 @@ pub fn run() {
     );
 
     // 12. スケール付きゼロ (0.00) の trunc/floor/ceil/fract および加算スケール保持確認
-    let zero_scaled_ok = match (
-        Decimal::try_parse("0.00"),
-        Decimal::try_parse("1"),
-    ) {
+    let zero_scaled_ok = match (Decimal::try_parse("0.00"), Decimal::try_parse("1")) {
         (Some(z00), Some(one)) => {
             let t = z00.trunc();
             let f = z00.floor();

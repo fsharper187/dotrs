@@ -206,7 +206,10 @@ fn test_ed25519_canonical_validation_and_rejects() {
     }
     let s_eq_l_sig = Ed25519Signature::from_bytes(&s_eq_l_raw);
 
-    let s_orig = match valid_raw.get(32..64).and_then(|s| <[u8; 32]>::try_from(s).ok()) {
+    let s_orig = match valid_raw
+        .get(32..64)
+        .and_then(|s| <[u8; 32]>::try_from(s).ok())
+    {
         Some(arr) => arr,
         None => [0u8; 32],
     };
@@ -257,7 +260,10 @@ fn test_ed25519_canonical_validation_and_rejects() {
             .err()
             .map(|e| e.kind())
             == Some(CryptoErrorKind::SignatureVerificationFailed)
-        && vk.verify(b"ed25519 canonical test!", &valid_sig).err().map(|e| e.kind())
+        && vk
+            .verify(b"ed25519 canonical test!", &valid_sig)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::SignatureVerificationFailed)
         && vk
             .verify(msg, &Ed25519Signature::from_bytes(&flipped_r_raw))
@@ -296,25 +302,45 @@ fn test_ed25519_canonical_validation_and_rejects() {
         }
     }
 
-    let pub_reject_ok = Ed25519VerifyingKey::from_bytes(&y_eq_p).err().map(|e| e.kind())
+    let pub_reject_ok = Ed25519VerifyingKey::from_bytes(&y_eq_p)
+        .err()
+        .map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&y_max).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&y_max)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&neg_zero_1).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&neg_zero_1)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&neg_zero_2).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&neg_zero_2)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&identity_pt).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&identity_pt)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&order2_pt).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&order2_pt)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_bytes(&order4_pt).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_bytes(&order4_pt)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519VerifyingKey::from_slice(&[0u8; 31]).err().map(|e| e.kind())
+        && Ed25519VerifyingKey::from_slice(&[0u8; 31])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && Ed25519SigningKey::from_slice(&[0u8; 33]).err().map(|e| e.kind())
+        && Ed25519SigningKey::from_slice(&[0u8; 33])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && Ed25519Signature::from_slice(&[0u8; 63]).err().map(|e| e.kind())
+        && Ed25519Signature::from_slice(&[0u8; 63])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
         && off_curve_rejected
         && !off_curve_unexpected;
@@ -385,10 +411,8 @@ fn test_x25519_rfc7748_vectors_and_low_order_reject() {
     let iter_ok = iter_1000_ok && iter_1 == expected_iter_1 && k_iter == expected_iter_1000;
 
     // 3. RFC 7748 §6.1 Alice / Bob 鍵ペア公開鍵導出・双方向共有秘密一致
-    let alice_sk_bytes =
-        hex32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
-    let bob_sk_bytes =
-        hex32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+    let alice_sk_bytes = hex32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    let bob_sk_bytes = hex32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
     let alice_sk = X25519SecretKey::from_bytes(alice_sk_bytes);
     let bob_sk = X25519SecretKey::from_bytes(bob_sk_bytes);
 
@@ -396,10 +420,8 @@ fn test_x25519_rfc7748_vectors_and_low_order_reject() {
     let bob_pk = bob_sk.public_key();
     let expected_alice_pk =
         hex32("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
-    let expected_bob_pk =
-        hex32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
-    let expected_shared =
-        hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+    let expected_bob_pk = hex32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    let expected_shared = hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
 
     let shared_ab = alice_sk.diffie_hellman(&bob_pk);
     let shared_ba = x25519_diffie_hellman(&bob_sk, &alice_pk);
@@ -450,9 +472,13 @@ fn test_x25519_rfc7748_vectors_and_low_order_reject() {
             == Some(CryptoErrorKind::InvalidPublicKey)
         && alice_sk.diffie_hellman(&low_p).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && X25519SecretKey::from_slice(&[0u8; 31]).err().map(|e| e.kind())
+        && X25519SecretKey::from_slice(&[0u8; 31])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && X25519PublicKey::from_slice(&[0u8; 33]).err().map(|e| e.kind())
+        && X25519PublicKey::from_slice(&[0u8; 33])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey);
 
     let dbg_str = format!("{:?}", alice_sk);

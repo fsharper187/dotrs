@@ -102,7 +102,10 @@ impl WsTransport {
         }
     }
 
-    pub(super) async fn flush_with_token_async(&mut self, token: &CancellationToken) -> IoResult<()> {
+    pub(super) async fn flush_with_token_async(
+        &mut self,
+        token: &CancellationToken,
+    ) -> IoResult<()> {
         if token.is_cancellation_requested() {
             return Err(canceled_io_error());
         }
@@ -372,7 +375,9 @@ pub(super) fn upgrade_to_tls_sync(
     tls_config: &TlsClientConfig,
 ) -> HttpResult<WsTransport> {
     let WsTransport::Plain(tcp) = transport else {
-        return Err(HttpError::InvalidProtocol("TLS トランスポート状態が不正です"));
+        return Err(HttpError::InvalidProtocol(
+            "TLS トランスポート状態が不正です",
+        ));
     };
     let rem = remaining_timeout(deadline_micros)?;
     tcp.set_read_timeout(rem)?;
@@ -391,7 +396,9 @@ pub(super) async fn upgrade_to_tls_async(
     token: &CancellationToken,
 ) -> HttpResult<WsTransport> {
     let WsTransport::Plain(tcp) = transport else {
-        return Err(HttpError::InvalidProtocol("TLS トランスポート状態が不正です"));
+        return Err(HttpError::InvalidProtocol(
+            "TLS トランスポート状態が不正です",
+        ));
     };
     let rem = remaining_timeout(deadline_micros)?;
     tcp.set_read_timeout(rem)?;

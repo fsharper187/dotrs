@@ -126,9 +126,8 @@ impl Drop for LocalSecretGuard {
 
 pub(super) fn open_ephemeral_ksp() -> Result<NCryptHandleGuard, u32> {
     let mut h_prov: usize = 0;
-    let status = unsafe {
-        NCryptOpenStorageProvider(&mut h_prov, MS_KEY_STORAGE_PROVIDER_W.as_ptr(), 0)
-    };
+    let status =
+        unsafe { NCryptOpenStorageProvider(&mut h_prov, MS_KEY_STORAGE_PROVIDER_W.as_ptr(), 0) };
     if status != 0 || h_prov == 0 {
         return Err(if status != 0 { status as u32 } else { NTE_FAIL });
     }
@@ -193,7 +192,9 @@ fn import_ncrypt_key(
     Ok(guard)
 }
 
-fn leaf_spki_curve_and_pubkey(cert_ptr: *const c_void) -> Result<(Option<EcCurveKind>, Vec<u8>), u32> {
+fn leaf_spki_curve_and_pubkey(
+    cert_ptr: *const c_void,
+) -> Result<(Option<EcCurveKind>, Vec<u8>), u32> {
     if cert_ptr.is_null() {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -296,14 +297,21 @@ fn import_ec_sec1_key(
         .checked_add(key_len.saturating_mul(3))
         .ok_or(CRYPT_E_BAD_ENCODE)?;
     let mut blob = ZeroizeVec(Vec::with_capacity(total_len));
-    blob.0.extend_from_slice(&curve.private_magic().to_le_bytes());
+    blob.0
+        .extend_from_slice(&curve.private_magic().to_le_bytes());
     blob.0.extend_from_slice(&(key_len as u32).to_le_bytes());
     blob.0.extend_from_slice(xy);
     for _ in 0..key_len.saturating_sub(priv_octets.len()) {
         blob.0.push(0);
     }
     blob.0.extend_from_slice(priv_octets);
-    import_ncrypt_key(h_prov, ECCPRIVATEBLOB_W, param_desc, &blob.0, param_desc.is_none())
+    import_ncrypt_key(
+        h_prov,
+        ECCPRIVATEBLOB_W,
+        param_desc,
+        &blob.0,
+        param_desc.is_none(),
+    )
 }
 
 fn import_rsa_pkcs1_key(
@@ -334,7 +342,13 @@ fn import_rsa_pkcs1_key(
         len: decoded_len as usize,
     };
     let capi_slice = unsafe { core::slice::from_raw_parts(decoded_ptr, decoded_len as usize) };
-    import_ncrypt_key(h_prov, CAPIPRIVATEBLOB_W, param_desc, capi_slice, param_desc.is_none())
+    import_ncrypt_key(
+        h_prov,
+        CAPIPRIVATEBLOB_W,
+        param_desc,
+        capi_slice,
+        param_desc.is_none(),
+    )
 }
 
 fn import_pkcs8_key(
@@ -378,7 +392,13 @@ fn import_pkcs8_key(
     if alg_oid == OID_RSA_ENCRYPTION_DER {
         return import_rsa_pkcs1_key(h_prov, priv_octets, param_desc);
     }
-    import_ncrypt_key(h_prov, PKCS8_PRIVATEKEY_W, param_desc, pkcs8_der, param_desc.is_none())
+    import_ncrypt_key(
+        h_prov,
+        PKCS8_PRIVATEKEY_W,
+        param_desc,
+        pkcs8_der,
+        param_desc.is_none(),
+    )
 }
 
 fn verify_key_matches_cert(h_key: usize, cert_ptr: *const c_void) -> Result<(), u32> {
@@ -405,12 +425,16 @@ fn verify_key_matches_cert(h_key: usize, cert_ptr: *const c_void) -> Result<(), 
     let _pub_guard = BCryptKeyGuard(h_pub);
 
     let is_rsa = !spki.Algorithm.pszObjId.is_null()
-        && unsafe { CStr::from_ptr(spki.Algorithm.pszObjId) }.to_str() == Ok(OID_RSA_ENCRYPTION_STR);
+        && unsafe { CStr::from_ptr(spki.Algorithm.pszObjId) }.to_str()
+            == Ok(OID_RSA_ENCRYPTION_STR);
     let mut rsa_pad = BCRYPT_PKCS1_PADDING_INFO {
         pszAlgId: SHA256_W.as_ptr(),
     };
     let (pad_ptr, flags) = if is_rsa {
-        (&mut rsa_pad as *mut BCRYPT_PKCS1_PADDING_INFO as *const c_void, BCRYPT_PAD_PKCS1)
+        (
+            &mut rsa_pad as *mut BCRYPT_PKCS1_PADDING_INFO as *const c_void,
+            BCRYPT_PAD_PKCS1,
+        )
     } else {
         (core::ptr::null(), 0)
     };
@@ -554,8 +578,16 @@ fn export_pkcs8_via_temp_encrypted(h_key: usize) -> Result<ZeroizeVec, u32> {
         for &b in pw_bytes {
             let hi = b >> 4;
             let lo = b & 0x0F;
-            wide_secret.0.push(u16::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-            wide_secret.0.push(u16::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
+            wide_secret.0.push(u16::from(if hi < 10 {
+                b'0' + hi
+            } else {
+                b'a' + (hi - 10)
+            }));
+            wide_secret.0.push(u16::from(if lo < 10 {
+                b'0' + lo
+            } else {
+                b'a' + (lo - 10)
+            }));
         }
     }
     wide_secret.0.push(0);
@@ -716,13 +748,22 @@ pub(super) fn create_temp_named_schannel_key(
     for b in rand {
         let hi = b >> 4;
         let lo = b & 0x0F;
-        name_w.push(u16::from(if hi < 10 { b'0' + hi } else { b'a' + (hi - 10) }));
-        name_w.push(u16::from(if lo < 10 { b'0' + lo } else { b'a' + (lo - 10) }));
+        name_w.push(u16::from(if hi < 10 {
+            b'0' + hi
+        } else {
+            b'a' + (hi - 10)
+        }));
+        name_w.push(u16::from(if lo < 10 {
+            b'0' + lo
+        } else {
+            b'a' + (lo - 10)
+        }));
     }
     name_w.push(0);
 
     let prov = open_ephemeral_ksp()?;
-    let cb_name = u32::try_from(name_w.len().saturating_mul(2)).map_err(|_| ERROR_INVALID_PARAMETER)?;
+    let cb_name =
+        u32::try_from(name_w.len().saturating_mul(2)).map_err(|_| ERROR_INVALID_PARAMETER)?;
     let mut buf = NCryptBuffer {
         cbBuffer: cb_name,
         BufferType: NCRYPTBUFFER_PKCS_KEY_NAME,

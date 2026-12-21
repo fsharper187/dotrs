@@ -74,10 +74,8 @@ fn test_secp256k1_known_keys_and_sec1() {
     // SEC1 圧縮/非圧縮ラウンドトリップ
     let vk1_from_c = Secp256k1VerifyingKey::from_sec1_bytes(&c1).unwrap();
     let vk1_from_u = Secp256k1VerifyingKey::from_sec1_bytes(&u1).unwrap();
-    let vk2_from_c =
-        Secp256k1VerifyingKey::from_sec1_bytes(&vk2.to_sec1_bytes(true)).unwrap();
-    let vk2_from_u =
-        Secp256k1VerifyingKey::from_sec1_bytes(&vk2.to_sec1_bytes(false)).unwrap();
+    let vk2_from_c = Secp256k1VerifyingKey::from_sec1_bytes(&vk2.to_sec1_bytes(true)).unwrap();
+    let vk2_from_u = Secp256k1VerifyingKey::from_sec1_bytes(&vk2.to_sec1_bytes(false)).unwrap();
 
     check(
         Convert::to_hex_string_lower(&c1) == expected_g_compressed
@@ -181,12 +179,14 @@ fn test_secp256k1_ecdsa_rfc6979_low_s_and_der() {
 }
 
 fn test_secp256k1_ecdh() {
-    let alice_sk =
-        Secp256k1SigningKey::from_bytes(&hex32("0000000000000000000000000000000000000000000000000000000000000001"))
-            .unwrap();
-    let bob_sk =
-        Secp256k1SigningKey::from_bytes(&hex32("0000000000000000000000000000000000000000000000000000000000000002"))
-            .unwrap();
+    let alice_sk = Secp256k1SigningKey::from_bytes(&hex32(
+        "0000000000000000000000000000000000000000000000000000000000000001",
+    ))
+    .unwrap();
+    let bob_sk = Secp256k1SigningKey::from_bytes(&hex32(
+        "0000000000000000000000000000000000000000000000000000000000000002",
+    ))
+    .unwrap();
     let expected_2g_x = hex32("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5");
 
     let shared_12 = secp256k1_ecdh(&alice_sk, &bob_sk.verifying_key()).unwrap();
@@ -212,13 +212,21 @@ fn test_secp256k1_invalid_inputs_and_debug() {
     let n32 = hex32(SECP256K1_N_HEX);
     let over_n32 = [0xffu8; 32];
 
-    let priv_reject = Secp256k1SigningKey::from_bytes(&zero32).err().map(|e| e.kind())
+    let priv_reject = Secp256k1SigningKey::from_bytes(&zero32)
+        .err()
+        .map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidPrivateKey)
-        && Secp256k1SigningKey::from_bytes(&n32).err().map(|e| e.kind())
+        && Secp256k1SigningKey::from_bytes(&n32)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && Secp256k1SigningKey::from_bytes(&over_n32).err().map(|e| e.kind())
+        && Secp256k1SigningKey::from_bytes(&over_n32)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && Secp256k1SigningKey::from_slice(&[1u8; 31]).err().map(|e| e.kind())
+        && Secp256k1SigningKey::from_slice(&[1u8; 31])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey);
 
     // 公開鍵不正入力: 空, 無限遠点 0x00, x = p, 非曲線点, 非平方残余圧縮点 (x = 0), 不正プレフィックス
@@ -241,9 +249,13 @@ fn test_secp256k1_invalid_inputs_and_debug() {
     let mut bad_prefix = [0u8; 33];
     bad_prefix[0] = 0x05;
 
-    let pub_reject = Secp256k1VerifyingKey::from_sec1_bytes(&[]).err().map(|e| e.kind())
+    let pub_reject = Secp256k1VerifyingKey::from_sec1_bytes(&[])
+        .err()
+        .map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidPublicKey)
-        && Secp256k1VerifyingKey::from_sec1_bytes(&[0x00]).err().map(|e| e.kind())
+        && Secp256k1VerifyingKey::from_sec1_bytes(&[0x00])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
         && Secp256k1VerifyingKey::from_sec1_bytes(&x_eq_p_compressed)
             .err()
@@ -283,17 +295,27 @@ fn test_secp256k1_invalid_inputs_and_debug() {
     oversize_int_der.extend_from_slice(&[0u8; 32]);
     oversize_int_der.extend_from_slice(&[0x02, 0x01, 0x01]);
 
-    let sig_reject = Secp256k1Signature::from_bytes(&zero_r).err().map(|e| e.kind())
+    let sig_reject = Secp256k1Signature::from_bytes(&zero_r)
+        .err()
+        .map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidSignature)
-        && Secp256k1Signature::from_bytes(&r_eq_n).err().map(|e| e.kind())
+        && Secp256k1Signature::from_bytes(&r_eq_n)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
-        && Secp256k1Signature::from_slice(&[1u8; 63]).err().map(|e| e.kind())
+        && Secp256k1Signature::from_slice(&[1u8; 63])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
         && Secp256k1Signature::from_der(&[]).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
-        && Secp256k1Signature::from_der(&trailing_der).err().map(|e| e.kind())
+        && Secp256k1Signature::from_der(&trailing_der)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
-        && Secp256k1Signature::from_der(&truncated_der).err().map(|e| e.kind())
+        && Secp256k1Signature::from_der(&truncated_der)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
         && Secp256k1Signature::from_der(&redundant_zero_der)
             .err()
@@ -378,18 +400,16 @@ fn test_p256_ecdsa_rfc6979_and_high_s_interop() {
     let vk = sk.verifying_key();
 
     let expected_pub_uncompressed = "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
-    let pub_match = Convert::to_hex_string_lower(&vk.to_uncompressed_bytes())
-        == expected_pub_uncompressed;
+    let pub_match =
+        Convert::to_hex_string_lower(&vk.to_uncompressed_bytes()) == expected_pub_uncompressed;
 
     let n_bytes = hex32(P256_N_HEX);
 
     // 1. message = "sample" (RFC 記載値は High-S)
     let sample_msg = b"sample";
     let sample_digest = Sha256::hash(sample_msg);
-    let sample_r_rfc =
-        hex32("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716");
-    let sample_s_rfc =
-        hex32("f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8");
+    let sample_r_rfc = hex32("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716");
+    let sample_s_rfc = hex32("f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8");
     let sample_s_low_expected = sub_be_32(&n_bytes, &sample_s_rfc);
 
     let sig_sample = sk.sign(sample_msg);
@@ -421,9 +441,13 @@ fn test_p256_ecdsa_rfc6979_and_high_s_interop() {
         && vk.verify_der(sample_msg, &sample_der).is_ok()
         && vk.verify_prehashed_der(&sample_digest, &sample_der).is_ok()
         && vk.verify(sample_msg, &sample_high_sig).is_ok()
-        && vk.verify_prehashed(&sample_digest, &sample_high_sig).is_ok()
+        && vk
+            .verify_prehashed(&sample_digest, &sample_high_sig)
+            .is_ok()
         && vk.verify_der(sample_msg, &sample_high_der).is_ok()
-        && vk.verify_prehashed_der(&sample_digest, &sample_high_der).is_ok();
+        && vk
+            .verify_prehashed_der(&sample_digest, &sample_high_der)
+            .is_ok();
 
     // 2. message = "test" (RFC 記載値は Low-S)
     let test_msg = b"test";
@@ -466,9 +490,15 @@ fn test_p256_ecdsa_rfc6979_and_high_s_interop() {
         == Some(CryptoErrorKind::SignatureVerificationFailed)
         && vk.verify(sample_msg, &tampered_sig).err().map(|e| e.kind())
             == Some(CryptoErrorKind::SignatureVerificationFailed)
-        && vk.verify_prehashed(&test_digest, &sig_sample).err().map(|e| e.kind())
+        && vk
+            .verify_prehashed(&test_digest, &sig_sample)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::SignatureVerificationFailed)
-        && other_vk.verify(sample_msg, &sig_sample).err().map(|e| e.kind())
+        && other_vk
+            .verify(sample_msg, &sig_sample)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::SignatureVerificationFailed);
 
     check(
@@ -488,8 +518,7 @@ fn test_p256_ecdh_cavp_and_symmetry() {
     )
     .unwrap();
     let vk_cavs = P256VerifyingKey::from_sec1_bytes(&q_cavs_bytes).unwrap();
-    let expected_z_cavp =
-        hex32("46fc62106420ff012e54a434fbdd2d25ccc5852060561e68040dd7778997bd7b");
+    let expected_z_cavp = hex32("46fc62106420ff012e54a434fbdd2d25ccc5852060561e68040dd7778997bd7b");
     let z_cavp = p256_ecdh(&sk_iut, &vk_cavs).unwrap();
 
     // 2. RFC 5903 Section 8.1 双方向公式テストベクタ
@@ -502,8 +531,7 @@ fn test_p256_ecdh_cavp_and_symmetry() {
 
     let expected_qa = "04dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c37725811805271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3";
     let expected_qb = "04d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf6356fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab";
-    let expected_z_5903 =
-        hex32("d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de");
+    let expected_z_5903 = hex32("d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de");
 
     let z_ab = p256_ecdh(&sk_a, &vk_b).unwrap();
     let z_ba = sk_b.diffie_hellman(&vk_a).unwrap();
@@ -540,7 +568,9 @@ fn test_p256_invalid_curve_and_bad_inputs() {
             == Some(CryptoErrorKind::InvalidPrivateKey)
         && P256SigningKey::from_bytes(&over32).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey)
-        && P256SigningKey::from_slice(&[1u8; 31]).err().map(|e| e.kind())
+        && P256SigningKey::from_slice(&[1u8; 31])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPrivateKey);
 
     // Invalid-Curve: Secp256k1 公開鍵 (65B 非圧縮) を P256VerifyingKey へ入力して拒否されること
@@ -598,13 +628,21 @@ fn test_p256_invalid_curve_and_bad_inputs() {
         }
     }
 
-    let pub_reject = P256VerifyingKey::from_sec1_bytes(&k1_pub_g).err().map(|e| e.kind())
+    let pub_reject = P256VerifyingKey::from_sec1_bytes(&k1_pub_g)
+        .err()
+        .map(|e| e.kind())
         == Some(CryptoErrorKind::InvalidPublicKey)
-        && P256VerifyingKey::from_sec1_bytes(&off_curve).err().map(|e| e.kind())
+        && P256VerifyingKey::from_sec1_bytes(&off_curve)
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && P256VerifyingKey::from_sec1_bytes(&[]).err().map(|e| e.kind())
+        && P256VerifyingKey::from_sec1_bytes(&[])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
-        && P256VerifyingKey::from_sec1_bytes(&[0x00]).err().map(|e| e.kind())
+        && P256VerifyingKey::from_sec1_bytes(&[0x00])
+            .err()
+            .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidPublicKey)
         && P256VerifyingKey::from_sec1_bytes(&x_eq_p_compressed)
             .err()
@@ -666,19 +704,29 @@ fn test_p256_invalid_curve_and_bad_inputs() {
             == Some(CryptoErrorKind::InvalidSignature)
         && P256Signature::from_bytes(&s_eq_n).err().map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
-        && P256Signature::from_slice(&[1u8; 63]).err().map(|e| e.kind())
-            == Some(CryptoErrorKind::InvalidSignature)
-        && vk1.verify_der(b"p256-der", &[]).err().map(|e| e.kind())
-            == Some(CryptoErrorKind::InvalidSignature)
-        && vk1.verify_der(b"p256-der", &trailing_der).err().map(|e| e.kind())
-            == Some(CryptoErrorKind::InvalidSignature)
-        && vk1.verify_der(b"p256-der", &truncated_der).err().map(|e| e.kind())
-            == Some(CryptoErrorKind::InvalidSignature)
-        && vk1.verify_der(b"p256-der", &redundant_zero_der)
+        && P256Signature::from_slice(&[1u8; 63])
             .err()
             .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature)
-        && vk1.verify_prehashed_der(&[0u8; 32], &negative_int_der)
+        && vk1.verify_der(b"p256-der", &[]).err().map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidSignature)
+        && vk1
+            .verify_der(b"p256-der", &trailing_der)
+            .err()
+            .map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidSignature)
+        && vk1
+            .verify_der(b"p256-der", &truncated_der)
+            .err()
+            .map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidSignature)
+        && vk1
+            .verify_der(b"p256-der", &redundant_zero_der)
+            .err()
+            .map(|e| e.kind())
+            == Some(CryptoErrorKind::InvalidSignature)
+        && vk1
+            .verify_prehashed_der(&[0u8; 32], &negative_int_der)
             .err()
             .map(|e| e.kind())
             == Some(CryptoErrorKind::InvalidSignature);

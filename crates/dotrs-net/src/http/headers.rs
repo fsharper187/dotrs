@@ -199,12 +199,7 @@ impl HttpHeaders {
 
     /// `Authorization: Bearer <token>` ヘッダーを設定します。
     pub fn set_bearer_auth(&mut self, token: &str) -> HttpResult<()> {
-        if token.is_empty()
-            || token
-                .as_bytes()
-                .iter()
-                .any(|&b| b <= 0x20 || b == 0x7F)
-        {
+        if token.is_empty() || token.as_bytes().iter().any(|&b| b <= 0x20 || b == 0x7F) {
             return Err(HttpError::InvalidHeader("Bearer トークンの形式が不正です"));
         }
         let value = format!("Bearer {}", token);
@@ -228,7 +223,12 @@ fn build_basic_auth_value(username: &str, password: &str) -> HttpResult<String> 
             "Basic 認証の資格情報に制御文字が含まれています",
         ));
     }
-    let mut raw = Vec::with_capacity(username.len().saturating_add(1).saturating_add(password.len()));
+    let mut raw = Vec::with_capacity(
+        username
+            .len()
+            .saturating_add(1)
+            .saturating_add(password.len()),
+    );
     raw.extend_from_slice(username.as_bytes());
     raw.push(b':');
     raw.extend_from_slice(password.as_bytes());

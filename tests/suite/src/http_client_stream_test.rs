@@ -197,7 +197,10 @@ pub fn run() {
     .unwrap();
 
     let stream_base = format!("http://127.0.0.1:{}", stream_addr.port());
-    let stream_client = HttpClient::builder().base_address(&stream_base).unwrap().build();
+    let stream_client = HttpClient::builder()
+        .base_address(&stream_base)
+        .unwrap()
+        .build();
 
     let mut chunked_stream = stream_client
         .send_streaming(
@@ -252,7 +255,8 @@ pub fn run() {
     let _ = stream_srv.join();
 
     let bad_te_cl_rejected = {
-        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n";
+        let raw =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n";
         let mut cur = Cursor::new(raw.as_slice());
         let mut rbuf = Vec::new();
         matches!(
@@ -387,7 +391,9 @@ pub fn run() {
     let once_307_req = up_client
         .new_request(HttpMethod::Post, "/r307-once")
         .unwrap()
-        .with_stream_content(StreamContent::from_reader(Cursor::new(b"once-only".to_vec())));
+        .with_stream_content(StreamContent::from_reader(Cursor::new(
+            b"once-only".to_vec(),
+        )));
     let res_once_307 = up_client.send(once_307_req);
 
     let r302_req = up_client
@@ -526,7 +532,10 @@ pub fn run() {
         let elapsed1_ms = (dotrs_pal::now_micros() - t1) / 1_000;
 
         let body_delay_url = format!("http://127.0.0.1:{}/body-delay", stall_addr.port());
-        let mut resp_stream = cancel_client.get_stream_async(&body_delay_url).await.unwrap();
+        let mut resp_stream = cancel_client
+            .get_stream_async(&body_delay_url)
+            .await
+            .unwrap();
         let mut head_chunk = [0u8; 16];
         let cts2 = CancellationTokenSource::new();
         let tok2 = cts2.token();

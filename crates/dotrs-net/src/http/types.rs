@@ -135,21 +135,27 @@ impl From<HttpError> for IoError {
                 IoErrorKind::UnexpectedEof,
                 "HTTP レスポンス受信前に接続が閉じられました",
             ),
-            HttpError::HeadersTooLarge => {
-                Self::new(IoErrorKind::InvalidData, "HTTP レスポンスヘッダーが上限サイズを超えました")
-            }
-            HttpError::BodyTooLarge => {
-                Self::new(IoErrorKind::InvalidData, "HTTP レスポンスボディが上限サイズを超えました")
-            }
+            HttpError::HeadersTooLarge => Self::new(
+                IoErrorKind::InvalidData,
+                "HTTP レスポンスヘッダーが上限サイズを超えました",
+            ),
+            HttpError::BodyTooLarge => Self::new(
+                IoErrorKind::InvalidData,
+                "HTTP レスポンスボディが上限サイズを超えました",
+            ),
             HttpError::InvalidHeader(msg) => Self::new(IoErrorKind::InvalidData, msg),
             HttpError::InvalidProtocol(msg) => Self::new(IoErrorKind::InvalidData, msg),
-            HttpError::TooManyRedirects => {
-                Self::new(IoErrorKind::InvalidData, "HTTP リダイレクト回数が上限を超えました")
+            HttpError::TooManyRedirects => Self::new(
+                IoErrorKind::InvalidData,
+                "HTTP リダイレクト回数が上限を超えました",
+            ),
+            HttpError::InvalidUtf8 => Self::new(
+                IoErrorKind::InvalidUtf8,
+                "HTTP ボディが有効な UTF-8 ではありません",
+            ),
+            HttpError::InvalidUri(_) => {
+                Self::new(IoErrorKind::InvalidInput, "URI の形式が不正です")
             }
-            HttpError::InvalidUtf8 => {
-                Self::new(IoErrorKind::InvalidUtf8, "HTTP ボディが有効な UTF-8 ではありません")
-            }
-            HttpError::InvalidUri(_) => Self::new(IoErrorKind::InvalidInput, "URI の形式が不正です"),
             HttpError::UnsupportedScheme => Self::new(
                 IoErrorKind::InvalidInput,
                 "未対応の URI スキームです (http / https のみ対応)",
@@ -158,9 +164,10 @@ impl From<HttpError> for IoError {
                 Self::new(IoErrorKind::Other, "HTTP エラーステータスを受信しました")
             }
             #[cfg(feature = "json")]
-            HttpError::Json(_) => {
-                Self::new(IoErrorKind::InvalidData, "HTTP JSON の解析または変換に失敗しました")
-            }
+            HttpError::Json(_) => Self::new(
+                IoErrorKind::InvalidData,
+                "HTTP JSON の解析または変換に失敗しました",
+            ),
         }
     }
 }

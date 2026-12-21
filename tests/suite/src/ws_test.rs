@@ -134,9 +134,11 @@ fn test_bidirectional_frames_and_chunked_decode() {
 
     // 1) Client -> Server (MASK = 1 必須・平文非露出確認)
     let mut c2s_sample = Vec::new();
-    client_codec.encode_text("SECRET_TEXT", &mut c2s_sample).unwrap();
-    let c2s_masked = (c2s_sample[1] & 0x80) != 0
-        && !c2s_sample.windows(11).any(|w| w == b"SECRET_TEXT");
+    client_codec
+        .encode_text("SECRET_TEXT", &mut c2s_sample)
+        .unwrap();
+    let c2s_masked =
+        (c2s_sample[1] & 0x80) != 0 && !c2s_sample.windows(11).any(|w| w == b"SECRET_TEXT");
 
     let mut c2s_wire = Vec::new();
     for msg in &expected {
@@ -145,10 +147,12 @@ fn test_bidirectional_frames_and_chunked_decode() {
             WebSocketMessage::Binary(b) => client_codec.encode_binary(b, &mut c2s_wire).unwrap(),
             WebSocketMessage::Ping(p) => client_codec.encode_ping(p, &mut c2s_wire).unwrap(),
             WebSocketMessage::Pong(p) => client_codec.encode_pong(p, &mut c2s_wire).unwrap(),
-            WebSocketMessage::Close(None) => client_codec.encode_close(None, &mut c2s_wire).unwrap(),
-            WebSocketMessage::Close(Some((st, r))) => {
-                client_codec.encode_close(Some((*st, r)), &mut c2s_wire).unwrap()
+            WebSocketMessage::Close(None) => {
+                client_codec.encode_close(None, &mut c2s_wire).unwrap()
             }
+            WebSocketMessage::Close(Some((st, r))) => client_codec
+                .encode_close(Some((*st, r)), &mut c2s_wire)
+                .unwrap(),
         }
     }
 
@@ -157,7 +161,9 @@ fn test_bidirectional_frames_and_chunked_decode() {
 
     // 2) Server -> Client (MASK = 0 必須)
     let mut s2c_sample = Vec::new();
-    server_codec.encode_text("PLAIN_SERVER", &mut s2c_sample).unwrap();
+    server_codec
+        .encode_text("PLAIN_SERVER", &mut s2c_sample)
+        .unwrap();
     let s2c_unmasked = (s2c_sample[1] & 0x80) == 0;
 
     let mut s2c_wire = Vec::new();
@@ -167,10 +173,12 @@ fn test_bidirectional_frames_and_chunked_decode() {
             WebSocketMessage::Binary(b) => server_codec.encode_binary(b, &mut s2c_wire).unwrap(),
             WebSocketMessage::Ping(p) => server_codec.encode_ping(p, &mut s2c_wire).unwrap(),
             WebSocketMessage::Pong(p) => server_codec.encode_pong(p, &mut s2c_wire).unwrap(),
-            WebSocketMessage::Close(None) => server_codec.encode_close(None, &mut s2c_wire).unwrap(),
-            WebSocketMessage::Close(Some((st, r))) => {
-                server_codec.encode_close(Some((*st, r)), &mut s2c_wire).unwrap()
+            WebSocketMessage::Close(None) => {
+                server_codec.encode_close(None, &mut s2c_wire).unwrap()
             }
+            WebSocketMessage::Close(Some((st, r))) => server_codec
+                .encode_close(Some((*st, r)), &mut s2c_wire)
+                .unwrap(),
         }
     }
 
@@ -179,7 +187,9 @@ fn test_bidirectional_frames_and_chunked_decode() {
 
     // 3) with_initial_buffer による HTTP 101 先読み引き継ぎ復元
     let mut initial = Vec::new();
-    server_codec.encode_text("先読みHello", &mut initial).unwrap();
+    server_codec
+        .encode_text("先読みHello", &mut initial)
+        .unwrap();
     let mut prebuf_decoder = WebSocketCodec::with_initial_buffer(
         WebSocketRole::Client,
         WebSocketFrameOptions::new(),
@@ -229,7 +239,10 @@ fn test_fragmentation_and_control_interleave() {
         .encode_frame(false, WebSocketOpcode::Binary, &[1, 2, 3], &mut wire)
         .unwrap();
     client_codec
-        .encode_close(Some((WebSocketCloseStatus::NormalClosure, "mid-close")), &mut wire)
+        .encode_close(
+            Some((WebSocketCloseStatus::NormalClosure, "mid-close")),
+            &mut wire,
+        )
         .unwrap();
     client_codec
         .encode_frame(true, WebSocketOpcode::Continuation, &[4, 5], &mut wire)
@@ -438,7 +451,9 @@ fn test_protocol_errors_and_oom_protection() {
 
     let mut frame_limit_dec = WebSocketCodec::with_options(WebSocketRole::Server, small_opts);
     // マスク付 65B のヘッダ 6B のみ投入（ペイロード本体なし）
-    frame_limit_dec.push_bytes(&[0x82, 0x80 | 65, 1, 2, 3, 4]).unwrap();
+    frame_limit_dec
+        .push_bytes(&[0x82, 0x80 | 65, 1, 2, 3, 4])
+        .unwrap();
     let frame_limit_err = frame_limit_dec.try_decode_message().err().map(|e| e.kind());
 
     let mut msg_limit_dec = WebSocketCodec::with_options(WebSocketRole::Client, small_opts);

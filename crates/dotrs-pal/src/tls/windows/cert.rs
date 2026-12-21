@@ -72,7 +72,11 @@ impl Drop for CertContextGuard {
 
 fn open_memory_store() -> Result<CertStoreGuard, u32> {
     let store = unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, core::ptr::null()) };
-    if store.is_null() { Err(last_win32_error()) } else { Ok(CertStoreGuard(store)) }
+    if store.is_null() {
+        Err(last_win32_error())
+    } else {
+        Ok(CertStoreGuard(store))
+    }
 }
 
 fn cert_has_private_key_prop(cert_ptr: *const c_void) -> bool {
@@ -654,7 +658,9 @@ fn map_chain_policy_error(dw_error: u32) -> SecurityStatus {
     }
 }
 
-fn create_exclusive_chain_engine(root_store: *mut c_void) -> Result<ChainEngineGuard, SecurityStatus> {
+fn create_exclusive_chain_engine(
+    root_store: *mut c_void,
+) -> Result<ChainEngineGuard, SecurityStatus> {
     let config = CERT_CHAIN_ENGINE_CONFIG {
         cbSize: size_of::<CERT_CHAIN_ENGINE_CONFIG>() as u32,
         hRestrictedRoot: core::ptr::null_mut(),

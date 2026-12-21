@@ -165,10 +165,7 @@ fn test_oom_limits() {
     let mut split_line_parser = SseParser::with_options(line_opts);
     split_line_parser.push_bytes(b"data: ").unwrap();
     split_line_parser.push_bytes(&[b'x'; 58]).unwrap();
-    let split_line_err = split_line_parser
-        .push_bytes(b"y\n")
-        .err()
-        .map(|e| e.kind());
+    let split_line_err = split_line_parser.push_bytes(b"y\n").err().map(|e| e.kind());
 
     let data_opts = SseOptions::new().with_max_event_data_bytes(128);
     let mut data_parser = SseParser::with_options(data_opts);
@@ -309,20 +306,23 @@ fn test_http_streaming_and_cancellation() {
         check(
             ev1.event_type() == "token"
                 && c1_json.get("seq").and_then(|v| v.as_u64()) == Some(1)
-                && c1 == SseChatChunk {
-                    seq: 1,
-                    text: String::from("hello"),
-                }
-                && c2 == SseChatChunk {
-                    seq: 2,
-                    text: String::from("日本語"),
-                }
+                && c1
+                    == SseChatChunk {
+                        seq: 1,
+                        text: String::from("hello"),
+                    }
+                && c2
+                    == SseChatChunk {
+                        seq: 2,
+                        text: String::from("日本語"),
+                    }
                 && ev3.event_type() == "done"
                 && ev3.last_event_id() == Some("3")
-                && c3 == SseChatChunk {
-                    seq: 3,
-                    text: String::from("bye"),
-                }
+                && c3
+                    == SseChatChunk {
+                        seq: 3,
+                        text: String::from("bye"),
+                    }
                 && eof_ev.is_none()
                 && idle_after_stream == 1
                 && q1.seq == 10
