@@ -273,7 +273,7 @@ met:
 
 ## 6. Networking, TLS, HTTP & WebSocket Reference Specifications (dotrs-net)
 
-`crates/dotrs-net` を含む `dotrs` 全 7 クレート（`dotrs-math`, `dotrs-pal`, `dotrs-async`, `dotrs-core`, `dotrs-crypto`, `dotrs-net`, `dotrs`）は、すべて外部クレート依存ゼロ・Pure Safe Rust（`dotrs-pal` 除く）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。`dotrs-net` が準拠した公開標準仕様は以下のとおりです。
+`crates/dotrs-net` を含む `dotrs` 全 11 クレート（`dotrs-math`, `dotrs-pal`, `dotrs-async`, `dotrs-core`, `dotrs-crypto`, `dotrs-toml`, `dotrs-yaml`, `dotrs-xml`, `dotrs-compression`, `dotrs-net`, `dotrs`）は、すべて外部クレート依存ゼロ・Pure Safe Rust（`dotrs-pal` 除く）の独自実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。`dotrs-net` が準拠した公開標準仕様は以下のとおりです。
 
 - **IETF RFC 3986 / RFC 8089:** Uniform Resource Identifier (URI): Generic Syntax & The `"file"` URI Scheme（`Uri`, `UriBuilder`, `QueryParams`, `file://` パス相互変換）
 - **IETF RFC 4632 / RFC 4291:** Classless Inter-domain Routing (CIDR) & IP Version 6 Addressing Architecture（`IPNetwork`）
@@ -300,3 +300,54 @@ met:
   - **R. L. Smith (1962):** 耐オーバーフロー複素除算（`Complex`）
   - **T. E. Hull, T. F. Fairgrieve, P. T. P. Tang (1997):** 耐オーバーフロー・高精度複素逆三角関数（`Complex::asin` / `acos`）
 - **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Math`, `System.MathF`, `System.Numerics.*` 公開仕様（実装は独自スクラッチ実装）。
+
+---
+
+## 8. TOML Format Specifications (dotrs-toml)
+
+`crates/dotrs-toml` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト系ライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様は以下のとおりです。
+
+- **TOML v1.0.0 Specification (`https://toml.io/en/v1.0.0`):** 既定モード（`TomlVersion::V1_0`）および正規シリアライザの準拠対象（キー構文、文字列 4 種、整数・浮動小数点、配列・インラインテーブル・テーブル配列、テーブル再定義規則）
+- **TOML v1.1.0 Specification (`https://toml.io/en/v1.1.0`):** オプトインモード（`TomlVersion::V1_1`）における拡張（インラインテーブル内の改行・コメント・末尾カンマ許可、`\e`・`\xHH` エスケープ、日時・時刻の秒省略）
+- **IETF RFC 3339:** *Date and Time on the Internet: Timestamps*（`TomlDateTime` の日時書式、実カレンダー・閏年検証、UTC オフセット、閏秒扱い）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の名前空間規約（本リポジトリでは `System::Text::Toml` として公開）。
+
+---
+
+## 9. YAML Format Specifications (dotrs-yaml)
+
+`crates/dotrs-yaml` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト系ライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様は以下のとおりです。
+
+- **YAML Ain't Markup Language (YAML™) Version 1.2.2 (`https://yaml.org/spec/1.2.2/`):** Core / JSON / Failsafe スキーマ、5 種スカラー、Block / Flow コレクション、インデント規則、エスケープ、ディレクティブ、マルチドキュメントストリーム、アンカー/エイリアス、`c-printable` 文字集合
+- **YAML 1.1 Merge Key Language-Independent Type (`https://yaml.org/type/merge.html`):** オプション制御可能なマージキー `<<` の継承解決仕様
+- **IETF RFC 3339:** *Date and Time on the Internet: Timestamps*（`YamlDateTime` の日時書式、実カレンダー・閏年検証、UTC オフセット）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の名前空間規約（本リポジトリでは `System::Text::Yaml` として公開）。
+
+---
+
+## 10. XML & XPath Specifications (dotrs-xml)
+
+`crates/dotrs-xml` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト系ライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様は以下のとおりです。
+
+- **W3C Extensible Markup Language (XML) 1.0 (Fifth Edition) (`https://www.w3.org/TR/xml/`):** `Char` / `NameStartChar` / `NameChar` 文字規則、整形式制約、§2.11 改行正規化、§3.3.3 属性値空白正規化、コメント・処理命令・CDATA・XML 宣言・文字参照・内部一般実体処理
+- **W3C Namespaces in XML 1.0 (Third Edition) (`https://www.w3.org/TR/xml-names/`):** `NCName` / `QName` 検証、予約 `xml` / `xmlns` 規則、デフォルト名前空間の要素限定適用、展開属性名重複禁止
+- **W3C XML Schema Definition Language (XSD) 1.1 Part 2: Datatypes (`https://www.w3.org/TR/xmlschema11-2/`):** `boolean` / 整数 / `float`・`double`（`"INF"`, `"-INF"`, `"NaN"`）・日時・`duration`（ISO 8601 `PnDTnHnMnS`）字句規則
+- **W3C XML Path Language (XPath) Version 1.0 (`https://www.w3.org/TR/xpath-10/`):** 安全なサブセット探索記法（`/`, `//`, `./`, `*`, `prefix:local`, `@attr`, 位置述語 `[n]`, 属性/子要素一致述語）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Xml` 公開仕様（`XmlReader` / `XmlWriter` / `XmlConvert` / `XDocument` / `XElement` / `XName` / `XNamespace` / `SaveOptions` 等）。
+
+---
+
+## 11. Compression & Archive Specifications (dotrs-compression)
+
+`crates/dotrs-compression` および `crates/dotrs/src/http_compression.rs` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト系ライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様は以下のとおりです。
+
+- **IETF RFC 1950:** *ZLIB Compressed Data Format Specification version 3.3*（ZLib ヘッダ検証、Adler-32 チェックサム、`FDICT` 事前辞書）
+- **IETF RFC 1951:** *DEFLATE Compressed Data Format Specification version 1.3*（Stored / Fixed / Dynamic Huffman、15bit 深さ制限、LZ77 符号化・復号）
+- **IETF RFC 1952:** *GZIP file format specification version 4.3*（`GZipHeader` フラグ群、CRC-32 / ISIZE 検証、複数メンバー連結）
+- **IETF RFC 8878:** *Zstandard Compression and the `'application/zstd'` Media Type*（フレーム/ブロック構造、FSE・Huffman テーブル、Repeated Offsets 遷移規則、Formatted/Raw 辞書形式）
+- **IETF RFC 9110:** *HTTP Semantics*（`Content-Encoding`：`gzip` / `deflate` / `zstd` デコード契約）
+- **PKWARE `.ZIP` File Format Specification (`APPNOTE.TXT`):** Stored (Method 0) / Deflate (Method 8) / Zstandard (Method 93)、EOCD / EOCD64、ZIP64 Extended Information Extra Field (`0x0001`)、Extended Timestamp (`0x5455`)、NTFS Timestamp (`0x000A`)
+- **Info-ZIP Application Note Extra Fields:** Info-ZIP Unicode Path Extra Field (`0x7075`) および Info-ZIP Unicode Comment Extra Field (`0x6375`)
+- **IEEE Std 1003.1 (POSIX.1-2001) USTAR / PAX (`pax` Interchange Format) ＆ GNU tar 拡張読取仕様:** USTAR ヘッダ、PAX `'x'` / `'g'` 拡張属性、互換参照としての GNU tar `'L'` / `'K'` 長大パスおよび base-256 数値表現の読取仕様
+- **Unicode Character Database (UCD) ＆ IBM Code Page 437:** 結合濁点 (`U+3099`)・結合半濁点 (`U+309A`) 合成規則（上記 §1 Unicode License v3 準拠の最小テーブル）および IBM Code Page 437 256 文字変換表
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.IO.Compression` / `System.Formats.Tar` 公開 API 構造。

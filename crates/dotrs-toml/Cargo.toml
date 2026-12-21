@@ -1,0 +1,11 @@
+[package]
+name = "dotrs-toml"
+version = "1.2.0"
+edition = "2024"
+
+[features]
+default = ["fs"]
+fs = ["dotrs-core/fs"]
+
+[dependencies]
+dotrs-core = { path = "../dotrs-core", default-features = false }

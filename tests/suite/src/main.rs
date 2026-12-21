@@ -5,6 +5,7 @@
 
 extern crate alloc;
 mod collections_ext_test;
+mod compression_suite;
 mod console_diag_test;
 mod core_tests;
 mod crypto_aead_test;
@@ -37,9 +38,12 @@ mod sse_test;
 mod text_formats_test;
 mod threading_async_test;
 mod tls_test;
+mod toml_suite;
 mod udp_test;
 mod ws_client_test;
 mod ws_test;
+mod xml_suite;
+mod yaml_suite;
 
 use alloc::format;
 use alloc::sync::Arc;
@@ -48,7 +52,7 @@ use dotrs_async::{CancellationToken, CancellationTokenSource, Task, block_on};
 use dotrs_core::System::Console;
 use dotrs_pal::{Condvar, Mutex, ThreadHandle};
 
-fn assert_true(condition: bool, name: &str) {
+pub(crate) fn assert_true(condition: bool, name: &str) {
     if !condition {
         Console::write("FAIL: ");
         Console::write_line(name);
@@ -478,6 +482,10 @@ fn suite_main() -> u32 {
     numerics_linalg_test::run();
     numerics_bit_complex_test::run();
     numerics_bigint_test::run();
+    toml_suite::run();
+    yaml_suite::run();
+    xml_suite::run();
+    compression_suite::run();
     0
 }
 

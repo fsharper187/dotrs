@@ -1,10 +1,42 @@
 [package]
 name = "dotrs"
-version = "0.1.0"
+version = "1.2.0"
 edition = "2024"
 
 [features]
-default = ["standalone-runtime", "fs", "fs-watch", "process", "json", "encoding", "regex", "crypto", "numerics", "net", "tls", "ws"]
+default = [
+    "standalone-runtime",
+    "fs",
+    "fs-watch",
+    "process",
+    "json",
+    "encoding",
+    "regex",
+    "crypto",
+    "numerics",
+    "toml",
+    "yaml",
+    "xml",
+    "compression",
+    "net",
+    "tls",
+    "ws",
+]
+offline = [
+    "standalone-runtime",
+    "fs",
+    "fs-watch",
+    "process",
+    "json",
+    "encoding",
+    "regex",
+    "crypto",
+    "numerics",
+    "toml",
+    "yaml",
+    "xml",
+    "compression",
+]
 standalone-runtime = ["dotrs-pal/standalone-runtime"]
 fs = ["dotrs-core/fs"]
 fs-watch = ["fs", "dotrs-core/fs-watch"]
@@ -14,6 +46,20 @@ encoding = ["dotrs-core/encoding"]
 regex = ["dotrs-core/regex"]
 crypto = ["dep:dotrs-crypto"]
 numerics = ["dotrs-math/numerics"]
+toml = ["dep:dotrs-toml", "fs", "dotrs-toml/fs"]
+yaml = ["dep:dotrs-yaml", "fs", "dotrs-yaml/fs"]
+xml = ["dep:dotrs-xml", "encoding", "fs", "dotrs-xml/encoding", "dotrs-xml/fs"]
+compression = [
+    "dep:dotrs-compression",
+    "encoding",
+    "fs",
+    "dotrs-compression/deflate",
+    "dotrs-compression/gzip",
+    "dotrs-compression/zip",
+    "dotrs-compression/tar",
+    "dotrs-compression/zstd",
+    "dotrs-compression/encoding",
+]
 net = ["dep:dotrs-net"]
 tls = ["net", "dotrs-net/tls"]
 ws = ["net", "dotrs-net/ws"]
@@ -23,4 +69,8 @@ dotrs-math = { path = "../dotrs-math", default-features = false }
 dotrs-pal = { path = "../dotrs-pal", default-features = false }
 dotrs-core = { path = "../dotrs-core", default-features = false }
 dotrs-crypto = { path = "../dotrs-crypto", optional = true, default-features = false }
+dotrs-toml = { path = "../dotrs-toml", optional = true, default-features = false }
+dotrs-yaml = { path = "../dotrs-yaml", optional = true, default-features = false }
+dotrs-xml = { path = "../dotrs-xml", optional = true, default-features = false }
+dotrs-compression = { path = "../dotrs-compression", optional = true, default-features = false }
 dotrs-net = { path = "../dotrs-net", optional = true, default-features = false }

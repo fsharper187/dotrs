@@ -1,3 +1,7 @@
+#![forbid(unsafe_code)]
+
+mod link_audit;
+
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
@@ -11,10 +15,16 @@ const LIB_PACKAGES: &[&str] = &[
     "dotrs-async",
     "dotrs-core",
     "dotrs-crypto",
+    "dotrs-toml",
+    "dotrs-yaml",
+    "dotrs-xml",
+    "dotrs-compression",
     "dotrs-net",
     "dotrs",
 ];
-const TEST_ARGS: [&str; 2] = ["--mode=test", "日本語引数 空白入り"];
+const TEST_ARG_0: &str = "--mode=test";
+const TEST_ARG_1: &str = "日本語引数 空白入り";
+const TEST_ARGS: [&str; 2] = [TEST_ARG_0, TEST_ARG_1];
 const RUNNER_ENV_KEY: &str = "DOTRS_RUNNER_ENV";
 const RUNNER_ENV_VAL: &str = "from_runner_OK";
 const STDIN_PAYLOAD: &[u8] =
@@ -23,6 +33,7 @@ const STDIN_PAYLOAD: &[u8] =
 struct BuildMetrics {
     lib_elapsed: Duration,
     suite_elapsed: Duration,
+    pass_count: usize,
 }
 
 fn local_suite_binary_path(bin_name: &str) -> PathBuf {
@@ -96,7 +107,7 @@ fn measure_build_step(
     Ok(elapsed)
 }
 
-fn measure_local_build(label: &str) -> Result<BuildMetrics, String> {
+fn measure_local_build(label: &str) -> Result<(Duration, Duration), String> {
     println!("--- [{label}] Phase 1/2: ライブラリ本体 (.rlib) ビルド計測 ---");
     let mut lib_cmd = Command::new("cargo");
     lib_cmd.args(["build", "--lib"]);
@@ -128,13 +139,10 @@ fn measure_local_build(label: &str) -> Result<BuildMetrics, String> {
         Some(SUITE_WARN_DURATION),
     )?;
 
-    Ok(BuildMetrics {
-        lib_elapsed,
-        suite_elapsed,
-    })
+    Ok((lib_elapsed, suite_elapsed))
 }
 
-fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<(), String> {
+fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<usize, String> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -192,15 +200,19 @@ fn execute_and_verify_suite(label: &str, cmd: &mut Command) -> Result<(), String
         ));
     }
 
-    Ok(())
+    let pass_count = stdout
+        .lines()
+        .filter(|line| line.starts_with("PASS:"))
+        .count();
+    Ok(pass_count)
 }
 
 #[cfg(target_os = "windows")]
 mod host {
     use super::{
         BuildMetrics, LIB_PACKAGES, MAX_LIB_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL,
-        SUITE_WARN_DURATION, TEST_ARGS, execute_and_verify_suite, local_suite_binary_path,
-        measure_build_step, measure_local_build,
+        SUITE_WARN_DURATION, TEST_ARG_0, TEST_ARG_1, TEST_ARGS, execute_and_verify_suite,
+        link_audit, local_suite_binary_path, measure_build_step, measure_local_build,
     };
     use std::process::{Command, Stdio};
 
@@ -530,32 +542,42 @@ mod host {
             RUNNER_ENV_KEY,
             shell_single_quote(RUNNER_ENV_VAL),
             shell_single_quote(&suite_bin),
-            shell_single_quote(TEST_ARGS[0]),
-            shell_single_quote(TEST_ARGS[1])
+            shell_single_quote(TEST_ARG_0),
+            shell_single_quote(TEST_ARG_1)
         );
         let mut run_cmd = Command::new("wsl.exe");
         run_cmd
             .env("WSL_UTF8", "1")
             .args(["-d", distro, "--", "sh", "-lc", &run_script]);
-        execute_and_verify_suite(label, &mut run_cmd)?;
+        let pass_count = execute_and_verify_suite(label, &mut run_cmd)?;
+        link_audit::audit_wsl_cdylibs(distro, label, workspace_dir, target_dir)?;
 
         Ok(BuildMetrics {
             lib_elapsed,
             suite_elapsed,
+            pass_count,
         })
     }
 
     pub fn run_all() -> Result<(), String> {
         let cfg = load_wsl_config()?;
+        let ws_root = std::env::current_dir()
+            .map_err(|e| format!("カレントディレクトリの取得に失敗しました: {e}"))?;
 
         println!("=== [Stage 1/3] Windows (x86_64-pc-windows-msvc) ビルド＆実機テスト ===");
-        let win_metrics = measure_local_build("Windows MSVC")?;
+        let (win_lib, win_suite) = measure_local_build("Windows MSVC")?;
 
         let mut win_run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite.exe"));
         win_run_cmd
             .args(TEST_ARGS)
             .env(RUNNER_ENV_KEY, RUNNER_ENV_VAL);
-        execute_and_verify_suite("Windows MSVC", &mut win_run_cmd)?;
+        let win_pass = execute_and_verify_suite("Windows MSVC", &mut win_run_cmd)?;
+        link_audit::audit_windows_cdylibs(&ws_root)?;
+        let win_metrics = BuildMetrics {
+            lib_elapsed: win_lib,
+            suite_elapsed: win_suite,
+            pass_count: win_pass,
+        };
 
         let deb_label = format!("WSL Debian glibc ({})", cfg.primary_distro);
         let deb_metrics = run_wsl_stage(
@@ -582,24 +604,29 @@ mod host {
             MAX_LIB_BUILD_DURATION.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
+            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             "Windows (x86_64-pc-windows-msvc)",
+            win_metrics.pass_count,
             win_metrics.lib_elapsed.as_secs_f64(),
             win_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
+            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             deb_label,
+            deb_metrics.pass_count,
             deb_metrics.lib_elapsed.as_secs_f64(),
             deb_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} : lib {:.3} 秒 | suite {:.3} 秒",
+            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             alp_label,
+            alp_metrics.pass_count,
             alp_metrics.lib_elapsed.as_secs_f64(),
             alp_metrics.suite_elapsed.as_secs_f64()
         );
-        println!("\n全 3 環境のビルド・実機テスト検証が正常に完了しました！");
+        println!(
+            "\n全 3 環境のビルド・実機テスト・minimal/offline cdylib 非リンク監査が正常に完了しました！"
+        );
         Ok(())
     }
 }
@@ -608,24 +635,27 @@ mod host {
 mod host {
     use super::{
         MAX_LIB_BUILD_DURATION, RUNNER_ENV_KEY, RUNNER_ENV_VAL, TEST_ARGS,
-        execute_and_verify_suite, local_suite_binary_path, measure_local_build,
+        execute_and_verify_suite, link_audit, local_suite_binary_path, measure_local_build,
     };
     use std::process::Command;
 
     pub fn run_all() -> Result<(), String> {
+        let ws_root = std::env::current_dir()
+            .map_err(|e| format!("カレントディレクトリの取得に失敗しました: {e}"))?;
         println!("=== [1/2] Linux 2段階ビルド＆所要時間計測 ===");
-        let metrics = measure_local_build("Linux")?;
+        let (lib_elapsed, suite_elapsed) = measure_local_build("Linux")?;
 
         println!("\n=== [2/2] Linux 実機バイナリ (#![no_std]) テスト実行 ===");
         let mut run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite"));
         run_cmd.args(TEST_ARGS).env(RUNNER_ENV_KEY, RUNNER_ENV_VAL);
-        execute_and_verify_suite("Linux", &mut run_cmd)?;
+        let pass_count = execute_and_verify_suite("Linux", &mut run_cmd)?;
+        link_audit::audit_linux_native_cdylibs(&ws_root)?;
 
         println!(
-            "\nすべての Linux 検証が正常に完了しました！（lib: {:.3} 秒 / 上限 {:.1} 秒 | suite: {:.3} 秒）",
-            metrics.lib_elapsed.as_secs_f64(),
+            "\nすべての Linux 検証が正常に完了しました！（{pass_count} 件 PASS | lib: {:.3} 秒 / 上限 {:.1} 秒 | suite: {:.3} 秒 | 非リンク監査 PASS）",
+            lib_elapsed.as_secs_f64(),
             MAX_LIB_BUILD_DURATION.as_secs_f64(),
-            metrics.suite_elapsed.as_secs_f64()
+            suite_elapsed.as_secs_f64()
         );
         Ok(())
     }

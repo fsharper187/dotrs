@@ -4,16 +4,21 @@
 
 extern crate alloc;
 
+#[cfg(all(feature = "compression", feature = "net"))]
+mod http_compression;
+
 #[cfg(feature = "json")]
 pub use dotrs_core::{impl_json_enum, impl_json_struct, json};
 
 pub mod System {
+    #[cfg(feature = "compression")]
+    pub use dotrs_compression::System::Formats;
     pub use dotrs_core::System::{
         Buffers, Collections, Console, ConsoleColor, Convert, ConvertError, DateOnly, DayOfWeek,
-        Decimal, DecimalParseError, Diagnostics, Environment, Guid, IO, JstDateTime, KeyCode,
-        KeyEvent, KeyModifiers, Logging, Math, MathError, MathErrorKind, MathF, MidpointRounding,
-        OffsetDateTime, Random, RawModeGuard, SemVer, Stderr, Stdin, Stdout, Text, Threading,
-        TimeOnly, TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
+        Decimal, DecimalParseError, Diagnostics, Environment, Guid, JstDateTime, KeyCode, KeyEvent,
+        KeyModifiers, Logging, Math, MathError, MathErrorKind, MathF, MidpointRounding,
+        OffsetDateTime, Random, RawModeGuard, SemVer, Stderr, Stdin, Stdout, Threading, TimeOnly,
+        TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
         local_utc_offset_minutes,
     };
     #[cfg(feature = "crypto")]
@@ -22,6 +27,30 @@ pub mod System {
     pub use dotrs_math::System::Numerics;
     #[cfg(feature = "net")]
     pub use dotrs_net::System::{Net, QueryParams, Uri, UriBuilder, UriError};
+    #[cfg(feature = "xml")]
+    pub use dotrs_xml::System::Xml;
+
+    pub mod IO {
+        pub use dotrs_core::System::IO::*;
+
+        #[cfg(feature = "compression")]
+        pub mod Compression {
+            #[cfg(feature = "net")]
+            pub use crate::http_compression::{
+                DeflateContentDecoder, GZipContentDecoder, HttpClientBuilderCompressionExt,
+                ZLibContentDecoder, ZstandardContentDecoder, register_all_decoders,
+            };
+            pub use dotrs_compression::System::IO::Compression::*;
+        }
+    }
+
+    pub mod Text {
+        pub use dotrs_core::System::Text::*;
+        #[cfg(feature = "toml")]
+        pub use dotrs_toml::System::Text::Toml;
+        #[cfg(feature = "yaml")]
+        pub use dotrs_yaml::System::Text::Yaml;
+    }
 }
 
 pub mod prelude {

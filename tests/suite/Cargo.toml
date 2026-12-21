@@ -1,6 +1,6 @@
 [package]
 name = "dotrs-test-suite"
-version = "0.1.0"
+version = "1.2.0"
 edition = "2024"
 
 [[bin]]
@@ -14,5 +14,9 @@ dotrs-pal = { path = "../../crates/dotrs-pal" }
 dotrs-async = { path = "../../crates/dotrs-async" }
 dotrs-core = { path = "../../crates/dotrs-core" }
 dotrs-crypto = { path = "../../crates/dotrs-crypto" }
+dotrs-toml = { path = "../../crates/dotrs-toml" }
+dotrs-yaml = { path = "../../crates/dotrs-yaml" }
+dotrs-xml = { path = "../../crates/dotrs-xml" }
+dotrs-compression = { path = "../../crates/dotrs-compression" }
 dotrs-net = { path = "../../crates/dotrs-net" }
 dotrs = { path = "../../crates/dotrs" }

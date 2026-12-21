@@ -1,0 +1,16 @@
+[package]
+name = "dotrs-compression"
+version = "1.2.0"
+edition = "2024"
+
+[features]
+default = ["deflate", "gzip", "zip", "tar", "zstd", "encoding"]
+deflate = []
+gzip = ["deflate"]
+zstd = []
+zip = ["deflate", "dotrs-core/fs"]
+tar = ["dotrs-core/fs"]
+encoding = ["dotrs-core/encoding"]
+
+[dependencies]
+dotrs-core = { path = "../dotrs-core", default-features = false }

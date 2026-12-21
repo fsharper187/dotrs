@@ -4,25 +4,36 @@ version = 4
 
 [[package]]
 name = "dotrs"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
+ "dotrs-compression",
  "dotrs-core",
  "dotrs-crypto",
  "dotrs-math",
  "dotrs-net",
  "dotrs-pal",
+ "dotrs-toml",
+ "dotrs-xml",
+ "dotrs-yaml",
 ]
 
 [[package]]
 name = "dotrs-async"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs-pal",
 ]
 
 [[package]]
+name = "dotrs-compression"
+version = "1.2.0"
+dependencies = [
+ "dotrs-core",
+]
+
+[[package]]
 name = "dotrs-core"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs-async",
  "dotrs-math",
@@ -31,25 +42,25 @@ dependencies = [
 
 [[package]]
 name = "dotrs-crypto"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs-pal",
 ]
 
 [[package]]
 name = "dotrs-gen-tables"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs",
 ]
 
 [[package]]
 name = "dotrs-math"
-version = "0.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "dotrs-net"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs-async",
  "dotrs-core",
@@ -59,28 +70,53 @@ dependencies = [
 
 [[package]]
 name = "dotrs-pal"
-version = "0.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "dotrs-setup-wsl"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs",
 ]
 
 [[package]]
 name = "dotrs-test-runner"
-version = "0.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "dotrs-test-suite"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "dotrs",
  "dotrs-async",
+ "dotrs-compression",
  "dotrs-core",
  "dotrs-crypto",
  "dotrs-math",
  "dotrs-net",
  "dotrs-pal",
+ "dotrs-toml",
+ "dotrs-xml",
+ "dotrs-yaml",
+]
+
+[[package]]
+name = "dotrs-toml"
+version = "1.2.0"
+dependencies = [
+ "dotrs-core",
+]
+
+[[package]]
+name = "dotrs-xml"
+version = "1.2.0"
+dependencies = [
+ "dotrs-core",
+]
+
+[[package]]
+name = "dotrs-yaml"
+version = "1.2.0"
+dependencies = [
+ "dotrs-core",
 ]
