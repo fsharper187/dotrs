@@ -13,15 +13,15 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 * **安全性と Panic-Free 設計：** OS 抽象化層（`dotrs-pal`）以外の全クレートで `#![forbid(unsafe_code)]` を強制し、`panic = "abort"` 環境下でライブラリ内部のパニック要因（`unwrap` や境界未検査の添字アクセス等）を排除しています。
 * **3 環境一括のネイティブ実機検証と `.NET 11` 適合検証：** Windows（Win32 API）、WSL Debian（`glibc`）、WSL Alpine（`musl`）の 3 環境すべてにおいて、ビルド時間計測・`#![no_std]` 実機統合テスト、および `.NET 11` 標準ライブラリとの入出力同一性検証を通過させています。
 
-## ワークスペース構成（全 11 クレート・v1.2）
+## ワークスペース構成（全 11 クレート・v1.3）
 
-すべての内部クレートのバージョンを `1.2.0` に統一しています。
+すべての内部クレートのバージョンを `1.3.0` に統一しています。
 
 * `crates/dotrs-math`：内部依存ゼロの最下層独立クレート（`#![no_std]`・`#![forbid(unsafe_code)]`・`libm` 非リンク）。IEEE 754 操作・厳密ソフトウェア FMA・Payne-Hanek 区間縮小を備えた `System::{Math, MathF}` 完全版、および `numerics` Feature 時の `System::Numerics` 全 10 型（`BitOperations`, `Vector2/3/4`, `Matrix3x2`, `Matrix4x4`, `Quaternion`, `Plane`, `Complex`, `BigInteger`）
 * `crates/dotrs-pal`：OS 固有 API（Win32 API / Linux システムコール・`libc`・ファイル監視・シグナル・ソケット・OS ネイティブ TLS）を隔離する唯一の `unsafe` 許可層
 * `crates/dotrs-async`：`#![forbid(unsafe_code)]` で実装された軽量 `async` / `await` 実行基盤・ワーカースレッドプール・タスク合成・タイマー・同期制御（`AsyncSemaphore` / `Channels`）・キャンセル制御
 * `crates/dotrs-core`：`System` 基本型（`Decimal`、UTC/JST 日時、`Guid` v4/v7、`Convert`、コレクション、`dotrs-math` 再公開）、高度入出力（`BufReader` / `BufWriter`、再帰走査、アトミック保存、ファイルロック、ファイルシステム監視）、コンソール・プロセス・シグナル制御、ロギング、データ形式（JSON / JSON Lines / CSV / INI）、日本語・ホスト系（EBCDIC）対応 `Encoding`、線形時間 `Regex` 等
-* `crates/dotrs-crypto`：`#![forbid(unsafe_code)]`・定数時間実装による暗号基盤（SHA-2 / SHA-1 / RIPEMD-160、HMAC / HKDF / PBKDF2、ChaCha20-Poly1305、ビットスライス AES-128/256-GCM、Secp256k1 / P-256 / Ed25519 / X25519、PEM / DER 鍵入出力、メモリゼロ化）
+* `crates/dotrs-crypto`：`#![forbid(unsafe_code)]`・定数時間実装による暗号基盤（SHA-2 / SHA-1 / RIPEMD-160、SHA-3 / SHAKE / HMAC-SHA3 / Keccak256、BLAKE2b、HMAC / HKDF / PBKDF2、Argon2id［PHC 文字列形式・`Argon2Quota` 付き］、ChaCha20-Poly1305、ビットスライス AES-128/256-GCM、定数時間ビットスライス AES-128/192/256-CBC、Secp256k1 / P-256 / Ed25519 / X25519、PEM / DER 鍵入出力、メモリゼロ化）
 * `crates/dotrs-toml`：`#![forbid(unsafe_code)]`・`dotrs-core` のみに依存する TOML v1.0 / v1.1（オプトイン）パーサ・正規シリアライザ・無損失ドキュメント編集基盤（`System::Text::Toml`、`toml` Feature）
 * `crates/dotrs-yaml`：`#![forbid(unsafe_code)]`・`dotrs-core` のみに依存する YAML 1.2.2 パーサ・シリアライザ・アンカー/マージ解決・無損失ドキュメント編集基盤（`System::Text::Yaml`、`yaml` Feature）
 * `crates/dotrs-xml`：`#![forbid(unsafe_code)]`・`dotrs-core` のみに依存する W3C XML 1.0 第 5 版 / Namespaces in XML 1.0 準拠・無損失ラウンドトリップ・XPath サブセット基盤（単一統合 `System::Xml`、`xml` Feature）
@@ -57,7 +57,7 @@ cargo test-all
 全 21 名前空間の `.NET 11` 対応 API リファレンス・設計相違点・コード例、および `.NET 11` との入出力適合テストスイートは以下のリポジトリで公開しています。
 
 * 日本語ドキュメント・API リファレンス・コード例辞典：[dotrs-doc](https://github.com/fsharper187/dotrs-doc)
-* `.NET 11` 入出力同一性検証スイート（Windows / `glibc` / `musl` 全 2,744 件適合検証済み）：[dotrs-conformance](https://github.com/fsharper187/dotrs-conformance)
+* `.NET 11` 入出力同一性検証スイート（Windows / `glibc` / `musl` 全 4,865 件適合検証済み）：[dotrs-conformance](https://github.com/fsharper187/dotrs-conformance)
 
 ## ライセンスと派生プロジェクトの方針
 

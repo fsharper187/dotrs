@@ -1,6 +1,7 @@
 use crate::ct::zeroize_u32s;
 
 const RCON_128: [u32; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+const RCON_192: [u32; 8] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
 const RCON_256_MAIN: [u32; 6] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20];
 
 /// 定数時間ビットスライス表現で保持する AES ラウンド鍵列です。
@@ -24,6 +25,16 @@ impl<const N: usize> AesRoundKeys<N> {
     #[inline]
     pub(crate) fn encrypt_two_blocks(&self, b0: &mut [u8; 16], b1: &mut [u8; 16]) {
         encrypt_two_blocks_raw(&self.rk, b0, b1);
+    }
+
+    #[inline]
+    pub(crate) fn decrypt_block(&self, block: &mut [u8; 16]) {
+        decrypt_block_raw(&self.rk, block);
+    }
+
+    #[inline]
+    pub(crate) fn decrypt_two_blocks(&self, b0: &mut [u8; 16], b1: &mut [u8; 16]) {
+        decrypt_two_blocks_raw(&self.rk, b0, b1);
     }
 
     pub(crate) fn zeroize(&mut self) {
@@ -173,6 +184,32 @@ fn bitslice_sbox(q: &mut [u32; 8]) {
     ];
 }
 
+/// AES 逆アフィン変換（`A^{-1}(y)`）を定数時間ビットスライス上で適用します。
+#[inline]
+fn inv_affine(q: &mut [u32; 8]) {
+    let [q0, q1, q2, q3, q4, q5, q6, q7] = *q;
+    *q = [
+        !(q2 ^ q5 ^ q7),
+        q3 ^ q6 ^ q0,
+        !(q4 ^ q7 ^ q1),
+        q5 ^ q0 ^ q2,
+        q6 ^ q1 ^ q3,
+        q7 ^ q2 ^ q4,
+        q0 ^ q3 ^ q5,
+        q1 ^ q4 ^ q6,
+    ];
+}
+
+/// テーブル参照ゼロの定数時間ビットスライス逆 AES S-Box を適用します。
+///
+/// 恒等式 `S^{-1}(y) = A^{-1}(S(A^{-1}(y)))` により順方向回路をそのまま再利用します。
+#[inline]
+fn bitslice_inv_sbox(q: &mut [u32; 8]) {
+    inv_affine(q);
+    bitslice_sbox(q);
+    inv_affine(q);
+}
+
 #[inline(always)]
 fn shift_rows_plane(w: u32) -> u32 {
     (w & 0x0000_00FF)
@@ -182,6 +219,17 @@ fn shift_rows_plane(w: u32) -> u32 {
         | ((w & 0x000F_0000) << 4)
         | ((w & 0xC000_0000) >> 6)
         | ((w & 0x3F00_0000) << 2)
+}
+
+#[inline(always)]
+fn inv_shift_rows_plane(w: u32) -> u32 {
+    (w & 0x0000_00FF)
+        | ((w & 0x0000_3F00) << 2)
+        | ((w & 0x0000_C000) >> 6)
+        | ((w & 0x00F0_0000) >> 4)
+        | ((w & 0x000F_0000) << 4)
+        | ((w & 0xFC00_0000) >> 2)
+        | ((w & 0x0300_0000) << 6)
 }
 
 #[inline]
@@ -197,6 +245,54 @@ fn shift_rows(q: &mut [u32; 8]) {
         shift_rows_plane(q6),
         shift_rows_plane(q7),
     ];
+}
+
+#[inline]
+fn inv_shift_rows(q: &mut [u32; 8]) {
+    let [q0, q1, q2, q3, q4, q5, q6, q7] = *q;
+    *q = [
+        inv_shift_rows_plane(q0),
+        inv_shift_rows_plane(q1),
+        inv_shift_rows_plane(q2),
+        inv_shift_rows_plane(q3),
+        inv_shift_rows_plane(q4),
+        inv_shift_rows_plane(q5),
+        inv_shift_rows_plane(q6),
+        inv_shift_rows_plane(q7),
+    ];
+}
+
+#[inline(always)]
+fn xtime_bitslice(q: [u32; 8]) -> [u32; 8] {
+    let [q0, q1, q2, q3, q4, q5, q6, q7] = q;
+    [q7, q0 ^ q7, q1, q2 ^ q7, q3 ^ q7, q4, q5, q6]
+}
+
+#[inline]
+fn inv_mix_columns(q: &mut [u32; 8]) {
+    let [q0, q1, q2, q3, q4, q5, q6, q7] = *q;
+    let d = [
+        q0 ^ q0.rotate_right(16),
+        q1 ^ q1.rotate_right(16),
+        q2 ^ q2.rotate_right(16),
+        q3 ^ q3.rotate_right(16),
+        q4 ^ q4.rotate_right(16),
+        q5 ^ q5.rotate_right(16),
+        q6 ^ q6.rotate_right(16),
+        q7 ^ q7.rotate_right(16),
+    ];
+    let [x0, x1, x2, x3, x4, x5, x6, x7] = xtime_bitslice(xtime_bitslice(d));
+    *q = [
+        q0 ^ x0,
+        q1 ^ x1,
+        q2 ^ x2,
+        q3 ^ x3,
+        q4 ^ x4,
+        q5 ^ x5,
+        q6 ^ x6,
+        q7 ^ x7,
+    ];
+    mix_columns(q);
 }
 
 #[inline(always)]
@@ -320,6 +416,53 @@ pub(crate) fn expand_key_128(key: &[u8; 16]) -> AesRoundKeys<11> {
     AesRoundKeys { rk }
 }
 
+/// AES-192 鍵（24 バイト）から定数時間ビットスライス用の 13 ラウンド鍵を展開します。
+pub(crate) fn expand_key_192(key: &[u8; 24]) -> AesRoundKeys<13> {
+    let mut words = [0u32; 52];
+    let mut seed = [0u32; 6];
+    for (chunk, slot) in key.chunks_exact(4).zip(seed.iter_mut()) {
+        if let Ok(bytes) = <&[u8; 4]>::try_from(chunk) {
+            *slot = u32::from_le_bytes(*bytes);
+        }
+    }
+    let [mut w0, mut w1, mut w2, mut w3, mut w4, mut w5] = seed;
+    zeroize_u32s(&mut seed);
+
+    let mut pos = 0usize;
+    let initial = [w0, w1, w2, w3, w4, w5];
+    if let Some(dst) = words.get_mut(..6) {
+        dst.copy_from_slice(&initial);
+    }
+    pos = pos.saturating_add(6);
+
+    for &rcon in RCON_192.iter() {
+        w0 ^= sub_word(w5.rotate_right(8)) ^ rcon;
+        w1 ^= w0;
+        w2 ^= w1;
+        w3 ^= w2;
+        w4 ^= w3;
+        w5 ^= w4;
+        for &w in &[w0, w1, w2, w3, w4, w5] {
+            if let Some(slot) = words.get_mut(pos) {
+                *slot = w;
+                pos = pos.saturating_add(1);
+            }
+        }
+    }
+
+    let mut rk = [[0u32; 8]; 13];
+    for (rk_slot, chunk) in rk.iter_mut().zip(words.chunks_exact(4)) {
+        if let &[k0, k1, k2, k3] = chunk {
+            *rk_slot = pack_round_key(k0, k1, k2, k3);
+        }
+    }
+
+    let mut tmp = [w0, w1, w2, w3, w4, w5];
+    zeroize_u32s(&mut tmp);
+    zeroize_u32s(&mut words);
+    AesRoundKeys { rk }
+}
+
 /// AES-256 鍵（32 バイト）から定数時間ビットスライス用の 15 ラウンド鍵を展開します。
 pub(crate) fn expand_key_256(key: &[u8; 32]) -> AesRoundKeys<15> {
     let mut raw = [0u32; 8];
@@ -427,6 +570,68 @@ pub(crate) fn encrypt_two_blocks_raw(rk: &[[u32; 8]], b0: &mut [u8; 16], b1: &mu
     let mut q = [u0, v0, u1, v1, u2, v2, u3, v3];
     ortho(&mut q);
     encrypt_q_rounds(rk, &mut q);
+    ortho(&mut q);
+
+    let [o0, p0, o1, p1, o2, p2, o3, p3] = q;
+    let mut out0 = [o0, o1, o2, o3];
+    let mut out1 = [p0, p1, p2, p3];
+    encode_block_le(&out0, b0);
+    encode_block_le(&out1, b1);
+
+    zeroize_u32s(&mut u);
+    zeroize_u32s(&mut v);
+    zeroize_u32s(&mut q);
+    zeroize_u32s(&mut out0);
+    zeroize_u32s(&mut out1);
+}
+
+fn decrypt_q_rounds(rk: &[[u32; 8]], q: &mut [u32; 8]) {
+    let Some((first_rk, rest)) = rk.split_first() else {
+        return;
+    };
+    let Some((last_rk, mid_rks)) = rest.split_last() else {
+        return;
+    };
+
+    add_round_key(q, last_rk);
+    inv_shift_rows(q);
+    bitslice_inv_sbox(q);
+    for round_key in mid_rks.iter().rev() {
+        add_round_key(q, round_key);
+        inv_mix_columns(q);
+        inv_shift_rows(q);
+        bitslice_inv_sbox(q);
+    }
+    add_round_key(q, first_rk);
+}
+
+/// 単一 16 バイトブロックを定数時間ビットスライス AES でインプレース復号します。
+pub(crate) fn decrypt_block_raw(rk: &[[u32; 8]], block: &mut [u8; 16]) {
+    let mut u = decode_block_le(block);
+    let [u0, u1, u2, u3] = u;
+    let mut q = [u0, 0, u1, 0, u2, 0, u3, 0];
+    ortho(&mut q);
+    decrypt_q_rounds(rk, &mut q);
+    ortho(&mut q);
+
+    let [o0, _, o1, _, o2, _, o3, _] = q;
+    let mut out_words = [o0, o1, o2, o3];
+    encode_block_le(&out_words, block);
+
+    zeroize_u32s(&mut u);
+    zeroize_u32s(&mut q);
+    zeroize_u32s(&mut out_words);
+}
+
+/// 2 つの 16 バイトブロックを定数時間ビットスライス AES で同時並列復号します。
+pub(crate) fn decrypt_two_blocks_raw(rk: &[[u32; 8]], b0: &mut [u8; 16], b1: &mut [u8; 16]) {
+    let mut u = decode_block_le(b0);
+    let mut v = decode_block_le(b1);
+    let [u0, u1, u2, u3] = u;
+    let [v0, v1, v2, v3] = v;
+    let mut q = [u0, v0, u1, v1, u2, v2, u3, v3];
+    ortho(&mut q);
+    decrypt_q_rounds(rk, &mut q);
     ortho(&mut q);
 
     let [o0, p0, o1, p1, o2, p2, o3, p3] = q;

@@ -1,4 +1,4 @@
-mod aes_ct;
+pub(crate) mod aes_ct;
 mod aes_gcm;
 mod chacha20poly1305;
 

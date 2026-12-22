@@ -96,7 +96,7 @@ fn generate_audit_cargo_toml(profile: AuditProfile, dotrs_path: &str) -> String 
     format!(
         "[package]\n\
          name = \"{pkg}\"\n\
-         version = \"1.2.0\"\n\
+         version = \"1.3.0\"\n\
          edition = \"2024\"\n\
          \n\
          [lib]\n\
@@ -173,11 +173,14 @@ fn generate_audit_lib_rs(profile: AuditProfile) -> String {
                  let tar_ok = dotrs::System::Formats::Tar::TarEntryType::RegularFile\n\
                      == dotrs::System::Formats::Tar::TarEntryType::RegularFile;\n\
                  let hash = dotrs::System::Security::Cryptography::Sha256::hash(b\"offline\");\n\
+                 let sha3_hash = dotrs::System::Security::Cryptography::Sha3_256::hash(b\"offline\");\n\
+                 let b2b_hash = dotrs::System::Security::Cryptography::Blake2b::hash_256(b\"offline\");\n\
+                 let cbc_ok = dotrs::System::Security::Cryptography::AesCbc::encrypt_cbc_pkcs7(&[0u8; 16], &[0u8; 16], b\"offline\").is_ok();\n\
                  let vec3 = dotrs::System::Numerics::Vector3::new(1.0, 2.0, 3.0);\n\
                  if flag == 99 {{\n\
                      return if dotrs::System::Text::Toml::read_document_from_file(\"__none__.toml\").is_err() {{ 0 }} else {{ 1 }};\n\
                  }}\n\
-                 if toml_ok && yaml_ok && xml_ok && gz_ok && zstd_ok && tar_ok && hash.len() == 32 && vec3.length() > 0.0 {{\n\
+                 if toml_ok && yaml_ok && xml_ok && gz_ok && zstd_ok && tar_ok && hash.len() == 32 && sha3_hash.len() == 32 && b2b_hash.len() == 32 && cbc_ok && vec3.length() > 0.0 {{\n\
                      0\n\
                  }} else {{\n\
                      1\n\

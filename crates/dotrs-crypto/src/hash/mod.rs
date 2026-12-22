@@ -1,10 +1,15 @@
+mod blake2b;
+mod keccak;
 mod ripemd160;
 mod sha1;
 mod sha2;
+mod sha3;
 
+pub use self::blake2b::Blake2b;
 pub use self::ripemd160::Ripemd160;
 pub use self::sha1::Sha1;
 pub use self::sha2::{Sha256, Sha384, Sha512};
+pub use self::sha3::{Keccak256, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256};
 
 use crate::ct::zeroize_bytes;
 
