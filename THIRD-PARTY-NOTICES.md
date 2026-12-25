@@ -355,3 +355,16 @@ met:
 - **IEEE Std 1003.1 (POSIX.1-2001) USTAR / PAX (`pax` Interchange Format) ＆ GNU tar 拡張読取仕様:** USTAR ヘッダ、PAX `'x'` / `'g'` 拡張属性、互換参照としての GNU tar `'L'` / `'K'` 長大パスおよび base-256 数値表現の読取仕様
 - **Unicode Character Database (UCD) ＆ IBM Code Page 437:** 結合濁点 (`U+3099`)・結合半濁点 (`U+309A`) 合成規則（上記 §1 Unicode License v3 準拠の最小テーブル）および IBM Code Page 437 256 文字変換表
 - **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.IO.Compression` / `System.Formats.Tar` 公開 API 構造。
+
+---
+
+## 12. RSA Public-Key Cryptography Specifications (dotrs-rsa)
+
+`crates/dotrs-rsa` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様および公開学術アルゴリズムは以下のとおりです。
+
+- **IETF RFC 8017 (PKCS #1 v2.2):** *RSA Cryptography Specifications Version 2.2*（RSASSA-PKCS1-v1_5・RSASSA-PSS・RSAES-OAEP・RSAES-PKCS1-v1_5・MGF1・`DigestInfo` DER プレフィックス・`RSAPublicKey` / `RSAPrivateKey`）
+- **IETF RFC 9688:** *Use of the SHA3 One-Way Hash Functions in the Cryptographic Message Syntax (CMS) / PKCS #1*（SHA3-256 / SHA3-384 / SHA3-512 `DigestInfo` parameters 省略規則）
+- **NIST FIPS 186-5:** *Digital Signature Standard (DSS)*（2048 / 3072 / 4096-bit 鍵生成における素数下限・$|p - q| > 2^{\text{bits}/2 - 100}$・Miller-Rabin ラウンド基準）
+- **ITU-T X.690 / IETF RFC 5208 / RFC 5280 / RFC 7468:** ASN.1 確定長 DER 最小整数エンコード・PKCS#8 `PrivateKeyInfo`・X.509 `SubjectPublicKeyInfo`・PEM 形式
+- **公開学術アルゴリズム:** P. L. Montgomery (1985) *Modular Multiplication Without Trial Division*（CIOS 定数時間モンゴメリ乗算・4-bit 固定窓全エントリ走査・CRT＋CSPRNG RSA ブラインディング・再検証によるフォールト対策）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Security.Cryptography.RSA` / `RSAParameters` / `RSAEncryptionPadding` / `RSASignaturePadding` 公開 API 構造。

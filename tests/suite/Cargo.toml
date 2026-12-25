@@ -14,6 +14,7 @@ dotrs-pal = { path = "../../crates/dotrs-pal" }
 dotrs-async = { path = "../../crates/dotrs-async" }
 dotrs-core = { path = "../../crates/dotrs-core" }
 dotrs-crypto = { path = "../../crates/dotrs-crypto" }
+dotrs-rsa = { path = "../../crates/dotrs-rsa" }
 dotrs-toml = { path = "../../crates/dotrs-toml" }
 dotrs-yaml = { path = "../../crates/dotrs-yaml" }
 dotrs-xml = { path = "../../crates/dotrs-xml" }

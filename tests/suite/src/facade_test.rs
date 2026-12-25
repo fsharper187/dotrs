@@ -269,16 +269,14 @@ mod unified_scope {
     }
 
     fn verify_step11_system() -> bool {
-        use Security::Cryptography::{
-            Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, CryptoError, CryptoErrorKind, CryptoResult,
-            Ed25519Signature, Ed25519SigningKey, Ed25519VerifyingKey, HkdfSha256, HkdfSha384,
-            HkdfSha512, HmacSha1, HmacSha256, HmacSha384, HmacSha512, KeyAlgorithm, P256Signature,
-            P256SigningKey, P256VerifyingKey, Pbkdf2, PrivateKey, PublicKey, RandomNumberGenerator,
-            Ripemd160, Secp256k1Signature, Secp256k1SigningKey, Secp256k1VerifyingKey, Sha1,
-            Sha256, Sha384, Sha512, X25519PublicKey, X25519SecretKey, Zeroize, Zeroizing,
-            decode_pem, decode_pem_secret, encode_pem, encode_pem_secret, fixed_time_eq, p256_ecdh,
-            secp256k1_ecdh, x25519_diffie_hellman, zeroize_bytes,
-        };
+        use Security::Cryptography::*;
+        let _m: (Option<Rsa>, Option<RsaParameters>) = (None, None);
+        if RsaEncryptionPadding::oaep(RsaHashAlgorithm::Sha256)
+            != RsaEncryptionPadding::oaep_sha256()
+            || RsaSignaturePadding::pss() != RsaSignaturePadding::Pss
+        {
+            return false;
+        }
 
         let msg = b"dotrs-facade-step11-system";
         let h256 = Sha256::hash(msg);

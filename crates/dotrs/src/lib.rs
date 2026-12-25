@@ -21,8 +21,6 @@ pub mod System {
         TimeSpan, UtcDateTime, Version, VersionParseError, local_utc_offset,
         local_utc_offset_minutes,
     };
-    #[cfg(feature = "crypto")]
-    pub use dotrs_crypto::System::Security;
     #[cfg(feature = "numerics")]
     pub use dotrs_math::System::Numerics;
     #[cfg(feature = "net")]
@@ -41,6 +39,17 @@ pub mod System {
                 ZLibContentDecoder, ZstandardContentDecoder, register_all_decoders,
             };
             pub use dotrs_compression::System::IO::Compression::*;
+        }
+    }
+
+    #[cfg(feature = "crypto")]
+    pub mod Security {
+        pub mod Cryptography {
+            pub use dotrs_crypto::System::Security::Cryptography::*;
+            #[cfg(feature = "rsa")]
+            pub use dotrs_rsa::System::Security::Cryptography::{
+                Rsa, RsaEncryptionPadding, RsaHashAlgorithm, RsaParameters, RsaSignaturePadding,
+            };
         }
     }
 

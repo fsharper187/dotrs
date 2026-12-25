@@ -15,6 +15,8 @@ mod crypto_ecc_test;
 mod crypto_hash_mac_test;
 mod crypto_mac_kdf_test;
 mod crypto_pem_test;
+mod crypto_rsa_test;
+mod crypto_rsa_vectors;
 mod crypto_sha3_blake2b_test;
 mod decimal_test;
 mod encoding_ebcdic_test;
@@ -481,6 +483,7 @@ fn suite_main() -> u32 {
     crypto_ecc_test::run();
     crypto_curve25519_test::run();
     crypto_pem_test::run();
+    crypto_rsa_test::run();
     math_trans_test::run();
     mathf_trans_test::run();
     numerics_linalg_test::run();

@@ -15,6 +15,7 @@ const LIB_PACKAGES: &[&str] = &[
     "dotrs-async",
     "dotrs-core",
     "dotrs-crypto",
+    "dotrs-rsa",
     "dotrs-toml",
     "dotrs-yaml",
     "dotrs-xml",
