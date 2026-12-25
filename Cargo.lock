@@ -12,6 +12,7 @@ dependencies = [
  "dotrs-math",
  "dotrs-net",
  "dotrs-pal",
+ "dotrs-pqc",
  "dotrs-rsa",
  "dotrs-toml",
  "dotrs-xml",
@@ -74,6 +75,13 @@ name = "dotrs-pal"
 version = "1.3.0"
 
 [[package]]
+name = "dotrs-pqc"
+version = "1.3.0"
+dependencies = [
+ "dotrs-crypto",
+]
+
+[[package]]
 name = "dotrs-rsa"
 version = "1.3.0"
 dependencies = [
@@ -103,6 +111,7 @@ dependencies = [
  "dotrs-math",
  "dotrs-net",
  "dotrs-pal",
+ "dotrs-pqc",
  "dotrs-rsa",
  "dotrs-toml",
  "dotrs-xml",

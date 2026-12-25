@@ -13,7 +13,7 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 * **安全性と Panic-Free 設計：** OS 抽象化層（`dotrs-pal`）以外の全クレートで `#![forbid(unsafe_code)]` を強制し、`panic = "abort"` 環境下でライブラリ内部のパニック要因（`unwrap` や境界未検査の添字アクセス等）を排除しています。
 * **3 環境一括のネイティブ実機検証と `.NET 11` 適合検証：** Windows（Win32 API）、WSL Debian（`glibc`）、WSL Alpine（`musl`）の 3 環境すべてにおいて、ビルド時間計測・`#![no_std]` 実機統合テスト、および `.NET 11` 標準ライブラリとの入出力同一性検証を通過させています。
 
-## ワークスペース構成（全 12 クレート・v1.3）
+## ワークスペース構成（全 13 クレート・v1.3）
 
 すべての内部クレートのバージョンを `1.3.0` に統一しています。
 
@@ -22,6 +22,7 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 * `crates/dotrs-async`：`#![forbid(unsafe_code)]` で実装された軽量 `async` / `await` 実行基盤・ワーカースレッドプール・タスク合成・タイマー・同期制御（`AsyncSemaphore` / `Channels`）・キャンセル制御
 * `crates/dotrs-core`：`System` 基本型（`Decimal`、UTC/JST 日時、`Guid` v4/v7、`Convert`、コレクション、`dotrs-math` 再公開）、高度入出力（`BufReader` / `BufWriter`、再帰走査、アトミック保存、ファイルロック、ファイルシステム監視）、コンソール・プロセス・シグナル制御、ロギング、データ形式（JSON / JSON Lines / CSV / INI）、日本語・ホスト系（EBCDIC）対応 `Encoding`、線形時間 `Regex` 等
 * `crates/dotrs-crypto`：`#![forbid(unsafe_code)]`・定数時間実装による暗号基盤（SHA-2 / SHA-1 / RIPEMD-160、SHA-3 / SHAKE / HMAC-SHA3 / Keccak256、BLAKE2b、HMAC / HKDF / PBKDF2、Argon2id［PHC 文字列形式・`Argon2Quota` 付き］、ChaCha20-Poly1305、ビットスライス AES-128/256-GCM、定数時間ビットスライス AES-128/192/256-CBC、Secp256k1 / P-256 / Ed25519 / X25519、PEM / DER 鍵入出力、メモリゼロ化）
+* `crates/dotrs-pqc`：`#![forbid(unsafe_code)]`・`dotrs-crypto` のみに依存する Pure Safe Rust 実装の耐量子暗号（PQC）基盤。NIST FIPS 203 `MLKem`（512 / 768 / 1024・§7.2/§7.3 検証・定数時間暗黙拒否）、NIST FIPS 204 `MLDsa`（44 / 65 / 87・Pure / Context / 決定論 / 外部 `mu` / `HashML-DSA`・厳格 `sigDecode`）、NIST FIPS 205 `SlhDsa`（SHA2 / SHAKE 全 12 セット・§11.1/§11.2 切替・`HashSLH-DSA`）、IETF LAMPS / `.NET 11` 互換 PKCS#8・SPKI DER/PEM 入出力（`pqc` Feature）
 * `crates/dotrs-rsa`：`#![forbid(unsafe_code)]`・`dotrs-crypto` のみに依存する Pure Safe Rust 実装の RSA 暗号・電子署名基盤（2048 / 3072 / 4096-bit 素数篩＋モンゴメリ Miller-Rabin 鍵生成、定数時間モンゴメリ冪乗余、CRT＋CSPRNG ブラインディング＋Bellcore 故障攻撃再検算、RSASSA-PKCS1-v1_5 / RSASSA-PSS、RSA-OAEP / PKCS#1 v1.5 暗号化、PKCS#1 / SPKI / PKCS#8 DER・PEM 鍵入出力、`rsa` Feature）
 * `crates/dotrs-toml`：`#![forbid(unsafe_code)]`・`dotrs-core` のみに依存する TOML v1.0 / v1.1（オプトイン）パーサ・正規シリアライザ・無損失ドキュメント編集基盤（`System::Text::Toml`、`toml` Feature）
 * `crates/dotrs-yaml`：`#![forbid(unsafe_code)]`・`dotrs-core` のみに依存する YAML 1.2.2 パーサ・シリアライザ・アンカー/マージ解決・無損失ドキュメント編集基盤（`System::Text::Yaml`、`yaml` Feature）
@@ -32,9 +33,9 @@ Windows（Win32 API 直結・追加ランタイム不要）および Linux（Deb
 
 ## Cargo Features（`default` と `offline`）
 
-* **`default`：** `standalone-runtime`・`fs`・`fs-watch`・`process`・`json`・`encoding`・`regex`・`crypto`・`rsa`・`numerics`・`toml`・`yaml`・`xml`・`compression`・`net`・`tls`・`ws` をすべて有効化します。
-* **`offline`（非通信一括メタ Feature）：** `net`・`tls`・`ws` を一切含めず、`standalone-runtime`・`fs`・`fs-watch`・`process`・`json`・`encoding`・`regex`・`crypto`・`rsa`・`numerics`・`toml`・`yaml`・`xml`・`compression` を一括有効化します。`dotrs-crypto` および `dotrs-rsa` は OS CSPRNG（`bcrypt.dll` / `getrandom`）のみを使用する Pure Safe Rust 実装のため、`offline` 構成では Windows / Debian `glibc` / Alpine `musl` の全 3 環境で `ws2_32.dll` / `secur32.dll` / `crypt32.dll` / `ncrypt.dll` / `libssl` / `libcrypto` のリンクが 0 件に保たれます（`cargo test-all` の Native Link Audit で毎回自動検証）。
-* **個別 Feature：** `rsa`・`toml`・`yaml`・`xml`・`compression` を `--no-default-features` と組み合わせて個別に有効化できます。`dotrs::prelude` には名前衝突と解析コスト増大を防ぐため追加 4 クレートの個別型は含めていません。
+* **`default`：** `standalone-runtime`・`fs`・`fs-watch`・`process`・`json`・`encoding`・`regex`・`crypto`・`pqc`・`rsa`・`numerics`・`toml`・`yaml`・`xml`・`compression`・`net`・`tls`・`ws` をすべて有効化します。
+* **`offline`（非通信一括メタ Feature）：** `net`・`tls`・`ws` を一切含めず、`standalone-runtime`・`fs`・`fs-watch`・`process`・`json`・`encoding`・`regex`・`crypto`・`pqc`・`rsa`・`numerics`・`toml`・`yaml`・`xml`・`compression` を一括有効化します。`dotrs-crypto`・`dotrs-pqc`・`dotrs-rsa` は OS CSPRNG（`bcrypt.dll` / `getrandom`）のみを使用する Pure Safe Rust 実装のため、`offline` 構成では Windows / Debian `glibc` / Alpine `musl` の全 3 環境で `ws2_32.dll` / `secur32.dll` / `crypt32.dll` / `ncrypt.dll` / `libssl` / `libcrypto` のリンクが 0 件に保たれます（`cargo test-all` の Native Link Audit で毎回自動検証）。
+* **個別 Feature：** `pqc`・`rsa`・`toml`・`yaml`・`xml`・`compression` を `--no-default-features` と組み合わせて個別に有効化できます。`dotrs::prelude` には名前衝突と解析コスト増大を防ぐため追加クレートの個別型は含めていません。
 
 ## 開発体制（AI 駆動開発について）
 

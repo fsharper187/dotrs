@@ -46,6 +46,11 @@ pub mod System {
     pub mod Security {
         pub mod Cryptography {
             pub use dotrs_crypto::System::Security::Cryptography::*;
+            #[cfg(feature = "pqc")]
+            pub use dotrs_pqc::System::Security::Cryptography::{
+                MLDsa, MLDsaAlgorithm, MLKem, MLKemAlgorithm, PqcPreHashAlgorithm, SlhDsa,
+                SlhDsaAlgorithm,
+            };
             #[cfg(feature = "rsa")]
             pub use dotrs_rsa::System::Security::Cryptography::{
                 Rsa, RsaEncryptionPadding, RsaHashAlgorithm, RsaParameters, RsaSignaturePadding,

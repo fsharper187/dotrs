@@ -1,0 +1,10 @@
+[package]
+name = "dotrs-pqc"
+version = "1.3.0"
+edition = "2024"
+
+[features]
+default = []
+
+[dependencies]
+dotrs-crypto = { path = "../dotrs-crypto", default-features = false }

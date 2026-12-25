@@ -368,3 +368,15 @@ met:
 - **ITU-T X.690 / IETF RFC 5208 / RFC 5280 / RFC 7468:** ASN.1 確定長 DER 最小整数エンコード・PKCS#8 `PrivateKeyInfo`・X.509 `SubjectPublicKeyInfo`・PEM 形式
 - **公開学術アルゴリズム:** P. L. Montgomery (1985) *Modular Multiplication Without Trial Division*（CIOS 定数時間モンゴメリ乗算・4-bit 固定窓全エントリ走査・CRT＋CSPRNG RSA ブラインディング・再検証によるフォールト対策）
 - **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Security.Cryptography.RSA` / `RSAParameters` / `RSAEncryptionPadding` / `RSASignaturePadding` 公開 API 構造。
+
+---
+
+## 13. Post-Quantum Cryptography Specifications (dotrs-pqc)
+
+`crates/dotrs-pqc` は外部クレート依存ゼロ・Pure Safe Rust（`#![no_std]`・`#![forbid(unsafe_code)]`・Panic-Free）の独自クリーンルーム実装であり、**GPL / LGPL / AGPL / MPL 等のコピーレフト・制限付きライセンスに由来するコードおよびテーブルは 0 件**です。準拠した公開標準仕様は以下のとおりです。
+
+- **NIST FIPS 203:** *Module-Lattice-Based Key-Encapsulation Mechanism Standard*（`MLKem`: `ML-KEM-512` / `768` / `1024`、§7.2/§7.3 検証、Algorithm 18 定数時間暗黙拒否 `implicit_rejection`）
+- **NIST FIPS 204:** *Module-Lattice-Based Digital Signature Standard*（`MLDsa`: `ML-DSA-44` / `65` / `87`、Pure / Context / 決定論 / 外部 `mu` / `HashML-DSA`、§7.2 厳格ヒントデコード、`fiat_shamir_with_aborts`）
+- **NIST FIPS 205:** *Stateless Hash-Based Digital Signature Standard*（`SlhDsa`: SHA2 系 6 種・SHAKE 系 6 種全 12 セット、§11.1 非圧縮 32B `ADRS`・§11.2 22B 圧縮 `ADRS^c`、`HashSLH-DSA`）
+- **IETF LAMPS RFC 9881 / RFC 9935 / RFC 9909:** X.509 `SubjectPublicKeyInfo`（`parameters` ABSENT）および PKCS#8 `PrivateKeyInfo` / `OneAsymmetricKey` 鍵エンコード（`MLKem` / `MLDsa` の `seed` / `expandedKey` / `both` `CHOICE`、および `SlhDsa` の生 `4n` B `OCTET STRING` 格納）
+- **公開 API 仕様互換参照:** `.NET` ランタイム（`dotnet/runtime`, MIT License — 上記 §4 参照）の `System.Security.Cryptography.{MLKem, MLKemAlgorithm, MLDsa, MLDsaAlgorithm, SlhDsa, SlhDsaAlgorithm}` 公開 API 構造。

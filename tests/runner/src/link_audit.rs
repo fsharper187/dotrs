@@ -22,7 +22,7 @@ impl AuditProfile {
     const fn label(self) -> &'static str {
         match self {
             Self::Minimal => "minimal cdylib",
-            Self::Offline => "offline cdylib (toml/yaml/xml/compression/crypto/rsa/numerics)",
+            Self::Offline => "offline cdylib (toml/yaml/xml/compression/crypto/pqc/rsa/numerics)",
         }
     }
 
@@ -179,11 +179,15 @@ fn generate_audit_lib_rs(profile: AuditProfile) -> String {
                  let rsa_pad_ok = dotrs::System::Security::Cryptography::RsaEncryptionPadding::oaep_sha256() == dotrs::System::Security::Cryptography::RsaEncryptionPadding::oaep(dotrs::System::Security::Cryptography::RsaHashAlgorithm::Sha256);\n\
                  let rsa_sig_pad_ok = dotrs::System::Security::Cryptography::RsaSignaturePadding::pss() == dotrs::System::Security::Cryptography::RsaSignaturePadding::Pss;\n\
                  let rsa_err_ok = dotrs::System::Security::Cryptography::Rsa::from_pkcs1_public_der(b\"invalid\").is_err();\n\
+                 let pqc_kem_ok = dotrs::System::Security::Cryptography::MLKemAlgorithm::MLKem768.encapsulation_key_size_in_bytes() == 1184;\n\
+                 let pqc_dsa_ok = dotrs::System::Security::Cryptography::MLDsaAlgorithm::MLDsa65.signature_size_in_bytes() == 3309;\n\
+                 let pqc_slh_ok = dotrs::System::Security::Cryptography::SlhDsaAlgorithm::SlhDsaSha2_128f.signature_size_in_bytes() == 17088;\n\
+                 let pqc_err_ok = dotrs::System::Security::Cryptography::MLKem::from_spki_der(b\"invalid\").is_err();\n\
                  let vec3 = dotrs::System::Numerics::Vector3::new(1.0, 2.0, 3.0);\n\
                  if flag == 99 {{\n\
                      return if dotrs::System::Text::Toml::read_document_from_file(\"__none__.toml\").is_err() {{ 0 }} else {{ 1 }};\n\
                  }}\n\
-                 if toml_ok && yaml_ok && xml_ok && gz_ok && zstd_ok && tar_ok && hash.len() == 32 && sha3_hash.len() == 32 && b2b_hash.len() == 32 && cbc_ok && rsa_pad_ok && rsa_sig_pad_ok && rsa_err_ok && vec3.length() > 0.0 {{\n\
+                 if toml_ok && yaml_ok && xml_ok && gz_ok && zstd_ok && tar_ok && hash.len() == 32 && sha3_hash.len() == 32 && b2b_hash.len() == 32 && cbc_ok && rsa_pad_ok && rsa_sig_pad_ok && rsa_err_ok && pqc_kem_ok && pqc_dsa_ok && pqc_slh_ok && pqc_err_ok && vec3.length() > 0.0 {{\n\
                      0\n\
                  }} else {{\n\
                      1\n\

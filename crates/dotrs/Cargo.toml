@@ -13,6 +13,7 @@ default = [
     "encoding",
     "regex",
     "crypto",
+    "pqc",
     "rsa",
     "numerics",
     "toml",
@@ -32,6 +33,7 @@ offline = [
     "encoding",
     "regex",
     "crypto",
+    "pqc",
     "rsa",
     "numerics",
     "toml",
@@ -47,6 +49,7 @@ json = ["dotrs-core/json", "dotrs-net?/json"]
 encoding = ["dotrs-core/encoding"]
 regex = ["dotrs-core/regex"]
 crypto = ["dep:dotrs-crypto"]
+pqc = ["crypto", "dep:dotrs-pqc"]
 rsa = ["crypto", "dep:dotrs-rsa"]
 numerics = ["dotrs-math/numerics"]
 toml = ["dep:dotrs-toml", "fs", "dotrs-toml/fs"]
@@ -72,6 +75,7 @@ dotrs-math = { path = "../dotrs-math", default-features = false }
 dotrs-pal = { path = "../dotrs-pal", default-features = false }
 dotrs-core = { path = "../dotrs-core", default-features = false }
 dotrs-crypto = { path = "../dotrs-crypto", optional = true, default-features = false }
+dotrs-pqc = { path = "../dotrs-pqc", optional = true, default-features = false }
 dotrs-rsa = { path = "../dotrs-rsa", optional = true, default-features = false }
 dotrs-toml = { path = "../dotrs-toml", optional = true, default-features = false }
 dotrs-yaml = { path = "../dotrs-yaml", optional = true, default-features = false }
