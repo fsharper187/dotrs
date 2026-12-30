@@ -3,6 +3,7 @@ use alloc::collections::BinaryHeap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use core::time::Duration;
 use dotrs_pal::{Condvar, Mutex};
 
@@ -86,6 +87,7 @@ impl TimerQueue {
             let dead_count = self.heap.iter().filter(|e| e.target.is_dead()).count();
             if dead_count.saturating_mul(2) >= len {
                 self.heap.retain(|e| !e.target.is_dead());
+                TIMER_PENDING_COUNT.store(self.heap.len(), AtomicOrdering::Release);
             }
         }
     }
@@ -99,6 +101,7 @@ impl TimerQueue {
             seq,
             target,
         });
+        TIMER_PENDING_COUNT.store(self.heap.len(), AtomicOrdering::Release);
         if self.heap.peek().is_some_and(|top| top.seq == seq) {
             TIMER_CVAR.notify_one();
         }
@@ -107,20 +110,85 @@ impl TimerQueue {
 
 static TIMER_QUEUE: Mutex<TimerQueue> = Mutex::new(TimerQueue::new());
 static TIMER_CVAR: Condvar = Condvar::new();
+static TIMER_PENDING_COUNT: AtomicUsize = AtomicUsize::new(0);
+static TIMER_WORKER_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_worker_unavailable() -> bool {
+    TIMER_WORKER_UNAVAILABLE.load(AtomicOrdering::Acquire)
+}
 
 pub(crate) fn schedule_delay(deadline_micros: u64, state: &Arc<Mutex<DelayState>>) -> bool {
     let mut guard = TIMER_QUEUE.lock();
     if !guard.ensure_worker() {
+        TIMER_WORKER_UNAVAILABLE.store(true, AtomicOrdering::Release);
         return false;
     }
+    TIMER_WORKER_UNAVAILABLE.store(false, AtomicOrdering::Release);
     guard.push_entry(deadline_micros, TimerTarget::Delay(Arc::downgrade(state)));
     true
 }
 
 pub(crate) fn schedule_cancel(deadline_micros: u64, state: &Arc<Mutex<CancellationState>>) {
     let mut guard = TIMER_QUEUE.lock();
-    let _ = guard.ensure_worker();
+    if guard.ensure_worker() {
+        TIMER_WORKER_UNAVAILABLE.store(false, AtomicOrdering::Release);
+    } else {
+        TIMER_WORKER_UNAVAILABLE.store(true, AtomicOrdering::Release);
+    }
     guard.push_entry(deadline_micros, TimerTarget::Cancel(Arc::downgrade(state)));
+}
+
+/// ワーカースレッド不在環境向けに、期限切れタイマーを現在スレッド上で消化します。
+pub(crate) fn poll_due_timers() {
+    if TIMER_PENDING_COUNT.load(AtomicOrdering::Acquire) == 0 {
+        return;
+    }
+    let mut due: Vec<TimerTarget> = Vec::new();
+    {
+        let mut guard = TIMER_QUEUE.lock();
+        let now = dotrs_pal::now_micros();
+        loop {
+            match guard.heap.peek() {
+                Some(top) if top.target.is_dead() => {
+                    let _ = guard.heap.pop();
+                }
+                Some(top) if top.deadline_micros <= now => {
+                    if let Some(entry) = guard.heap.pop() {
+                        due.push(entry.target);
+                    }
+                }
+                _ => break,
+            }
+        }
+        TIMER_PENDING_COUNT.store(guard.heap.len(), AtomicOrdering::Release);
+    }
+    for target in due {
+        fire_target(target);
+    }
+}
+
+/// ワーカースレッド不在環境向けに、次に発火予定のタイマー期限（マイクロ秒）を返します。
+pub(crate) fn next_deadline_micros() -> Option<u64> {
+    if TIMER_PENDING_COUNT.load(AtomicOrdering::Acquire) == 0 {
+        return None;
+    }
+    let mut guard = TIMER_QUEUE.lock();
+    loop {
+        match guard.heap.peek() {
+            Some(top) if top.target.is_dead() => {
+                let _ = guard.heap.pop();
+            }
+            Some(top) => {
+                let dl = top.deadline_micros;
+                TIMER_PENDING_COUNT.store(guard.heap.len(), AtomicOrdering::Release);
+                return Some(dl);
+            }
+            None => {
+                TIMER_PENDING_COUNT.store(0, AtomicOrdering::Release);
+                return None;
+            }
+        }
+    }
 }
 
 fn fire_target(target: TimerTarget) {
@@ -166,6 +234,7 @@ fn timer_loop() {
                 _ => break,
             }
         }
+        TIMER_PENDING_COUNT.store(guard.heap.len(), AtomicOrdering::Release);
 
         if !due.is_empty() {
             drop(guard);

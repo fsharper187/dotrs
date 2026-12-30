@@ -60,6 +60,29 @@ impl Signal {
     }
 
     fn wait(&self) {
+        if timer::is_worker_unavailable() || pool::is_single_threaded() {
+            timer::poll_due_timers();
+            {
+                let mut notified = self.notified.lock();
+                if *notified {
+                    *notified = false;
+                    return;
+                }
+            }
+            if let Some(deadline_micros) = timer::next_deadline_micros() {
+                let rem = deadline_micros.saturating_sub(dotrs_pal::now_micros());
+                if rem > 0 {
+                    let step_ms = rem.div_ceil(1_000).clamp(1, 5) as u32;
+                    dotrs_pal::sleep_ms(step_ms);
+                }
+                timer::poll_due_timers();
+                return;
+            }
+            core::hint::spin_loop();
+            dotrs_pal::sleep_ms(1);
+            return;
+        }
+
         let mut notified = self.notified.lock();
         while !*notified {
             notified = self.condvar.wait(notified);
@@ -93,6 +116,9 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut cx = Context::from_waker(&waker);
 
     loop {
+        if timer::is_worker_unavailable() {
+            timer::poll_due_timers();
+        }
         match pinned.as_mut().poll(&mut cx) {
             Poll::Ready(output) => return output,
             Poll::Pending => signal.wait(),

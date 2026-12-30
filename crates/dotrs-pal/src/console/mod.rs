@@ -16,6 +16,18 @@ pub use linux::{
     is_stdout_terminal, poll_key, read_password_line, terminal_size,
 };
 
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::stubs::console::{
+    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal, is_stdin_terminal,
+    is_stdout_terminal, poll_key, read_password_line, terminal_size,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::stubs::console::{
+    RawModeGuard, enable_raw_mode, enable_virtual_terminal, is_stderr_terminal, is_stdin_terminal,
+    is_stdout_terminal, poll_key, read_password_line, terminal_size,
+};
+
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
 /// キーボード入力の論理キー種別を表します。

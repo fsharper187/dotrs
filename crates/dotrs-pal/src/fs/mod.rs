@@ -95,3 +95,23 @@ pub use linux::{
 
 #[cfg(all(target_os = "linux", feature = "fs-watch"))]
 pub use linux::{RawFsWatcher, WatchCancel};
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::fs::{
+    RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
+    exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
+    set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
+};
+
+#[cfg(all(target_os = "uefi", feature = "fs-watch"))]
+pub use crate::sys::uefi::stubs::fs_watch::{RawFsWatcher, WatchCancel};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::fs::{
+    RawFile, canonicalize, copy_file, create_dir, create_hard_link, create_symlink, delete_file,
+    exists, is_dir, is_file, metadata, read_dir, read_link, remove_dir, remove_symlink, rename,
+    set_modified, set_readonly, space_info, symlink_metadata, temp_dir,
+};
+
+#[cfg(all(target_os = "none", feature = "fs-watch"))]
+pub use crate::sys::none::stubs::fs_watch::{RawFsWatcher, WatchCancel};

@@ -1,6 +1,6 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use dotrs_pal::{Condvar, Mutex};
 
@@ -41,6 +41,11 @@ impl PoolState {
 
 static POOL: Mutex<PoolState> = Mutex::new(PoolState::new());
 static POOL_CVAR: Condvar = Condvar::new();
+static POOL_SPAWN_FAILED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_single_threaded() -> bool {
+    POOL_SPAWN_FAILED.load(Ordering::Acquire)
+}
 
 /// ジョブを共有ワーカースレッドプールへ投入します。
 /// ワーカー起動に失敗し、かつ生存ワーカーが 0 の場合のみ元のジョブを `Err(job)` で返します。
@@ -62,6 +67,7 @@ pub(crate) fn try_submit(job: Job) -> Result<(), Job> {
     if guard.active_workers < max {
         guard.active_workers = guard.active_workers.saturating_add(1);
         if let Some(handle) = dotrs_pal::spawn_thread(worker_loop) {
+            POOL_SPAWN_FAILED.store(false, Ordering::Release);
             drop(handle);
             return Ok(());
         }
@@ -71,6 +77,7 @@ pub(crate) fn try_submit(job: Job) -> Result<(), Job> {
     if guard.active_workers == 0
         && let Some(unscheduled) = guard.queue.pop_back()
     {
+        POOL_SPAWN_FAILED.store(true, Ordering::Release);
         return Err(unscheduled);
     }
 

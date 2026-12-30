@@ -96,7 +96,7 @@ fn generate_audit_cargo_toml(profile: AuditProfile, dotrs_path: &str) -> String 
     format!(
         "[package]\n\
          name = \"{pkg}\"\n\
-         version = \"1.3.0\"\n\
+         version = \"1.4.0\"\n\
          edition = \"2024\"\n\
          \n\
          [lib]\n\

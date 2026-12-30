@@ -154,7 +154,12 @@ pub mod runtime {
     #[cfg(feature = "standalone-runtime")]
     #[doc(hidden)]
     pub use dotrs_pal::pal_define_entry;
-    pub use dotrs_pal::{SystemAllocator, exit_process, now_micros};
+    pub use dotrs_pal::{
+        BareMetalConfig, BareMetalFileStat, BareMetalFsDriver, BareMetalNetDriver, RuntimeError,
+        RuntimeErrorKind, SystemAllocator, UefiContext, exit_process, now_micros,
+        try_enter_bare_metal_mode, try_init_bare_metal, try_register_fs_driver,
+        try_register_net_driver, uefi_context,
+    };
 
     fn report_exit_error(err: &dyn Display) -> u32 {
         let message = format!("Error: {err}");

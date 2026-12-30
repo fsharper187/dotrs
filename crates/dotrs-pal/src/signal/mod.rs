@@ -15,3 +15,15 @@ pub use linux::{
     SignalWaitCancel, install_shutdown_handler, is_shutdown_requested, trigger_shutdown,
     wait_shutdown_cancellable,
 };
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::stubs::signal::{
+    SignalWaitCancel, install_shutdown_handler, is_shutdown_requested, trigger_shutdown,
+    wait_shutdown_cancellable,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::stubs::signal::{
+    SignalWaitCancel, install_shutdown_handler, is_shutdown_requested, trigger_shutdown,
+    wait_shutdown_cancellable,
+};

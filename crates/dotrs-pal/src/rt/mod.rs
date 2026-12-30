@@ -31,3 +31,17 @@ pub use linux::{
     local_utc_offset_minutes, now_micros, now_nanos, sleep_ms, spawn_thread, utc_now_nanos,
     write_stdout,
 };
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::{
+    Condvar, Mutex, MutexGuard, SystemAllocator, ThreadHandle, classify_os_error,
+    current_thread_id, exit_process, fill_random_bytes, local_utc_offset_minutes, now_micros,
+    now_nanos, sleep_ms, spawn_thread, utc_now_nanos, write_stdout,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::{
+    Condvar, Mutex, MutexGuard, SystemAllocator, ThreadHandle, classify_os_error,
+    current_thread_id, exit_process, fill_random_bytes, local_utc_offset_minutes, now_micros,
+    now_nanos, sleep_ms, spawn_thread, utc_now_nanos, write_stdout,
+};

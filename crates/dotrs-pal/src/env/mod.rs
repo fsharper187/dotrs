@@ -127,3 +127,19 @@ pub use linux::{
     processor_count, read_stdin, read_stdin_line, remove_var, set_current_dir, set_var,
     uptime_nanos, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes, write_stdout_str,
 };
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::stubs::env::{
+    NEW_LINE, args, command_line, current_dir, current_exe, flush_stderr, flush_stdout, get_var,
+    is_linux, is_privileged_process, is_windows, machine_name, os_name, process_id,
+    processor_count, read_stdin, read_stdin_line, remove_var, set_current_dir, set_var,
+    uptime_nanos, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes, write_stdout_str,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::stubs::env::{
+    NEW_LINE, args, command_line, current_dir, current_exe, flush_stderr, flush_stdout, get_var,
+    is_linux, is_privileged_process, is_windows, machine_name, os_name, process_id,
+    processor_count, read_stdin, read_stdin_line, remove_var, set_current_dir, set_var,
+    uptime_nanos, vars, write_stderr_bytes, write_stderr_str, write_stdout_bytes, write_stdout_str,
+};

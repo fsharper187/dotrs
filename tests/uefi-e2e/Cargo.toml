@@ -1,0 +1,16 @@
+[package]
+name = "dotrs-uefi-e2e"
+version = "1.4.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+dotrs = { path = "../../crates/dotrs" }
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

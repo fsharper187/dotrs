@@ -57,3 +57,15 @@ pub use linux::{
     RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page,
     current_resource_usage, decode_code_page, is_running, spawn,
 };
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::stubs::process::{
+    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page,
+    current_resource_usage, decode_code_page, is_running, spawn,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::stubs::process::{
+    RawPipeReader, RawPipeWriter, RawProcess, WaitCancel, console_code_page,
+    current_resource_usage, decode_code_page, is_running, spawn,
+};

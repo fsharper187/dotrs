@@ -1,6 +1,10 @@
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use alloc::vec::Vec;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use core::mem::size_of;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 /// ソケット送受信方向のシャットダウン指定
@@ -11,6 +15,7 @@ pub enum ShutdownMode {
     Both,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl ShutdownMode {
     pub(super) const fn to_os_how(self) -> i32 {
         match self {
@@ -21,6 +26,7 @@ impl ShutdownMode {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct SockAddrIn {
@@ -30,6 +36,7 @@ pub(super) struct SockAddrIn {
     pub(super) sin_zero: [u8; 8],
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct SockAddrIn6 {
@@ -40,11 +47,13 @@ pub(super) struct SockAddrIn6 {
     pub(super) sin6_scope_id: u32,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[repr(C, align(8))]
 pub(super) struct SockAddrStorage {
     pub(super) bytes: [u8; 128],
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[repr(C, align(4))]
 #[derive(Clone, Copy)]
 pub(super) struct IpMreq {
@@ -52,6 +61,7 @@ pub(super) struct IpMreq {
     pub(super) imr_interface: [u8; 4],
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct Ipv6Mreq {
@@ -59,6 +69,7 @@ pub(super) struct Ipv6Mreq {
     pub(super) ipv6mr_interface: u32,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn run_once_init(
     state: &AtomicU8,
     init: impl FnOnce() -> Result<(), u32>,
@@ -84,6 +95,7 @@ pub(super) fn run_once_init(
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn validate_host(host: &str, err_inval: u32) -> Result<(), u32> {
     if host.is_empty() || host.as_bytes().contains(&0) {
         Err(err_inval)
@@ -92,6 +104,7 @@ pub(super) fn validate_host(host: &str, err_inval: u32) -> Result<(), u32> {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn push_unique_addr(addrs: &mut Vec<SocketAddr>, mut addr: SocketAddr, port: u16) {
     addr.set_port(port);
     if !addrs.contains(&addr) {
@@ -99,6 +112,7 @@ pub(super) fn push_unique_addr(addrs: &mut Vec<SocketAddr>, mut addr: SocketAddr
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn socket_addr_to_storage(
     addr: &SocketAddr,
     af_inet: u16,
@@ -136,6 +150,7 @@ pub(super) fn socket_addr_to_storage(
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) unsafe fn sockaddr_to_socket_addr(
     ptr: *const u8,
     len: usize,
@@ -166,10 +181,12 @@ pub(super) unsafe fn sockaddr_to_socket_addr(
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn deadline_from_ms(timeout_ms: Option<u64>) -> Option<u64> {
     timeout_ms.map(|ms| crate::now_nanos().saturating_add(ms.saturating_mul(1_000_000)))
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn effective_timeout_ms(explicit: Option<u64>, stored: &AtomicU32) -> Option<u64> {
     explicit.or_else(|| match stored.load(Ordering::Acquire) {
         0 => None,
@@ -177,6 +194,7 @@ pub(super) fn effective_timeout_ms(explicit: Option<u64>, stored: &AtomicU32) ->
     })
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn remaining_micros(deadline_ns: Option<u64>) -> Option<u64> {
     deadline_ns.map(|dl| {
         let now = crate::now_nanos();
@@ -188,6 +206,7 @@ pub(super) fn remaining_micros(deadline_ns: Option<u64>) -> Option<u64> {
     })
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn addr_family(addr: &SocketAddr, af_inet: i32, af_inet6: i32) -> i32 {
     if addr.is_ipv4() { af_inet } else { af_inet6 }
 }
@@ -206,6 +225,18 @@ pub use windows::{
 
 #[cfg(target_os = "linux")]
 pub use linux::{
+    RawSocket, RawUdpSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
+    primary_local_ipv4, primary_local_ipv6, resolve_host,
+};
+
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::net::{
+    RawSocket, RawUdpSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
+    primary_local_ipv4, primary_local_ipv6, resolve_host,
+};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::net::{
     RawSocket, RawUdpSocket, SocketCancel, ensure_initialized, local_ip_for, primary_local_ip,
     primary_local_ipv4, primary_local_ipv6, resolve_host,
 };

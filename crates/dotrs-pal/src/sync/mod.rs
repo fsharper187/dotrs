@@ -10,6 +10,9 @@ use windows::RawRwLock;
 #[cfg(target_os = "linux")]
 use linux::RawRwLock;
 
+#[cfg(any(target_os = "uefi", target_os = "none"))]
+use crate::baremetal_common::sync_atomic::RawRwLock;
+
 use core::cell::UnsafeCell;
 use core::convert::Infallible;
 use core::fmt;

@@ -1,6 +1,14 @@
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "windows")]
+mod fat16;
 mod link_audit;
+#[cfg(target_os = "windows")]
+mod none_phase;
+#[cfg(target_os = "windows")]
+mod setup_qemu;
+#[cfg(target_os = "windows")]
+mod uefi_phase;
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
@@ -562,11 +570,32 @@ mod host {
     }
 
     pub fn run_all() -> Result<(), String> {
-        let cfg = load_wsl_config()?;
         let ws_root = std::env::current_dir()
             .map_err(|e| format!("カレントディレクトリの取得に失敗しました: {e}"))?;
 
-        println!("=== [Stage 1/3] Windows (x86_64-pc-windows-msvc) ビルド＆実機テスト ===");
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(first) = args.first() {
+            match first.as_str() {
+                "--setup-qemu" => return super::setup_qemu::run_setup_qemu(),
+                "--phase-d" => {
+                    let _ = super::uefi_phase::run_phase_d(&ws_root)?;
+                    return Ok(());
+                }
+                "--phase-e" => {
+                    let _ = super::none_phase::run_phase_e(&ws_root)?;
+                    return Ok(());
+                }
+                other => {
+                    return Err(format!(
+                        "未知の引数です: {other} (利用可能: --setup-qemu / --phase-d / --phase-e)"
+                    ));
+                }
+            }
+        }
+
+        let cfg = load_wsl_config()?;
+
+        println!("=== [Phase A / 1/5] Windows (x86_64-pc-windows-msvc) ビルド＆実機テスト ===");
         let (win_lib, win_suite) = measure_local_build("Windows MSVC")?;
 
         let mut win_run_cmd = Command::new(local_suite_binary_path("dotrs-test-suite.exe"));
@@ -584,7 +613,7 @@ mod host {
         let deb_label = format!("WSL Debian glibc ({})", cfg.primary_distro);
         let deb_metrics = run_wsl_stage(
             &cfg.primary_distro,
-            &format!("[Stage 2/3] {deb_label} ビルド＆実機テスト"),
+            &format!("[Phase B / 2/5] {deb_label} ビルド＆実機テスト"),
             &deb_label,
             &cfg.wsl_workspace_dir,
             &cfg.debian_target_dir,
@@ -594,40 +623,63 @@ mod host {
         let alp_label = format!("WSL Alpine musl ({})", cfg.musl_distro);
         let alp_metrics = run_wsl_stage(
             &cfg.musl_distro,
-            &format!("[Stage 3/3] {alp_label} ビルド＆実機テスト"),
+            &format!("[Phase C / 3/5] {alp_label} ビルド＆実機テスト"),
             &alp_label,
             &cfg.wsl_workspace_dir,
             &cfg.alpine_target_dir,
             cfg.has_env_file,
         )?;
 
+        let uefi_metrics = super::uefi_phase::run_phase_d(&ws_root)?;
+        let none_metrics = super::none_phase::run_phase_e(&ws_root)?;
+
         println!(
-            "\n=== 全 3 環境テスト検証サマリー (ライブラリ上限: {:.1} 秒) ===",
+            "\n=== 全 5 フェーズ検証サマリー (ホスト 3 環境ライブラリ上限: {:.1} 秒) ===",
             MAX_LIB_BUILD_DURATION.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
+            "  [PASS] Phase A {:<30} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             "Windows (x86_64-pc-windows-msvc)",
             win_metrics.pass_count,
             win_metrics.lib_elapsed.as_secs_f64(),
             win_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
+            "  [PASS] Phase B {:<30} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             deb_label,
             deb_metrics.pass_count,
             deb_metrics.lib_elapsed.as_secs_f64(),
             deb_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "  [PASS] {:<32} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
+            "  [PASS] Phase C {:<30} ({:>4} 件) : lib {:.3} 秒 | suite {:.3} 秒 | 非リンク監査 PASS",
             alp_label,
             alp_metrics.pass_count,
             alp_metrics.lib_elapsed.as_secs_f64(),
             alp_metrics.suite_elapsed.as_secs_f64()
         );
         println!(
-            "\n全 3 環境のビルド・実機テスト・minimal/offline cdylib 非リンク監査が正常に完了しました！"
+            "  [PASS] Phase D {:<30} ({:>4} 件) : min {:.3}s | off {:.3}s | full {:.3}s | qemu {:.3}s | DLL import {} 件",
+            "UEFI (x86_64-unknown-uefi)",
+            uefi_metrics.e2e_pass_count,
+            uefi_metrics.minimal_elapsed.as_secs_f64(),
+            uefi_metrics.offline_elapsed.as_secs_f64(),
+            uefi_metrics.default_elapsed.as_secs_f64(),
+            uefi_metrics.qemu_elapsed.as_secs_f64(),
+            uefi_metrics.dll_imports
+        );
+        println!(
+            "  [PASS] Phase E {:<30}          : min {:.3}s | off {:.3}s | full {:.3}s | link {:.3}s | NEEDED {} 件 | SIMD {} 件",
+            "none (x86_64-unknown-none)",
+            none_metrics.minimal_elapsed.as_secs_f64(),
+            none_metrics.offline_elapsed.as_secs_f64(),
+            none_metrics.default_elapsed.as_secs_f64(),
+            none_metrics.link_elapsed.as_secs_f64(),
+            none_metrics.needed_libs,
+            none_metrics.simd_hits
+        );
+        println!(
+            "\n全 5 フェーズ（Phase A〜E）のビルド・実機テスト・機械監査が正常に完了しました！"
         );
         Ok(())
     }

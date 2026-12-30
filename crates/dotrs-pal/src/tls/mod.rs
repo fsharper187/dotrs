@@ -84,4 +84,10 @@ pub use windows::{CertificateContext, RootCertStore, TlsSession};
 #[cfg(target_os = "linux")]
 pub use linux::{CertificateContext, RootCertStore, TlsSession};
 
+#[cfg(target_os = "uefi")]
+pub use crate::sys::uefi::stubs::tls::{CertificateContext, RootCertStore, TlsSession};
+
+#[cfg(target_os = "none")]
+pub use crate::sys::none::stubs::tls::{CertificateContext, RootCertStore, TlsSession};
+
 pub type SchannelSession = TlsSession;

@@ -2,6 +2,9 @@
 gen-tables = "run -p dotrs-gen-tables --"
 test-all = "run --manifest-path tests/runner/Cargo.toml --"
 setup-wsl = "run -p dotrs-setup-wsl --"
+setup-qemu = "run --manifest-path tests/runner/Cargo.toml -- --setup-qemu"
+test-uefi = "run --manifest-path tests/runner/Cargo.toml -- --phase-d"
+test-none = "run --manifest-path tests/runner/Cargo.toml -- --phase-e"
 
 [build]
 rustflags = ["-D", "warnings"]
